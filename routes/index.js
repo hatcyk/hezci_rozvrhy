@@ -54,6 +54,35 @@ function listenHost(env = process.env) {
     return env.VERCEL ? '0.0.0.0' : '127.0.0.1';
 }
 
+const IMMUTABLE = 'public, max-age=31536000, immutable';
+const ICONS = 'public, max-age=3600, stale-while-revalidate=86400';
+
+/**
+ * Cache-Control of public/ on a self-hosted server: the same rules as the
+ * "headers" of vercel.json (test/cache-headers.test.js compares them).
+ * Long-lived caching only for the bundles requested with their content hash
+ * (?v=…); the same file without it, the service worker, the manifest and the
+ * source map are always revalidated, so a deploy reaches everybody. Behind a
+ * CDN this matters twice: Cloudflare caches .js/.css by default for as long as
+ * Cache-Control allows. Everything else keeps express.static's max-age=0.
+ */
+function staticCacheHeaders(staticDir) {
+    const at = (...parts) => path.resolve(staticDir, ...parts);
+    const bundles = new Set([at('css', 'app.css'), at('js', 'app.js')]);
+    const revalidate = new Set([at('firebase-messaging-sw.js'), at('js', 'app.js.map')]);
+    return function setHeaders(res, filePath) {
+        const file = path.resolve(filePath);
+        if (bundles.has(file)) {
+            const query = res.req && res.req.query;
+            if (query && query.v !== undefined) res.setHeader('Cache-Control', IMMUTABLE);
+        } else if (revalidate.has(file) || file.endsWith('.webmanifest')) {
+            res.setHeader('Cache-Control', 'no-cache');
+        } else if (/\.(?:png|ico)$/.test(file)) {
+            res.setHeader('Cache-Control', ICONS);
+        }
+    };
+}
+
 function createApp({ corsOrigins = parseCorsOrigins(), staticDir = path.join(__dirname, '..', 'public'), adminDeps = {} } = {}) {
     const groupsRoutes = require('./groups');
     const authRoutes = require('./auth');
@@ -77,23 +106,13 @@ function createApp({ corsOrigins = parseCorsOrigins(), staticDir = path.join(__d
     app.use(express.json({ limit: '50kb' }));
 
     // Serve static files (express.static sets the right Content-Type itself).
-    // Long-lived caching only for the versioned bundles (?v=hash in the URL);
-    // everything else stays revalidated so the SW / index.html pick up changes.
     // (On Vercel public/ is served by the CDN and this is skipped.)
     if (staticDir) {
         // /admin → the admin page (on Vercel the same is a rewrite in vercel.json).
         // `root` so that only the part below public/ is checked for dot-folders
         // (a checkout inside e.g. .worktrees/ would otherwise answer 404).
         app.get(['/admin', '/admin/'], (req, res) => res.sendFile('admin.html', { root: staticDir }));
-        app.use(express.static(staticDir, {
-            setHeaders(res, filePath) {
-                if (/[\\/](?:app\.css|app\.js)$/.test(filePath)) {
-                    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-                } else if (filePath.endsWith('firebase-messaging-sw.js')) {
-                    res.setHeader('Cache-Control', 'no-cache');
-                }
-            }
-        }));
+        app.use(express.static(staticDir, { setHeaders: staticCacheHeaders(staticDir) }));
     }
 
     // Mount API routes. The old /api/prefetch/trigger and /api/prefetch/status

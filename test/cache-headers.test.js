@@ -41,3 +41,53 @@ test('vercel.json: cache headers match how the files are versioned', () => {
     assert.deepEqual(rulesFor('/index.html'), []);
     assert.deepEqual(rulesFor('/icons.svg'), []);
 });
+
+// ---- the same rules on a self-hosted server (Express serves public/) ----------
+//
+// Behind a CDN or Cloudflare (which caches .js, .css, .png, .ico and .svg by
+// default and keeps them as long as Cache-Control allows), an address without
+// a version that is marked immutable would stay stale at the edge for a year.
+
+const { stubFirebase, listen } = require('./helpers/fake-firestore');
+
+/** Cache-Control vercel.json gives the path, or null for the CDN default. */
+function vercelCacheControl(vercel, pathname, query) {
+    for (const rule of vercel.headers) {
+        if (!new RegExp(`^${rule.source}$`).test(pathname)) continue;
+        if (rule.has && !rule.has.every((h) => h.type === 'query' && query.has(h.key))) continue;
+        const header = rule.headers.find((h) => h.key === 'Cache-Control');
+        if (header) return header.value;
+    }
+    return null;
+}
+
+test('Express (vlastní server): Cache-Control statických souborů jako vercel.json', async () => {
+    stubFirebase();
+    const { createApp } = require('../routes');
+    const vercel = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
+    const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+    const js = /js\/app\.js\?v=([a-f0-9]+)/.exec(html)[1];
+    const css = /css\/app\.css\?v=([a-f0-9]+)/.exec(html)[1];
+    const { base, close } = await listen(createApp({ staticDir: path.join(ROOT, 'public') }));
+    try {
+        const paths = [`/js/app.js?v=${js}`, `/css/app.css?v=${css}`, '/js/app.js', '/css/app.css', '/js/app.js.map',
+            '/firebase-messaging-sw.js', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/favicon.png',
+            '/', '/index.html', '/icons.svg'];
+        for (const p of paths) {
+            const url = new URL(p, base);
+            const r = await fetch(url);
+            assert.equal(r.status, 200, p);
+            const got = r.headers.get('cache-control');
+            const want = vercelCacheControl(vercel, url.pathname, url.searchParams);
+            if (want) {
+                assert.equal(got, want, `${p}: the same as on Vercel`);
+            } else {
+                // the CDN default of Vercel: always revalidated
+                assert.match(got || '', /max-age=0\b/, `${p}: revalidated (${got})`);
+                assert.doesNotMatch(got || '', /immutable/, p);
+            }
+        }
+    } finally {
+        await close();
+    }
+});
