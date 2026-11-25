@@ -1,11 +1,15 @@
 # Nasazení
 
-Produkce běží na **Vercelu** (statické soubory z CDN + Express API jako
+Produkce běžela na **Vercelu** (statické soubory z CDN + Express API jako
 serverless funkce), sběr dat na **GitHub Actions** a data ve **Firebase**
-(projekt `barat-bakalari`). Kapitola 1 popisuje přechod na verzi 2.0.0:
-sekce 1.1–1.7 jednotlivé části, **postup vydání krok za krokem je v 1.8**,
-návrat v 1.9. Kapitola 2 popisuje provoz na vlastním serveru, kapitola 3
-vlastní doménu (např. `rozvrhy.baratslab.eu`) a přechod uživatelů na ni.
+(projekt `barat-bakalari`). **Od 25. 11. 2026 běží aplikace i na hostingu
+s HestiaCP na `https://rozvrhy.baratslab.eu` bez Vercelu (kapitola 4)**;
+Vercel na staré adrese běží souběžně, dokud se nevypne (4.12).
+Kapitola 1 popisuje přechod na verzi 2.0.0: sekce 1.1–1.7 jednotlivé části,
+**postup vydání krok za krokem je v 1.8**, návrat v 1.9. Kapitola 2 popisuje
+provoz na vlastním serveru s rootem, kapitola 3 alternativu Vercel + vlastní
+doména a přechod uživatelů na nový původ, kapitola 4 skutečné nasazení na
+Hestii (uživatelský účet se SSH).
 
 ## 1. Nasazení verze 2.0.0 (Vercel)
 
@@ -31,7 +35,7 @@ tytéž hodnoty patří do `.env` (vzor s komentáři je `.env.example`).
 | `LESSON_REMINDER_*`, `REMINDER_HTTP_BUDGET_MS` | Vercel | ne | upomínky (vypnutí `LESSON_REMINDER_ENABLED=false`, okno, souběžnost, 25s rozpočet odpovědi) |
 | `DEBUG` | jen lokálně | ne | na Vercelu nenastavuj (Production ani Preview). `/api/debug/*` odpovídá jen při `DEBUG=true`, mimo Vercel a z 127.0.0.1, jinak 404 |
 | `NEW_USERS_PER_IP_LIMIT` | Vercel | ne | kolik nových uživatelů (dokumentů `users`) smí jedna IP (IPv6 po prefixu /64) založit za 10 minut prvním zápisem (upozornění, jejich nastavení, oblíbené), pak 429 s `Retry-After`; výchozí **60** (celá škola je za jednou veřejnou IP). `/api/auth` dál vydá identitu každému, takže čtení rozvrhů limit nikdy nezastaví; zápisy existujících uživatelů se nepočítají. Limit drží každá serverless instance zvlášť. Na vlastním serveru za proxy jen s `TRUST_PROXY=1`, jinak se všichni počítají jako adresa proxy. |
-| `TRUST_PROXY`, `RUN_TRIGGER` | jen vlastní server | ne | viz kapitola 2 |
+| `TRUST_PROXY`, `RUN_TRIGGER` | jen vlastní server | ne | viz kapitola 2; na Hestii za Cloudflare `TRUST_PROXY=cloudflare` (4.3) |
 
 GitHub → Settings → Secrets and variables → Actions potřebuje secrets
 `BAKALARI_USERNAME`, `BAKALARI_PASSWORD`, `FIREBASE_SERVICE_ACCOUNT`,
@@ -227,9 +231,16 @@ Skripty z cizích serverů:
   (`/_vercel/insights/script.js`, `/_vercel/speed-insights/script.js`) až po
   načtení stránky, ne z jsDelivr. Ty cesty existují, jen když jsou obě služby
   zapnuté v projektu (Vercel → Project → Analytics → Web Analytics, Speed
-  Insights) a projekt je potom znovu nasazený. Bez toho, a mimo Vercel, vrací
-  404: aplikace běží dál, jen se nic neměří. Balíčky z npm/jsDelivr ani
-  `va.vercel-scripts.com` do stránky ani do CSP nevracej.
+  Insights) a projekt je potom znovu nasazený. Bez toho vrací 404: aplikace
+  běží dál, jen se nic neměří. Stránka si skripty vyžádá, jen když ji podává
+  Vercel: po načtení pošle `HEAD /` a pokračuje, jen když odpověď nese
+  `x-vercel-id`. Tu Vercel přidává ke každé odpovědi, na `*.vercel.app` i na
+  vlastní doméně projektu. Na vlastním serveru (kapitola 4) se na `/_vercel/*`
+  neptá vůbec. Podle jména hostitele (`*.vercel.app`) se to nerozhoduje,
+  protože by analytika zmizela na vlastní doméně u Vercelu (kapitola 3).
+  Nová proměnná prostředí by zase byla další nastavení, na které se dá
+  zapomenout. Balíčky z npm/jsDelivr ani `va.vercel-scripts.com` do stránky
+  ani do CSP nevracej.
 
 Přechod z Report-Only na vynucenou CSP:
 
@@ -257,7 +268,7 @@ curl -s -o /dev/null -w '%{http_code}\n' $URL/api/cron/cleanup                # 
 curl -s -o /dev/null -w '%{http_code}\n' $URL/api/debug/status                # 404 (ladicí API na Vercelu nikdy neběží)
 curl -s -o /dev/null -w '%{http_code}\n' $URL/api/admin/health                # 401 (503 = chybí ADMIN_SECRET); počítá se jako 1 chybný pokus
 curl -fsS -H "Authorization: Bearer $CRON_SECRET" $URL/api/cron/process-notifications   # 200: tajemství na Vercelu sedí
-curl -s -o /dev/null -w '%{http_code}\n' $URL/_vercel/insights/script.js       # 200 (404 = Web Analytics nejsou zapnuté, 1.6)
+curl -s -o /dev/null -w '%{http_code}\n' $URL/_vercel/insights/script.js       # na Vercelu 200 (404 = Web Analytics nejsou zapnuté, 1.6); na Hestii 404 a stránka se neptá
 ```
 
 - [ ] Proměnné z 1.1 nastavené na Vercelu i v GitHubu, Node.js 22.x, `DEBUG`
@@ -450,7 +461,7 @@ lze `FIREBASE_SERVICE_ACCOUNT_PATH`). Navíc:
 | `PORT` | port aplikace (výchozí 3000) |
 | `HOST` | adresa, na které server poslouchá: výchozí `127.0.0.1` (jen tento počítač), `0.0.0.0` = celá síť. Obraz Dockeru nastavuje `0.0.0.0` (uvnitř kontejneru; ven jen `127.0.0.1:3000` podle `docker-compose.yml`), `deploy/lepsi-rozvrh.service` `127.0.0.1` (nginx na stejném stroji) |
 | `CORS_ORIGINS` | jen cizí původy, které volají API z prohlížeče; doménu serveru (např. `https://rozvrh.skola.cz`) sem psát nemusíš, stránky z ní volají API na svém původu (kap. 3) |
-| `TRUST_PROXY=1` | jen za vlastní reverzní proxy: IP klienta z `X-Real-IP` (případně `X-Forwarded-For`) pro limity (administrace, noví uživatelé) a audit. `docker-compose.yml` i `deploy/lepsi-rozvrh.service` ho nastavují, protože obě varianty stojí za nginx (`deploy/nginx.conf.example` obě hlavičky přepíše na adresu, kterou vidí). **Bez proxy (port vystavený přímo) ho nastavit nesmíš:** hlavičky by si poslal kdokoli sám a obešel by limity. Jiná proxy musí `X-Real-IP` přepisovat, ne jen předávat (Apache `mod_proxy`, HAProxy `option forwardfor` ani Caddy to samy nedělají) |
+| `TRUST_PROXY=1` / `cloudflare` | `cloudflare` = Cloudflare (proxy) → nginx na stejném stroji → aplikace, jako na Hestii (4.3): návštěvník z `CF-Connecting-IP`, ale jen když nginx v `X-Real-IP` hlásí adresu z rozsahů Cloudflare. `1` = jen za vlastní reverzní proxy: IP klienta z `X-Real-IP` (případně `X-Forwarded-For`) pro limity (administrace, noví uživatelé) a audit. `docker-compose.yml` i `deploy/lepsi-rozvrh.service` ho nastavují, protože obě varianty stojí za nginx (`deploy/nginx.conf.example` obě hlavičky přepíše na adresu, kterou vidí). **Bez proxy (port vystavený přímo) ho nastavit nesmíš:** hlavičky by si poslal kdokoli sám a obešel by limity. Jiná proxy musí `X-Real-IP` přepisovat, ne jen předávat (Apache `mod_proxy`, HAProxy `option forwardfor` ani Caddy to samy nedělají) |
 | `RUN_TRIGGER=cron` | označení běhů v `runs` (nastavuje ho `deploy/crontab.example`) |
 
 `.env` ani servisní účet nikdy necommituj (jsou v `.gitignore`).
@@ -530,6 +541,15 @@ HTTPS selže) a že v konzoli není chyba service workeru. Dál platí kontroln�
 seznam 1.7.
 
 ## 3. Vlastní doména
+
+> **Rozhodnutí studenta (25. 11. 2026): hosting Hestia, ne Vercel.**
+> `https://rozvrhy.baratslab.eu` běží na hostingu s HestiaCP podle
+> kapitoly 4. Záznam `rozvrhy` v Cloudflare proto zůstává `A` přes proxy na
+> server s Hestií a postup 3.1 (CNAME na Vercel, doména ve Vercelu) se
+> **nedělá**. Kapitola zůstává jako alternativa, kdyby se aplikace na Vercel
+> vracela s vlastní doménou. Na Hestii platí beze změny úvod kapitoly
+> (aplikace na doméně nezávisí), krok 4 z 3.1 (omezení klíče Firebase, 4.7),
+> krok 8 (iCal) a celá 3.2 (přechod uživatelů na nový původ, 4.12).
 
 Aplikace na doméně nezávisí a na nové adrese běží bez změny kódu:
 
@@ -934,3 +954,572 @@ hotové dřív, než se převod zapne).
   - iPhone: Safari i aplikace na ploše (opsaný kód);
   - počítač: Chrome a Firefox;
   - upozornění po převodu chodí jednou, stará ikona přejde na novou adresu.
+
+## 4. Hestia (uživatelský účet se SSH)
+
+Aplikace běží od 25. 11. 2026 (8:39) na hostingu s HestiaCP (Alatyr) na
+`https://rozvrhy.baratslab.eu`, bez Vercelu. Student má na serveru jen
+uživatelský účet se SSH (bez rootu), DNS spravuje Cloudflare se zapnutou
+proxy (oranžový mráček). Firebase (Firestore, FCM) zůstává, Vercel na staré
+adrese zatím běží dál (4.12). Kapitola popisuje skutečný stav a každý krok
+tak, aby šel zopakovat. Kroky jsou označené **SSH**, nebo **FM**, pokud jdou
+i ve Správci souborů (File Manager) Hestie. Git jde jen přes SSH.
+
+**Stav serveru** (zjištěno přes SSH, jen čtení, 25. 11. 2026):
+
+| Co | Stav |
+|---|---|
+| Systém | Ubuntu 24.04, pásmo Europe/Prague |
+| Node | systémový 18 (nestačí); hosting má `/opt/nodejs/22/bin` (v22.23.x) a `/opt/nodejs/24/bin` (v24.22.1) |
+| Aplikace | `~/web/rozvrhy.baratslab.eu/private/nodeapp/` z „Quick Install App → NodeJs“ v Hestii, teď git checkout `origin/dev` (`7caee4b`); zástupné soubory hostingu v `private/zastupna-aplikace-zaloha/` |
+| Proces | pm2 proces `rozvrhy.baratslab.eu` podle `ecosystem.config.js` hostingu: `script: .hestia/start.sh`, `NODE_ENV=production`, `PORT=3002`, `HOST=127.0.0.1`, `PATH=/opt/nodejs/24/bin:…`, `watch: ['restart.txt']` |
+| Spuštění | `.hestia/start.sh` hostingu: při prvním startu nebo když je `restart.txt` novější než `.hestia/deployed` spustí `npm ci --include=dev --no-audit --no-fund`, pak `npm run build` a `exec npm start`; při chybě vypíše „deploy FAILED“, po 30 s skončí a pm2 ho spustí znovu |
+| Logy | `private/logs/nodejs-out.log` a `nodejs-error.log` (pm2), úlohy cronu `private/logs/cron-*.log` (4.8) |
+| nginx | `proxy_pass http://127.0.0.1:3002`; `X-Real-IP $remote_addr`, `X-Forwarded-For $proxy_add_x_forwarded_for`, `X-Forwarded-Proto`, `X-Forwarded-Host`; **bez `real_ip` pro Cloudflare**, takže `$remote_addr` je adresa uzlu Cloudflare |
+| Certifikát | Let's Encrypt v Hestii (`~/conf/web/rozvrhy.baratslab.eu/ssl/`) |
+| Sousedé | na serveru běží další aplikace (mimo jiné `odjezdy`); port 3002 ani jméno procesu nesmí sdílet |
+
+**Ověřeno lokálně** (25. 11. 2026, celý postup 4.2 a 4.4 proti kopii
+repozitáře ve scratchpadu, se zablokovanou sítí a balíčky z mezipaměti npm;
+pm2 lokálně není, start skript hostingu byl napodobený podle popisu výše):
+
+- `npm ci --include=dev` nainstaluje 309 balíčků a nic nestahuje mimo
+  registr npm. Playwright nemá instalační skript, prohlížeče stáhne jen
+  `npx playwright install`, které se na serveru nespouští. Instalační skripty
+  `esbuild`, `protobufjs` a `@firebase/util` se sítě nedotkly; `esbuild` by
+  binárku stahoval jen tehdy, kdyby chyběl volitelný balíček
+  `@esbuild/<platforma>`. `node_modules` má 193 MB (macOS arm64, na Linuxu
+  x64 je binárka esbuild podobně velká). Na serveru je volných 48 GB.
+- `npm run build` vyrobí bajtově stejné soubory, jaké jsou v commitu:
+  `git status --porcelain` je po buildu prázdný, takže další `git pull`
+  nenarazí na změněné soubory. Na Linuxu totéž hlídá `e2e.yml` (`npm run
+  build` a `git diff --exit-code -- public vercel.json` na `ubuntu-latest`).
+  Na serveru to ověř po každém nasazení posledním příkazem ze 4.4.
+- `git pull --ff-only` + změna `restart.txt` nasadí novou verzi a strom
+  zůstane čistý.
+
+### 4.1 Node
+
+**Doporučení: Node 22 z `/opt/nodejs/22` pro web i pro cron.** nvm ani
+vlastní instalace nejsou potřeba.
+
+- `package.json` má `"engines": { "node": "22.x" }`. Na Node 22 běží Vercel,
+  e2e testy, sběr a test pravidel v CI. Unit testy běží v CI i na 24
+  (`test.yml`), takže aplikace na 24 funguje, ale `npm ci` tam hlásí
+  `EBADENGINE`.
+- Web a úlohy cronu sdílejí `node_modules`, mají proto běžet na stejné verzi.
+  Úlohy v `deploy/hestia/crontab.hestia` volají `/opt/nodejs/22/bin/node`.
+  Test `test/hestia-deploy.test.js` hlídá, že to je verze z `engines`.
+- Přesun na hosting nemá zároveň měnit běhové prostředí. Podpora Node 22
+  ale končí 30. 4. 2027, tedy před obhajobou. Přechod na 24 proto udělej
+  jako samostatnou změnu do té doby: `engines`, workflow, Vercel, `PATH`
+  v `ecosystem.config.js` a `crontab.hestia`.
+
+Dnes běží web na 24 z `PATH` hostingu. **SSH**, přepnutí na 22:
+
+```bash
+cd ~/web/rozvrhy.baratslab.eu/private/nodeapp
+cp ecosystem.config.js ../ecosystem.config.js.zaloha
+sed -i 's#/opt/nodejs/24/bin#/opt/nodejs/22/bin#g' ecosystem.config.js
+grep -n 'nodejs' ecosystem.config.js       # jen /opt/nodejs/22/bin
+pm2 delete rozvrhy.baratslab.eu && pm2 start ecosystem.config.js
+pm2 save                                   # jen pokud hosting obnovuje procesy z ~/.pm2/dump.pm2
+```
+
+Proměnné z ecosystem souboru se použijí při `pm2 start`, proces spuštěný
+dřív si drží staré (podle dokumentace pm2 ho smaž a spusť znovu).
+`ecosystem.config.js` generuje hosting. Při přeinstalaci aplikace v Hestii se
+vrátí `PATH` na 24, což nic nerozbije, jen se verze rozejdou s cronem.
+
+*Ověření:*
+```bash
+for p in $(pgrep -u "$USER" -f 'node index.js'); do echo "$p $(readlink /proc/$p/cwd) $(readlink /proc/$p/exe)"; done
+# …/private/nodeapp /opt/nodejs/22/bin/node   (procesy jiných aplikací mají jiné cwd)
+pm2 ls                                      # rozvrhy.baratslab.eu online, bez stále rostoucího počtu restartů
+```
+
+### 4.2 Repozitář v `nodeapp`
+
+Stav: hotovo 25. 11. 2026, `nodeapp` je git checkout `origin/dev`. Postup
+pro zopakování (**SSH**). `git clone` nejde, protože adresář není prázdný a
+soubory hostingu v něm musí zůstat:
+
+```bash
+cd ~/web/rozvrhy.baratslab.eu/private/nodeapp
+Z=../zastupna-aplikace-zaloha
+mkdir "$Z" && mv package.json package-lock.json server.js "$Z"/
+[ -d node_modules ] && mv node_modules "$Z"/        # závislosti zástupné aplikace
+git init -q
+git remote add origin https://github.com/hatcyk/hezci_rozvrhy.git
+git fetch origin main
+git checkout -t origin/main
+printf '%s\n' .hestia/ ecosystem.config.js restart.txt >> .git/info/exclude
+git status --short                                    # prázdné
+```
+
+`.env` hostingu nechává stranou už `.gitignore` repozitáře.
+`.hestia/`, `ecosystem.config.js` a `restart.txt` jsou v
+`.git/info/exclude`, takže git o nich neví a `git pull` je nikdy nepřepíše.
+Repozitář je veřejný a čte se přes HTTPS bez přihlášení. Na serveru proto
+není žádný klíč ke GitHubu a odtud se nedá nic pushnout.
+
+**Větev:** na serveru je dnes `dev`. Produkce má sledovat `main`, tak jako
+dřív Vercel. Až student sloučí `dev → main`: `git fetch origin main &&
+git checkout -t origin/main`, pak `date > restart.txt`.
+
+*Ověření:* `git status --short` prázdné, `git branch -vv` ukazuje sledovanou
+větev, `git log --oneline -1` je commit, který má běžet.
+
+### 4.3 `.env` a klíč servisního účtu
+
+1. **Klíč (FM nebo SSH).** Konzole Firebase → Project settings → Service
+   accounts → *Generate new private key*. Vznikne **nový** klíč, ne kopie
+   toho z Vercelu. Soubor nahraj jako
+   `private/firebase-service-account.json` a nastav `chmod 600`. Leží mimo
+   checkout, takže se nedostane do gitu, a mimo `public_html`, takže není
+   dostupný z webu. Stažený soubor na svém počítači pak smaž. Stav
+   25. 11.: hotovo.
+   Starý klíč (secret `FIREBASE_SERVICE_ACCOUNT` na Vercelu a v GitHubu)
+   zatím zůstává, Vercel ho potřebuje. Smaže se při vypnutí Vercelu (4.12):
+   Google Cloud → IAM → Service accounts → Keys.
+2. **`.env` (FM nebo SSH).** Do `.env`, který vytvořil hosting, **přidej**
+   řádky z `deploy/hestia/env.example` a vyplň je. Řádky hostingu nech.
+   `NODE_ENV`, `HOST` a `PORT` nastavuje `ecosystem.config.js` a dotenv
+   nastavenou proměnnou nepřepíše. Pak `chmod 600 .env`.
+   Stav 25. 11.: přidané `FIREBASE_SERVICE_ACCOUNT_PATH=../firebase-service-account.json`
+   a dočasně `TRUST_PROXY=1`. Cesta je relativní k `nodeapp`, kde startuje
+   pm2 i cron.
+3. **`TRUST_PROXY=cloudflare`** (kritické, platí až s kódem z commitu
+   `5965dd2`). Se starým kódem by hodnota `cloudflare` znamenala adresu
+   spojení, tedy 127.0.0.1 pro všechny. Proto ji změň **v témže nasazení**
+   jako `git pull` (4.4):
+
+   ```bash
+   sed -i 's/^TRUST_PROXY=.*/TRUST_PROXY=cloudflare/' .env
+   grep -c '^TRUST_PROXY=cloudflare$' .env     # 1
+   ```
+
+*Ověření (SSH), bez vypsání tajemství:*
+```bash
+stat -c '%a %n' .env ../firebase-service-account.json    # 600 u obou
+grep -oE '^[A-Z_]+=' .env | sort                          # jen názvy proměnných
+curl -s -o /dev/null -w '%{http_code}\n' https://rozvrhy.baratslab.eu/firebase-service-account.json   # 404
+/opt/nodejs/22/bin/node -e "require('dotenv').config({ quiet: true }); const { clientIp } = require('./routes/admin');
+  console.log(process.env.TRUST_PROXY, clientIp({ headers: { 'x-real-ip': '162.158.10.1', 'cf-connecting-ip': '203.0.113.7' }, socket: { remoteAddress: '127.0.0.1' } }))"
+# cloudflare 203.0.113.7 = návštěvník za uzlem Cloudflare (s TRUST_PROXY=1 by vyšlo 162.158.10.1)
+```
+
+Poslední příkaz spusť v `nodeapp`. Načte `.env` stejně jako aplikace a
+vyzkouší nasazený kód na smyšlených adresách, nikam se nepřipojuje.
+
+**Proč `cloudflare`, a ne `1`.** Limit nových uživatelů (60 za 10 minut)
+i limit chybných hesel do `/admin` se počítají po adrese klienta. Cesta na
+Hestii je Cloudflare → nginx → aplikace a nginx nemá `real_ip`, takže
+`X-Real-IP` je adresa uzlu Cloudflare. Přes jeden uzel v Praze jdou stovky
+návštěvníků. S `TRUST_PROXY=1` by se všichni počítali jako několik adres
+Cloudflare: ráno by se část školy nepřihlásila k upozorněním (429) a kdokoli
+by pěti špatnými hesly zamkl `/admin` všem. `TRUST_PROXY=cloudflare`
+(`routes/admin.js`, `clientIp`) postupuje takto:
+
+1. Uzel před nginx bere z `X-Real-IP`, ale jen když spojení přišlo z tohoto
+   stroje (od nginx). Přímé spojení se posuzuje podle vlastní adresy.
+2. Je-li ten uzel z rozsahů Cloudflare (`backend/cloudflare-ips.js`, podle
+   cloudflare.com/ips k 25. 11. 2026), návštěvník je `CF-Connecting-IP`.
+   Výjimka je požadavek z Workeru (hlavička `CF-Worker`), protože Worker
+   jakéhokoli účtu může `CF-Connecting-IP` nastavit sám.
+3. Jinak platí adresa uzlu.
+
+Kdo obejde Cloudflare a jde přímo na IP serveru, si `CF-Connecting-IP` i
+`X-Forwarded-For` podvrhne. Adresu, kterou vidí nginx, ale ne, takže se
+počítá sám za sebe. Proto ne počet hopů (`TRUST_PROXY=2`, druhá položka
+`X-Forwarded-For` zprava): při přímém přístupu by na důvěryhodném místě byla
+podvržená hodnota. Když Cloudflare přidá nový rozsah, návštěvníci přes něj se
+počítají jako jeho uzel (přísnější sdílený limit), nikdy jako adresa, kterou
+si zvolili. Totéž nastavení funguje i s `real_ip` v nginx a s vypnutou
+proxy, protože `X-Real-IP` pak není adresa Cloudflare a bere se, jak je.
+Zbývající rizika jsou dvě. Jiný uživatel téhož hostingu se může připojit na
+`127.0.0.1:3002` a `X-Real-IP` si poslat sám. A požadavek přímo na IP
+serveru, který přijde z Cloudflare (Worker), se počítá jako uzel Cloudflare.
+Obojí zavře jen Authenticated Origin Pulls (žádost ve 4.5). V Cloudflare
+nech vypnuté *Pseudo IPv4* (Network) a Managed Transform *Remove visitor IP
+headers*, jinak by `CF-Connecting-IP` nenesl skutečnou adresu.
+Testy: `test/admin.test.js` (rozsahy, obejití, Worker, nesmyslné hlavičky)
+a `test/routes.test.js` (dva návštěvníci za stejným uzlem mají každý svůj
+limit, podvržená hlavička mimo Cloudflare nepomůže).
+
+### 4.4 pm2 a nasazení nové verze
+
+Proces spravuje pm2 podle `ecosystem.config.js` hostingu. Vlastní konfiguraci
+pm2 ani jiný port nepřidávej. Port 3002 a jméno `rozvrhy.baratslab.eu`
+patří jen této doméně.
+
+**Nová verze (SSH):**
+```bash
+cd ~/web/rozvrhy.baratslab.eu/private/nodeapp
+git status --short                  # prázdné; jinak nejdřív zjistit proč, nic nemazat
+git pull --ff-only                  # nikdy reset ani force; selže = na serveru je cizí změna
+date > restart.txt                  # JEDNA změna = jeden restart (pm2 hlídá tento soubor)
+tail -f ../logs/nodejs-out.log      # npm ci → build → „🚀 Server started“ (1–2 min), pak Ctrl+C
+curl -fsS http://127.0.0.1:3002/api/status | head -c 200; echo
+git status --short                  # prázdné i po buildu (4. úvod)
+```
+
+Bez SSH jde jen restart: **FM** → `private/nodeapp/restart.txt` → upravit a
+uložit. Logy jsou v `private/logs` a zobrazí se i ve **FM**.
+
+- **Během `npm ci` nesahej na `restart.txt` ani na `pm2 restart`.** pm2 by
+  start skript zabil uprostřed instalace, jako se to stalo 25. 11. Když se to
+  stane, změň `restart.txt` ještě jednou a nech instalaci doběhnout. Start
+  skript ji spustí znovu, protože `restart.txt` je novější než
+  `.hestia/deployed` (ověř `ls -l --time-style=full-iso restart.txt .hestia/deployed`).
+- Restart trvá 1–2 minuty (`npm ci` z registru npm a build). Mezitím nginx
+  vrací 502 a Cloudflare ukáže svou chybovou stránku. Kdo aplikaci už má,
+  dostane od service workeru uloženou verzi, protože ten při odpovědi 5xx
+  podá uloženou kostru. Úloha cronu spuštěná během `npm ci` selže (chybí
+  `node_modules`) a příště proběhne normálně. Nasazuj mimo výuku.
+- `git pull` mění soubory pod běžícím procesem. `index.html` a balíky
+  s `?v=` se ale změní najednou, takže mezi pull a restartem běží staré API
+  s novým klientem jen chvíli. Restartuj hned.
+- Logy rostou, nejvíc `cron-reminders.log` (každou minutu několik řádků,
+  řádově stovky kB za školní den, odhad). Občas je vyprázdni
+  (`: > ../logs/cron-reminders.log`) nebo nainstaluj modul `pm2 install
+  pm2-logrotate` pro logy pm2.
+
+### 4.5 Proxy šablona v nginx
+
+Šablonu pro tuto doménu nastavil hosting při instalaci aplikace NodeJs v
+Hestii: `proxy_pass http://127.0.0.1:3002` s hlavičkami z tabulky výše.
+Odjezdy mají vlastní port. Správce proto nemusí kopírovat šablonu a nic
+dalšího se nastavovat nemusí.
+Aplikace z hlaviček potřebuje `X-Real-IP $remote_addr` (IP klienta, 4.3) a
+`X-Forwarded-Proto` (HSTS jen pro HTTPS, 4.6).
+
+*Ověření (SSH):*
+```bash
+ss -ltnp | grep ':3002 '             # jen 127.0.0.1:3002, proces node tohoto uživatele
+curl -sI http://127.0.0.1:3002/ | head -1       # HTTP/1.1 200 OK
+curl -sI https://rozvrhy.baratslab.eu/ | grep -i '^strict-transport'   # je tu = X-Forwarded-Proto došel
+```
+
+Kdyby šablona někdy přišla o port nebo o tyto hlavičky (přeinstalace,
+změna u hostingu), nebo kdyby bylo potřeba zpevnění, napiš správci:
+
+> Dobrý den, na účtu <uživatel> běží na doméně rozvrhy.baratslab.eu aplikace
+> NodeJs (pm2 proces „rozvrhy.baratslab.eu“, port 3002, za proxy Cloudflare).
+> Prosím o:
+> 1. potvrzení, že port 3002 je vyhrazený jen pro tuto doménu, a informaci,
+>    jak se procesy pm2 tohoto účtu spustí po restartu serveru (cron
+>    v panelu `@reboot` nepřijme);
+> 2. aby proxy šablona domény dál posílala `proxy_set_header X-Real-IP
+>    $remote_addr;` a `proxy_set_header X-Forwarded-Proto $scheme;` a
+>    ponechala `include` souborů `nginx.conf_*` / `nginx.ssl.conf_*` kvůli
+>    obnově certifikátu Let's Encrypt;
+> 3. volitelně Authenticated Origin Pulls pro tuto doménu
+>    (`ssl_client_certificate` s CA Cloudflare pro origin pull a
+>    `ssl_verify_client on;` v bloku 443), aby se na doménu přes HTTPS dalo
+>    připojit jen z Cloudflare.
+>
+> Děkuji.
+
+### 4.6 SSL a Cloudflare
+
+**Certifikát.** Certifikát Let's Encrypt v Hestii už existuje. Hestia ho sama
+obnovuje (systémový cron serveru), uživatel nic nespouští.
+
+**Režim Cloudflare: SSL/TLS → Overview → Full (strict).** Cloudflare pak
+ověřuje certifikát serveru: musí být platný, od veřejné CA a pro tento
+hostname, jinak vrací 526. Flexible nepoužívat: Cloudflare by se k serveru
+připojoval přes HTTP. Nastavení platí pro celou zónu `baratslab.eu`,
+tedy i pro `odjezdy`. Než ho změníš, ověř stejným příkazem níže, že i
+`odjezdy` má na serveru platný certifikát. Jinak zúž nastavení jen na
+`rozvrhy` pravidlem Rules → Configuration Rules (hostname equals
+`rozvrhy.baratslab.eu` → SSL: Full (strict)).
+
+*Ověření:*
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' https://rozvrhy.baratslab.eu/    # 200 (525/526 = TLS mezi Cloudflare a serverem)
+# certifikát serveru přímo, mimo Cloudflare (IP serveru je v záznamu A v Cloudflare):
+openssl s_client -connect <IP serveru>:443 -servername rozvrhy.baratslab.eu </dev/null 2>/dev/null \
+  | openssl x509 -noout -subject -issuer -enddate     # CN rozvrhy.baratslab.eu, Let's Encrypt, notAfter v budoucnu
+```
+
+**Vydání a obnova certifikátu přes proxy.** Let's Encrypt ověřuje doménu
+výzvou HTTP-01 na `http://rozvrhy.baratslab.eu/.well-known/acme-challenge/<token>`,
+jen přes port 80. Přesměrování sleduje (nejvýš 10, jen http/https a porty
+80/443) a u HTTPS certifikát nekontroluje. Cloudflare v režimu Full jde na
+server stejným schématem jako návštěvník. Hestia odpovídá na tuto cestu sama
+v nginx (`nginx.conf_letsencrypt` pro HTTP, odkaz `nginx.ssl.conf_letsencrypt`
+pro HTTPS), dřív než požadavek předá aplikaci. Obnova přes proxy proto
+projde, dokud je současný certifikát platný: i po přesměrování na HTTPS
+Cloudflare certifikát serveru přijme. *Ověření, že výzva projde přes proxy:*
+```bash
+curl -sS -L -o /dev/null -w '%{http_code} %{url_effective}\n' http://rozvrhy.baratslab.eu/.well-known/acme-challenge/kontrola
+curl -sS -L http://rozvrhy.baratslab.eu/.well-known/acme-challenge/kontrola | head -c 120; echo
+```
+- `200` s textem `kontrola.<otisk>`: odpovídá nginx Hestie, v pořádku.
+- `404` s `Cannot GET /.well-known/…`: požadavek prošel až do aplikace a
+  šabloně chybí `include` pro Let's Encrypt (bod 2 žádosti ve 4.5). Pokud
+  soubor `nginx.conf_letsencrypt` po vydání certifikátu zmizel, je to jen
+  znamení, že cesta vede na server. Obnova pak ukáže, jestli projde.
+- `403`/`503` s hlavičkou `cf-mitigated: challenge`: výzvu zastavila
+  ochrana Cloudflare proti botům. V Security → WAF přidej výjimku pro cestu
+  `/.well-known/acme-challenge/`.
+- `526` po přesměrování: certifikát serveru neplatí, typicky při úplně
+  prvním vydání. Postupuj podle dokumentace Hestie: záznam `rozvrhy`
+  přepni na DNS only (šedý mráček), počkej aspoň 5 minut, v Hestii vydej
+  certifikát (Edit Web Domain → SSL → Let's Encrypt), vrať proxy a
+  Full (strict).
+
+**HTTPS a HSTS.** Přesměrování HTTP → HTTPS zapni u domény v Hestii (Edit Web
+Domain → *Enable automatic HTTPS redirection*), ne zónovým *Always Use HTTPS*
+v Cloudflare, které by se týkalo i odjezdů. Hlavičku
+`Strict-Transport-Security: max-age=63072000` posílá od commitu `9c30380`
+aplikace sama (v produkci, jen na HTTPS, stejně jako Vercel). Volbu HSTS
+v Hestii ani v Cloudflare proto nezapínej.
+*Ověření:* `curl -sI http://rozvrhy.baratslab.eu/ | grep -iE '^(HTTP|location)'`
+vrátí 301 na `https://…` a `curl -sI https://rozvrhy.baratslab.eu/ | grep -i strict-transport`
+vrátí `max-age=63072000`.
+
+**Mezipaměť Cloudflare.** Měřeno 25. 11.: `/firebase-messaging-sw.js` přišel
+s `cache-control: max-age=14400`, přestože ho aplikace posílá s `no-cache`
+(ověřeno lokálně na `7caee4b`). Je to *Browser Cache TTL* Cloudflare,
+výchozí 4 h. U souborů s příponou, kterou Cloudflare ukládá (`.js`, `.css`,
+`.png`, `.ico`, `.svg` …), zvyšuje dobu platnosti v prohlížeči, když je
+hodnota serveru kratší. HTML (`/`) a manifest nemění. Na samotný service
+worker to vliv nemá: prohlížeč jeho skript při kontrole aktualizace bere
+mimo HTTP mezipaměť (výchozí `updateViaCache: 'imports'`, aplikace ho
+nemění). Ikony a `icons.svg` by ale po nasazení zůstaly až 4 h staré.
+Nastav:
+
+1. Caching → Configuration → **Browser Cache TTL: Respect Existing Headers**.
+   Platí pro celou zónu. Odjezdům tím začnou platit jejich vlastní hlavičky,
+   ukládání v prohlížeči se může jen zkrátit a nic se nerozbije. Jen pro
+   `rozvrhy` jde totéž pravidlem v Caching → Cache Rules: hostname equals
+   `rozvrhy.baratslab.eu` → *Eligible for cache*, Edge TTL *Use
+   cache-control header if present, bypass cache if not*, Browser TTL
+   *Respect origin*.
+2. Caching → Cache Rules → pravidlo **Bypass cache** pro hostname
+   `rozvrhy.baratslab.eu` a (URI Path equals `/firebase-messaging-sw.js`
+   nebo starts with `/api/`). Bez pravidel je Cloudflare na hraně neukládá
+   ani teď (`no-cache`, `max-age=0`, cesty `/api/` bez přípony). Pravidlo
+   brání tomu, aby je pozdější pravidlo pro celou zónu začalo ukládat.
+   `/api/status` drží 30 s sama aplikace (commit `246c868`, náhrada
+   `s-maxage=30` z CDN Vercelu).
+3. **Jednou vyčistit:** Caching → Configuration → Purge Cache → *Custom
+   Purge* → *Hostname* `rozvrhy.baratslab.eu`. Jde to i na plánu Free a
+   odjezdů se to netkne. Nasazení z 25. 11. posílalo `/js/app.js` bez
+   otisku jako `immutable` na rok. Pozdější nasazení čištění nepotřebují:
+   balíky mají v adrese nový otisk (`?v=`) a HTML ani service worker se na
+   hraně neukládají.
+
+*Ověření:*
+```bash
+curl -sI https://rozvrhy.baratslab.eu/firebase-messaging-sw.js | grep -iE '^(cache-control|cf-cache-status)'
+# cache-control: no-cache; cf-cache-status: DYNAMIC nebo BYPASS (nikdy HIT; MISS by znamenal ukládání na hraně)
+curl -sI https://rozvrhy.baratslab.eu/js/app.js | grep -iE '^(cache-control|cf-cache-status)'      # public, max-age=0, ne HIT
+curl -sI https://rozvrhy.baratslab.eu/icons.svg | grep -i '^cache-control'                          # public, max-age=0 (ne 14400)
+```
+
+**Ostatní nastavení zóny**, která by aplikaci tiše změnila: *Rocket Loader*
+vypnout (přepisuje načítání skriptů a rozbije SRI a CSP, 1.6), *Cloudflare
+Web Analytics* bez automatického vložení skriptu (porušil by CSP), *Email
+Address Obfuscation* nevadí (`index.html` žádnou adresu nemá). Pseudo IPv4 a
+odstranění hlaviček IP viz 4.3.
+
+### 4.7 Omezení klíče Firebase (krok pro studenta)
+
+Webový klíč Firebase dnes tuto doménu blokuje (25. 11.: 403
+`API_KEY_HTTP_REFERRER_BLOCKED`). Bez toho se na nové adrese nepřihlásí
+Firebase, nenačtou rozvrhy z Firestore a nezaregistrují upozornění.
+Google Cloud Console, projekt `barat-bakalari` → APIs & Services →
+Credentials → klíč, jehož hodnota je `apiKey` v `public/index.html` →
+Application restrictions: Websites → **Add** `https://rozvrhy.baratslab.eu/*`
+→ Done → **Save**. Stávající položky nech, dokud běží Vercel (4.12).
+*Ověření:* stejný `curl` jako ve 3.1, kroku 4, s `DOMENA=rozvrhy.baratslab.eu`.
+`INVALID_ID_TOKEN` znamená, že klíč z domény projde (projevení trvá i několik
+minut). Pak `https://rozvrhy.baratslab.eu` v anonymním okně: rozvrh se
+načte, v DevTools → Network nejsou 403 u `*.googleapis.com`.
+
+### 4.8 Cron
+
+Úlohy přidej v panelu Hestie: **CRON → Add job**, pro každý řádek jedna
+úloha. Minute / Hour / Day / Month / Day of week jsou prvních pět polí,
+Command je zbytek řádku. **Ne `crontab -e`:** Hestia píše uživatelský crontab
+ze svého seznamu úloh a řádky, které nezná, při další změně v panelu zahodí
+(`sync_cron_jobs` ve zdrojích Hestie). Panel nepřijme ani řádky s
+proměnnými (`CRON_TZ=`, `PATH=`) a `@reboot` (schéma pole smí obsahovat jen
+`0-9 * / , -`). Každý příkaz proto nese plné cesty.
+
+Řádky jsou v `deploy/hestia/crontab.hestia`. `UZIVATEL` nahraď uživatelem
+hostingu. Na serveru je s domovskou složkou vypíše
+`sed "s#/home/UZIVATEL#$HOME#" deploy/hestia/crontab.hestia | grep -v '^#'`:
+
+```
+*/15 6-17 * * 1-5 cd /home/UZIVATEL/web/rozvrhy.baratslab.eu/private/nodeapp && RUN_TRIGGER=cron /usr/bin/flock -n ../cron-prefetch.lock /opt/nodejs/22/bin/node scripts/run-prefetch.js >> ../logs/cron-prefetch.log 2>&1
+7 0-5,18-23 * * 1-5 cd /home/UZIVATEL/web/rozvrhy.baratslab.eu/private/nodeapp && RUN_TRIGGER=cron /usr/bin/flock -n ../cron-prefetch.lock /opt/nodejs/22/bin/node scripts/run-prefetch.js >> ../logs/cron-prefetch.log 2>&1
+7 * * * 0,6 cd /home/UZIVATEL/web/rozvrhy.baratslab.eu/private/nodeapp && RUN_TRIGGER=cron /usr/bin/flock -n ../cron-prefetch.lock /opt/nodejs/22/bin/node scripts/run-prefetch.js >> ../logs/cron-prefetch.log 2>&1
+*/5 * * * * cd /home/UZIVATEL/web/rozvrhy.baratslab.eu/private/nodeapp && RUN_TRIGGER=cron /usr/bin/flock -n ../cron-notifications.lock /opt/nodejs/22/bin/node scripts/process-notifications.js >> ../logs/cron-notifications.log 2>&1
+* 7-17 * * 1-5 cd /home/UZIVATEL/web/rozvrhy.baratslab.eu/private/nodeapp && RUN_TRIGGER=cron /usr/bin/flock -n ../cron-reminders.lock /opt/nodejs/22/bin/node scripts/send-lesson-reminders.js >> ../logs/cron-reminders.log 2>&1
+17 2 * * * cd /home/UZIVATEL/web/rozvrhy.baratslab.eu/private/nodeapp && RUN_TRIGGER=cron /usr/bin/flock -n ../cron-cleanup.lock /opt/nodejs/22/bin/node scripts/cleanup.js >> ../logs/cron-cleanup.log 2>&1
+```
+
+| Úloha | Kdy | Proč |
+|---|---|---|
+| Sběr (`run-prefetch.js`) | každých 15 min Po–Pá 6:00–17:59, jinak v :07 každou hodinu | `/api/status` ve školní hodiny (6–18 h) hlásí data starší než 120 min jako zastaralá, jindy až po 12 h |
+| Notifikace (`process-notifications.js`) | každých 5 min | odešle změny nalezené sběrem |
+| Upomínky (`send-lesson-reminders.js`) | každou minutu Po–Pá 7–17 h | okna od 7:04 (0. hodina) do 17:39 (12. hodina) |
+| Úklid (`cleanup.js`) | denně ve 2:17 | upomínky po 7 dnech, změny po 2, běhy po 30, audit po 90 |
+
+- **Pásmo:** server běží v Europe/Prague (`timedatectl`), takže časy v řádcích
+  jsou pražské i se střídáním letního času. `CRON_TZ` proto není potřeba a
+  panel by ho stejně nepřijal. Aplikace si pražský čas počítá sama, na pásmu
+  závisí jen to, kdy cron úlohu spustí.
+- **`flock -n`:** když předchozí běh téže úlohy ještě drží zámek, další se
+  přeskočí. Pomalí Bakaláři můžou sběr protáhnout přes 15 minut. Zámky jsou
+  v `private/`, ne ve sdíleném `/tmp`.
+- `RUN_TRIGGER=cron` označí běhy v `runs` a v `/admin`. `.env` načtou
+  skripty samy (dotenv), protože startují v `nodeapp`.
+- Pořadí: **nejdřív vypni úlohy na GitHubu a cron-job.org (4.9), pak přidej
+  tyto.** Jinak poběží sběr dvakrát a upozornění přijdou dvakrát.
+- Ruční sběr (**SSH**), například místo tlačítka „Spustit sběr“ v `/admin`,
+  které spouští workflow na GitHubu: první řádek bez prvních pěti polí.
+
+Test `test/hestia-deploy.test.js` hlídá, že řádky spouštějí existující
+skripty z `scripts/` s Node z `engines`, že sedí rozpis hodin, že v nich
+nejsou `%` ani zpětné apostrofy a že jsou stejné jako výpis výše. Jeden
+řádek také spustí v `sh` proti dočasné kopii.
+
+*Ověření:* `crontab -l` ukazuje šest úloh. Po čtvrthodině je v
+`../logs/cron-prefetch.log` „✅ Login successful“ a v `/admin` běhy
+s `trigger: cron`. `curl -s https://rozvrhy.baratslab.eu/api/status` má
+čerstvé `lastSuccessAt`.
+
+### 4.9 GitHub Actions a cron-job.org
+
+Na Hestii běží úlohy z cronu (4.8). Stejné úlohy na GitHubu by běžely
+podruhé: dvojí sběr, každé upozornění dvakrát.
+
+1. **Nejdřív sloučit opravu `keepalive.yml` (commit `731160c`) do `main`.**
+   Plánované workflow běží z výchozí větve. Stará `keepalive.yml` každé
+   pondělí ve 3:00 UTC zapínala všechny plánované workflow, tedy i ručně
+   vypnuté. Nová zapíná jen `active` a `disabled_inactivity`.
+2. GitHub → Actions → workflow → ⋯ → **Disable workflow** u
+   *Prefetch Timetable Data* (`prefetch.yml`), `process-notifications.yml`,
+   `lesson-reminders.yml` a `cleanup.yml`.
+3. **Nechat `check-status.yml`** jako nezávislý dohled z jiné infrastruktury.
+   Secret `VERCEL_URL` = `https://rozvrhy.baratslab.eu` (bez lomítka, přímo,
+   ne adresa, která přesměrovává). Nechat i `keepalive.yml`, aby GitHub po
+   60 dnech bez commitu nevypnul `check-status`.
+4. **cron-job.org** (1.5): vypnout úlohy *Prefetch* (spouští `prefetch.yml`),
+   *Notifikace* a *Upomínky*. Ty volají `/api/cron/*` na Vercelu, který by
+   upozornění posílal souběžně s Hestií.
+5. V `.env` na Hestii nejsou `CRON_SECRET` ani `GITHUB_DISPATCH_TOKEN`
+   (`deploy/hestia/env.example`). `/api/cron/*` tam proto vrací 503 a tlačítko
+   „Spustit sběr“ v `/admin` hlásí chybějící nastavení. Ruční sběr jde přes
+   SSH (4.8).
+
+*Ověření:* v Actions mají čtyři workflow štítek *Disabled*. Ruční běh
+*Check API Status* je zelený s `HTTP Status: 200`. Kdyby skončil 403 nebo 503
+s `cf-mitigated`, zastavila běžce GitHubu ochrana Cloudflare proti botům.
+Příští pondělí má log `keepalive` řádky `skipped prefetch.yml
+(disabled_manually)`. V `runs` mají nové běhy jen `trigger: cron`, žádné
+`schedule` ani `http`.
+
+### 4.10 Ověřovací `curl`
+
+```bash
+URL=https://rozvrhy.baratslab.eu
+curl -s $URL/api/status | head -c 300; echo                                   # isHealthy: true, čerstvé lastSuccessAt
+curl -sI $URL/ | grep -iE '^(server|cf-ray|strict-transport-security|content-security-policy-report-only|x-frame-options|x-content-type-options|referrer-policy|permissions-policy)'
+V=$(curl -s $URL/ | grep -o 'js/app.js?v=[a-f0-9]*' | cut -d= -f2)
+curl -sI "$URL/js/app.js?v=$V" | grep -i '^cache-control'                     # public, max-age=31536000, immutable
+curl -sI $URL/js/app.js | grep -i '^cache-control'                            # public, max-age=0 (bez otisku nic dlouhodobě)
+curl -sI $URL/firebase-messaging-sw.js | grep -iE '^(cache-control|cf-cache-status)'   # no-cache, ne HIT (4.6)
+curl -sI $URL/manifest.webmanifest | grep -i '^cache-control'                 # no-cache
+curl -sI $URL/icon-192.png | grep -i '^cache-control'                         # public, max-age=3600, stale-while-revalidate=86400
+curl -sI $URL/admin | grep -iE '^(content-security-policy|x-robots-tag|cache-control)'   # vynucená CSP, noindex, no-cache
+curl -s -X POST -H 'Content-Type: application/json' -d '{}' $URL/api/auth | head -c 60; echo   # "token"…, userId anon-…
+curl -s -o /dev/null -w '%{http_code}\n' $URL/api/favorites/anon-00000000-0000-4000-8000-000000000000   # 401
+curl -s -o /dev/null -w '%{http_code}\n' $URL/api/cron/cleanup                # 503 (CRON_SECRET tu záměrně není)
+curl -s -o /dev/null -w '%{http_code}\n' $URL/api/debug/status                # 404
+curl -s -o /dev/null -w '%{http_code}\n' $URL/api/admin/health                # 401 (503 = chybí ADMIN_SECRET); 1 chybný pokus
+curl -s -o /dev/null -w '%{http_code}\n' $URL/firebase-service-account.json   # 404
+```
+
+Hodnoty odpovídají `vercel.json`: Express pro vlastní server posílá stejné
+hlavičky jako CDN Vercelu (`test/cache-headers.test.js`,
+`test/security-headers.test.js`). V prohlížeči (po 4.7): rozvrh se načte,
+v DevTools → Network není žádný požadavek na `/_vercel/*` (Vercel Analytics
+se načítají jen tam, kde odpověď nese `x-vercel-id`, viz 1.6), v konzoli nejsou
+chyby ani hlášení CSP, Application → Service Workers ukazuje
+`firebase-messaging-sw.js` aktivní. Na testovacím telefonu zapnout
+upozornění a ověřit doručení a upomínku. Dál platí kontrolní seznam 1.7 bez
+bodů o Vercelu a cron-job.org.
+
+### 4.11 Návrat
+
+- **Chybná verze na Hestii:** `git log --oneline -5`, pak `git checkout
+  <předchozí-sha>` (odpojená HEAD, žádný reset) a `date > restart.txt`. Po
+  opravě `git checkout dev` (nebo `main`), `git pull --ff-only` a znovu
+  `restart.txt`.
+- **Zpět na Vercel, dokud běží:**
+  1. V panelu Hestie úlohy cronu pozastavit (Suspend) a `pm2 stop
+     rozvrhy.baratslab.eu`.
+  2. Teprve potom na GitHubu znovu povolit čtyři workflow a na cron-job.org
+     úlohy. Obráceně by úlohy chvíli běžely dvakrát.
+  3. `VERCEL_URL` vrátit na `https://spsd-rozvrhy.vercel.app`.
+  4. Záznam `rozvrhy` v Cloudflare nech, jen nebude nic podávat (502), nebo
+     postupuj podle kapitoly 3 (CNAME na Vercel).
+  Kdo mezitím používal novou adresu, má na ní vlastní identitu a nastavení
+  (3.2). Po návratu na starou adresu je tam nemá.
+- `TRUST_PROXY=1` místo `cloudflare` návrat neumožňuje, jen vrátí sdílený limit.
+  Při potížích s limity je bezpečnější dočasně zvýšit `NEW_USERS_PER_IP_LIMIT`.
+
+### 4.12 Vypnutí Vercelu
+
+Stará a nová adresa jsou pro prohlížeč dvě různé aplikace. Úložiště, relace
+Firebase, service worker, odběr push a instalace PWA patří původu (3.2).
+Vypnutí Vercelu proto uživatele staré adresy zasáhne stejně jako tvrdé
+přesměrování (3.2, varianta C), a ještě víc. Stará ikona na ploše a odběry
+iCal `webcal://spsd-rozvrhy.vercel.app/…` přestanou fungovat. Odběr push
+starého původu ale dál dostává upozornění, protože tokeny jsou ve Firestore
+a Hestia na ně posílá. Klepnutí pak otevře adresu, která už neexistuje.
+
+Navržený postup:
+
+1. **Oznámení (hned):** školní kanály, QR kódy, plakáty a odkaz *Produkce*
+   v `README.md` vedou na `https://rozvrhy.baratslab.eu`. Text: „Aplikace se
+   přestěhovala. Otevřete novou adresu, znovu si vyberte rozvrh, oblíbené a
+   zapněte upozornění. Na staré adrese upozornění vypněte (Nastavení →
+   Upozornění) a odeberte starý kalendář.“ Volitelně lišta s tímtéž textem
+   jen na `*.vercel.app`. To je změna kódu, zatím neimplementovaná.
+2. **Přechodné období (aspoň do konce pololetí, 31. 1. 2027):** obě adresy
+   běží nad stejným Firestore. Úlohy běží jen na Hestii (4.9), API Vercelu
+   dál obsluhuje starou adresu. Klíč Firebase má obě domény (4.7). Sleduj
+   v `/admin` přírůstek nových uživatelů. Upozornění pro starou adresu
+   chodí a otevírají starou adresu, která ještě funguje.
+3. **Vypnutí (po přechodném období; adresu v textu maturitní práce a v
+   prezentaci k obhajobě předtím přepsat na novou):**
+   1. Vercel → Settings → Environment Variables: smazat
+      `FIREBASE_SERVICE_ACCOUNT`, `CRON_SECRET`, `ADMIN_SECRET` a
+      `GITHUB_DISPATCH_TOKEN`; na GitHubu ten PAT zrušit (Settings →
+      Developer settings → Fine-grained tokens).
+   2. Vercel → Settings → General → **Delete Project**. Zmizí i stará
+      nasazení náhledů s produkčním servisním účtem (N21).
+   3. Google Cloud → IAM → Service accounts → Keys: **smazat starý klíč**.
+      Na Hestii zůstane jen nový (4.3). Na GitHubu smazat secrets
+      `FIREBASE_SERVICE_ACCOUNT`, `CRON_SECRET`, `BAKALARI_USERNAME` a
+      `BAKALARI_PASSWORD`. Vypnuté workflow je nepotřebují a návrat (4.11)
+      by je nastavil znovu, s novým klíčem. Zůstane `VERCEL_URL` pro
+      `check-status`.
+   4. Klíč Firebase: odebrat `https://spsd-rozvrhy.vercel.app/*` a adresy
+      náhledů.
+   5. cron-job.org: smazat vypnuté úlohy a PAT pro dispatch.
+4. **Tokeny starých zařízení** zůstanou ve `users`. FCM je zneplatní až
+   tehdy, když uživatel v prohlížeči odebere oprávnění nebo data webu.
+   Smazat je jednorázově (např. dokumenty bez zápisu od začátku přechodu)
+   může jen skript, který zatím není. Rozhoduje student.
+
+Varianta B (jednorázový převod identity na nový původ, 3.3) by uživatelům
+nastavení i upozornění přenesla. Musela by být hotová a vyzkoušená na
+telefonech dřív, než se Vercel vypne, protože potřebuje oba původy zároveň.
