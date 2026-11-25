@@ -285,3 +285,59 @@ test('HTTP cron: po běhu ok i partial se uložené změny hned odešlou, po vý
         for (const p of ['users/watcher', 'changes/c-http']) db._store.delete(p);
     }
 });
+
+// On Vercel the CDN answers repeated /api/status requests for 30 s
+// (s-maxage); behind nginx and Cloudflare nothing does (Cloudflare caches no
+// path without a file extension), and every open tab asks every 2 minutes.
+test('/api/status na vlastním serveru: proces drží stav 30 s jako CDN Vercelu (2 čtení Firestore na 30 s), chybu ne', async () => {
+    const status = require('../routes/status');
+    const saved = { NODE_ENV: process.env.NODE_ENV, VERCEL: process.env.VERCEL };
+    db._store.set('system/health', { lastSuccessAt: new Date(Date.now() - 5 * 60000).toISOString(), lastStatus: 'ok' });
+    const realCollection = db.collection;
+    let reads = 0;
+    db.collection = (...args) => { reads++; return realCollection.apply(db, args); };
+    const app = express();
+    app.use('/api', status);
+    const { base, close } = await listen(app);
+    try {
+        process.env.NODE_ENV = 'production';
+        delete process.env.VERCEL;
+        status.resetCache();
+        for (let i = 0; i < 5; i++) assert.equal((await fetch(base + '/api/status')).status, 200);
+        assert.equal(reads, 2, 'one getStatus (health + legacy) for five requests');
+        // the HTTP code still follows ?strict=1, from the same cached status
+        db._store.set('system/health', { lastSuccessAt: new Date(Date.now() - 13 * 3600 * 1000).toISOString(), lastStatus: 'network' });
+        assert.equal((await fetch(base + '/api/status?strict=1')).status, 200, 'the cached answer (at most 30 s old)');
+        assert.equal(reads, 2);
+
+        // 30 s later it is read again
+        const t0 = Date.now();
+        const s1 = await status.cachedStatus(process.env, t0 + 31000);
+        assert.equal(s1.isHealthy, false);
+        assert.equal(reads, 4);
+
+        // an error is never kept
+        status.resetCache();
+        const restore = quiet();
+        db.collection = () => { throw new Error('synthetic Firestore outage'); };
+        try {
+            assert.equal((await fetch(base + '/api/status')).status, 500);
+        } finally {
+            restore();
+            db.collection = (...args) => { reads++; return realCollection.apply(db, args); };
+        }
+        assert.equal((await fetch(base + '/api/status')).status, 200, 'read again after the failure');
+
+        // on Vercel (its CDN caches) and outside production every request reads
+        process.env.VERCEL = '1';
+        const before = reads;
+        await fetch(base + '/api/status');
+        await fetch(base + '/api/status');
+        assert.equal(reads, before + 4);
+    } finally {
+        db.collection = realCollection;
+        for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+        status.resetCache();
+        await close();
+    }
+});
