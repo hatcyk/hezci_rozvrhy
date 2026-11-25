@@ -95,7 +95,7 @@ test('CORS: stránka na kterékoli doméně volá své API bez CORS_ORIGINS (Ori
     assert.equal(process.env.CORS_ORIGINS, undefined);
     // The browser sends Origin on every POST and on fetch() even to its own
     // origin; such a request is same-origin and needs no Access-Control-* answer.
-    for (const host of ['rozvrh.baratslab.eu', 'spsd-rozvrhy.vercel.app', 'spsd-rozvrhy-git-dev-hatcyk.vercel.app', 'rozvrh.skola.cz']) {
+    for (const host of ['rozvrhy.baratslab.eu', 'spsd-rozvrhy.vercel.app', 'spsd-rozvrhy-git-dev-hatcyk.vercel.app', 'rozvrh.skola.cz']) {
         const page = { Host: host, Origin: `https://${host}`, 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'cors' };
         const auth = await raw('POST', '/api/auth', { ...page, 'Content-Type': 'application/json' }, '{}');
         assert.equal(auth.status, 200, `${host}: ${auth.body}`);
@@ -110,15 +110,15 @@ test('CORS: stránka na kterékoli doméně volá své API bez CORS_ORIGINS (Ori
 test('CORS: cizí původ povolení nedostane, ani s podvrženým Host / X-Forwarded-Host', async () => {
     const acao = (r) => r.headers['access-control-allow-origin'];
     const evil = 'https://evil.example';
-    assert.equal(acao(await raw('GET', '/api/status', { Host: 'rozvrh.baratslab.eu', Origin: evil })), undefined);
+    assert.equal(acao(await raw('GET', '/api/status', { Host: 'rozvrhy.baratslab.eu', Origin: evil })), undefined);
     // the server never derives "its own" origin from the request, so neither header can make it match
-    assert.equal(acao(await raw('GET', '/api/status', { Host: 'rozvrh.baratslab.eu', Origin: evil, 'X-Forwarded-Host': 'evil.example' })), undefined);
+    assert.equal(acao(await raw('GET', '/api/status', { Host: 'rozvrhy.baratslab.eu', Origin: evil, 'X-Forwarded-Host': 'evil.example' })), undefined);
     assert.equal(acao(await raw('GET', '/api/status', { Host: 'evil.example', Origin: evil })), undefined);
     // the two domains of one deployment do not call each other: each page talks to its own origin
-    assert.equal(acao(await raw('GET', '/api/status', { Host: 'rozvrh.baratslab.eu', Origin: 'https://spsd-rozvrhy.vercel.app' })), undefined);
+    assert.equal(acao(await raw('GET', '/api/status', { Host: 'rozvrhy.baratslab.eu', Origin: 'https://spsd-rozvrhy.vercel.app' })), undefined);
 
     const preflight = (origin) => raw('OPTIONS', '/api/fcm/subscribe', {
-        Host: 'rozvrh.baratslab.eu', Origin: origin,
+        Host: 'rozvrhy.baratslab.eu', Origin: origin,
         'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'authorization,content-type',
     });
     assert.equal(acao(await preflight(evil)), undefined, 'preflight of a foreign page fails: the POST is never sent');

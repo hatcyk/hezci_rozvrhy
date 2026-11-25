@@ -5,7 +5,7 @@ serverless funkce), sběr dat na **GitHub Actions** a data ve **Firebase**
 (projekt `barat-bakalari`). Kapitola 1 popisuje přechod na verzi 2.0.0:
 sekce 1.1–1.7 jednotlivé části, **postup vydání krok za krokem je v 1.8**,
 návrat v 1.9. Kapitola 2 popisuje provoz na vlastním serveru, kapitola 3
-vlastní doménu (např. `rozvrh.baratslab.eu`) a přechod uživatelů na ni.
+vlastní doménu (např. `rozvrhy.baratslab.eu`) a přechod uživatelů na ni.
 
 ## 1. Nasazení verze 2.0.0 (Vercel)
 
@@ -565,7 +565,7 @@ Název domény je v celé kapitole jen v proměnné níže. Pro jiný název zm�
 tento řádek a hodnoty, které podle něj vyplníš v administracích:
 
 ```bash
-DOMENA=rozvrh.baratslab.eu
+DOMENA=rozvrhy.baratslab.eu
 STARA=spsd-rozvrhy.vercel.app
 ```
 
@@ -582,16 +582,18 @@ plánované úlohy, zbytek jsou kontroly. Stará adresa po celou dobu běží d�
    `0 issue "letsencrypt.org"`: Vercel vydává certifikát Let's Encrypt
    výzvou HTTP-01.
 1. **Vercel** → projekt → Settings → **Domains** → **Add Existing** →
-   `rozvrh.baratslab.eu`. Prostředí Production a **žádné** „Redirect to“.
+   `rozvrhy.baratslab.eu`. Prostředí Production a **žádné** „Redirect to“.
    Vercel ukáže záznam `CNAME`, jehož hodnota je jedinečná pro projekt
    (např. `d1d4fc829fe7bc7c.vercel-dns-017.com.`). Zkopíruj ji přesně,
    i s případnou tečkou na konci, ne hodnotu z jiného návodu. Když Vercel místo toho chce ověření záznamem `TXT` na
    `_vercel.baratslab.eu`, doménu už používá jiný účet nebo tým Vercelu
    (třeba kvůli `odjezdy`). Ten záznam pak přidej v kroku 2 také.
-   *Ověření:* v Domains je `rozvrh.baratslab.eu` (čeká na DNS) a
+   *Ověření:* v Domains je `rozvrhy.baratslab.eu` (čeká na DNS) a
    `spsd-rozvrhy.vercel.app` beze změny.
-2. **Cloudflare** → zóna `baratslab.eu` → DNS → Records → **Add record**:
-   Type `CNAME`, Name `rozvrh`, Target = hodnota z Vercelu, **Proxy status
+2. **Cloudflare** → zóna `baratslab.eu` → DNS → Records. Existující záznam
+   pro `rozvrhy` (25. 11. 2026 tam byl `A` přes proxy na hosting Hestia, který
+   vrací 502) nejdřív **smaž**. Pak **Add record**:
+   Type `CNAME`, Name `rozvrhy`, Target = hodnota z Vercelu, **Proxy status
    vypnutý (DNS only, šedý mráček)**, TTL Auto → Save. Záznam `AAAA`
    nepřidávej, Vercel IPv6 nepodporuje. Proč ne proxy, je pod tímto
    postupem.
@@ -607,7 +609,7 @@ plánované úlohy, zbytek jsou kontroly. Stará adresa po celou dobu běží d�
    *Ověření:*
    ```bash
    openssl s_client -connect $DOMENA:443 -servername $DOMENA </dev/null 2>/dev/null \
-     | openssl x509 -noout -subject -issuer          # CN = rozvrh.baratslab.eu, vydavatel Let's Encrypt
+     | openssl x509 -noout -subject -issuer          # CN = rozvrhy.baratslab.eu, vydavatel Let's Encrypt
    curl -sI https://$DOMENA/ | grep -iE '^(server|x-vercel-id|cf-ray)'   # server: Vercel, x-vercel-id, žádné cf-ray
    ```
    Pak kontrolní seznam 1.7 s `URL=https://$DOMENA`.
@@ -615,7 +617,7 @@ plánované úlohy, zbytek jsou kontroly. Stará adresa po celou dobu běží d�
    `barat-bakalari` → APIs & Services → **Credentials** → API keys → klíč,
    jehož hodnota je `apiKey` v `public/index.html` (obvykle „Browser key
    (auto created by Firebase)“) → Application restrictions: **Websites** →
-   **Add** → `https://rozvrh.baratslab.eu/*` → Done → **Save**. Stávající
+   **Add** → `https://rozvrhy.baratslab.eu/*` → Done → **Save**. Stávající
    položky nemaž: stará doména musí fungovat dál a
    `tools/e2e-notifications.js` posílá ve výchozím stavu `Referer` staré
    domény (jiný nastavíš přes `E2E_REFERER`). Podle tohoto nástroje je klíč
@@ -638,7 +640,7 @@ plánované úlohy, zbytek jsou kontroly. Stará adresa po celou dobu běží d�
    přesměrováním nebo oknem (OAuth). Aplikace se přihlašuje vlastním
    tokenem, takže je nepotřebuje; přidání neuškodí.
 5. **GitHub** → Settings → Secrets and variables → Actions → `VERCEL_URL` →
-   Update → `https://rozvrh.baratslab.eu` (bez lomítka na konci). Tentýž
+   Update → `https://rozvrhy.baratslab.eu` (bez lomítka na konci). Tentýž
    secret berou `check-status.yml`, `prefetch.yml`, `process-notifications.yml`,
    `cleanup.yml` a `lesson-reminders.yml`.
    *Ověření:* Actions → *Check API Status* → Run workflow: zelený běh a
@@ -649,8 +651,8 @@ plánované úlohy, zbytek jsou kontroly. Stará adresa po celou dobu běží d�
    zeleně a nic neudělal. `lesson-reminders.yml` neselže nikdy, u něj
    zkontroluj v logu `HTTP 200`.
 6. **cron-job.org:** úlohy Notifikace a Upomínky (1.5, kroky 3–4) → Edit →
-   URL `https://rozvrh.baratslab.eu/api/cron/process-notifications` a
-   `https://rozvrh.baratslab.eu/api/cron/lesson-reminders`. Hlavička
+   URL `https://rozvrhy.baratslab.eu/api/cron/process-notifications` a
+   `https://rozvrhy.baratslab.eu/api/cron/lesson-reminders`. Hlavička
    `Authorization: Bearer <CRON_SECRET>` zůstává. Úloha Prefetch volá GitHub
    API a nemění se. Na přesměrování ze staré adresy nespoléhej: při
    přesměrování na jiný host se `Authorization` nepředá (curl ji zahodí;
@@ -741,7 +743,7 @@ Zdroje (ověřeno 19. 11. 2026):
 ### 3.2 Přechod uživatelů na nový původ
 
 Prohlížeč drží všechno po **původech** (schéma + host + port). Pro něj je
-`https://rozvrh.baratslab.eu` jiná aplikace než `https://spsd-rozvrhy.vercel.app`:
+`https://rozvrhy.baratslab.eu` jiná aplikace než `https://spsd-rozvrhy.vercel.app`:
 
 | Co | Kde to je | Na novém původu |
 |---|---|---|
@@ -785,7 +787,7 @@ upozornění odnese. Návrh je ve 3.3 (neimplementováno).
   ploše nedojde, je potřeba opsat kód.
 
 **Varianta C: tvrdé přesměrování.** Vercel → Domains → `spsd-rozvrhy.vercel.app`
-→ Edit → Redirect to `rozvrh.baratslab.eu` (přesměruje všechny cesty; zda
+→ Edit → Redirect to `rozvrhy.baratslab.eu` (přesměruje všechny cesty; zda
 Vercel tuto volbu nabízí i u domény `*.vercel.app`, jsem neověřil, jinak
 redirect ve `vercel.json`).
 
@@ -820,7 +822,7 @@ i pak bez `/api/*`. Rozhoduje student.
 Převádí se identita, ne data: oblíbené a nastavení upozornění jsou ve
 Firestore pod uid a s identitou přejdou samy; `settings` nese jen místní
 nastavení z `localStorage`. Cílová adresa je jen v proměnné prostředí
-`TRANSFER_TARGET_ORIGIN` (např. `https://rozvrh.baratslab.eu`). Bez ní je
+`TRANSFER_TARGET_ORIGIN` (např. `https://rozvrhy.baratslab.eu`). Bez ní je
 převod vypnutý (404). Klient ji dostane od serveru a nikdy ji nebere z adresy
 stránky, takže nevznikne otevřené přesměrování.
 
