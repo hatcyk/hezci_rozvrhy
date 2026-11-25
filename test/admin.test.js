@@ -169,6 +169,51 @@ test('clientIp: X-Real-IP / X-Forwarded-For jen na Vercelu, jinak adresa spojen�
     assert.equal(clientIp({ ...req, headers: { 'x-forwarded-for': '198.51.100.1, 10.0.0.1' } }, { TRUST_PROXY: '1' }), '198.51.100.1');
 });
 
+// Hestia: Cloudflare (proxy) -> nginx on the same machine -> this server. nginx
+// has no real_ip for Cloudflare, so its X-Real-IP is a Cloudflare node shared by
+// many visitors; the visitor is in CF-Connecting-IP, which anybody who goes to
+// the server's IP directly (around Cloudflare) can send as well.
+test('clientIp (TRUST_PROXY=cloudflare): návštěvník z CF-Connecting-IP jen od uzlu Cloudflare', () => {
+    const env = { TRUST_PROXY: 'cloudflare' };
+    const viaNginx = (headers, remoteAddress = '127.0.0.1') => clientIp({ headers, socket: { remoteAddress } }, env);
+    // through Cloudflare (IPv4 and IPv6 nodes, an IPv6 visitor)
+    assert.equal(viaNginx({ 'x-real-ip': '162.158.10.1', 'cf-connecting-ip': '203.0.113.7', 'x-forwarded-for': '203.0.113.7, 162.158.10.1' }), '203.0.113.7');
+    assert.equal(viaNginx({ 'x-real-ip': '2a06:98c0:3600::1', 'cf-connecting-ip': '2001:db8:1:2::3' }), '2001:db8:1:2::3');
+    assert.equal(viaNginx({ 'x-real-ip': '172.71.255.254', 'cf-connecting-ip': '203.0.113.8' }), '203.0.113.8', 'last address of 172.64.0.0/13');
+    assert.equal(viaNginx({ 'x-real-ip': '::ffff:104.16.0.1', 'cf-connecting-ip': '203.0.113.9' }), '203.0.113.9', 'IPv4-mapped');
+    // around Cloudflare, straight to the server: the forged header is ignored
+    assert.equal(viaNginx({ 'x-real-ip': '198.51.100.9', 'cf-connecting-ip': '203.0.113.7', 'x-forwarded-for': '203.0.113.7, 198.51.100.9' }), '198.51.100.9');
+    assert.equal(viaNginx({ 'x-real-ip': '172.72.0.1', 'cf-connecting-ip': '203.0.113.7' }), '172.72.0.1', 'just outside 172.64.0.0/13');
+    // a Worker (of any account) sets CF-Connecting-IP itself
+    assert.equal(viaNginx({ 'x-real-ip': '162.158.10.1', 'cf-connecting-ip': '203.0.113.7', 'cf-worker': 'evil.example' }), '162.158.10.1');
+    // nonsense in the headers
+    assert.equal(viaNginx({ 'x-real-ip': '162.158.10.1', 'cf-connecting-ip': '203.0.113.7, 198.51.100.1' }), '162.158.10.1');
+    assert.equal(viaNginx({ 'x-real-ip': '162.158.10.1' }), '162.158.10.1');
+    assert.equal(viaNginx({ 'x-real-ip': 'garbage', 'cf-connecting-ip': '203.0.113.7' }), '127.0.0.1');
+    assert.equal(viaNginx({}), '127.0.0.1');
+    // X-Real-IP counts only from the proxy on this machine: a direct connection decides by its own address
+    assert.equal(viaNginx({ 'x-real-ip': '162.158.10.1', 'cf-connecting-ip': '203.0.113.7' }, '198.51.100.30'), '198.51.100.30');
+    assert.equal(viaNginx({ 'cf-connecting-ip': '203.0.113.7' }, '162.158.10.2'), '203.0.113.7', 'Cloudflare connected directly');
+    // nginx with real_ip for Cloudflare (X-Real-IP is the visitor already) or the proxy switched off
+    assert.equal(viaNginx({ 'x-real-ip': '203.0.113.7' }), '203.0.113.7');
+    // the other modes are unchanged
+    const req = { headers: { 'x-real-ip': '162.158.10.1', 'cf-connecting-ip': '203.0.113.7' }, socket: { remoteAddress: '127.0.0.1' } };
+    assert.equal(clientIp(req, { TRUST_PROXY: '1' }), '162.158.10.1');
+    assert.equal(clientIp(req, {}), '127.0.0.1');
+});
+
+test('rozsahy Cloudflare: IPv4 i IPv6 z cloudflare.com/ips, nic navíc', () => {
+    const { isCloudflareIp, CLOUDFLARE_RANGES } = require('../backend/cloudflare-ips');
+    assert.equal(CLOUDFLARE_RANGES.length, 22);
+    for (const ip of ['173.245.48.1', '103.21.247.255', '141.101.127.255', '188.114.96.9', '198.41.255.255', '162.159.0.1', '104.27.255.255', '131.0.75.255',
+        '2400:cb00::1', '2606:4700:3030::6815:1', '2a06:98c7:ffff::1', '2c0f:f248::1']) {
+        assert.equal(isCloudflareIp(ip), true, ip);
+    }
+    for (const ip of ['173.245.64.0', '104.28.0.0', '8.8.8.8', '127.0.0.1', '10.0.0.1', '2a06:98c8::1', '2001:db8::1', '::1', '', 'x', undefined]) {
+        assert.equal(isCloudflareIp(ip), false, String(ip));
+    }
+});
+
 test('health: stáří dat, poslední běh každé úlohy, no-store', async () => {
     const r = await get('/api/admin/health');
     assert.equal(r.headers.get('cache-control'), 'no-store');

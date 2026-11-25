@@ -381,6 +381,31 @@ test('noví uživatelé: IPv6 se počítá po prefixu /64', async () => {
     });
 });
 
+test('noví uživatelé za Cloudflare (TRUST_PROXY=cloudflare): každý návštěvník má svůj limit, podvržená hlavička mimo Cloudflare nepomůže', async () => {
+    process.env.TRUST_PROXY = 'cloudflare';
+    try {
+        // nginx on this machine reports the Cloudflare node in X-Real-IP
+        const edge = '162.158.10.1';
+        const via = (visitor, uid, i = 0) => {
+            const [p, body] = CREATE[i % CREATE.length](uid);
+            return post(p, body, { ...asUser(uid), 'x-real-ip': edge, 'cf-connecting-ip': visitor, 'x-forwarded-for': `${visitor}, ${edge}` });
+        };
+        for (let i = 0; i < 60; i++) assert.equal((await via('198.51.100.40', newUid(4000 + i), i)).status, 200, `new user ${i + 1}`);
+        assert.equal((await via('198.51.100.40', newUid(4100))).status, 429, 'the visitor reached the limit');
+        assert.equal((await via('198.51.100.41', newUid(4101))).status, 200, 'another visitor behind the same Cloudflare node');
+
+        // straight to the server's IP: a new forged CF-Connecting-IP for every request does not help
+        const direct = (uid, i) => {
+            const [p, body] = CREATE[i % CREATE.length](uid);
+            return post(p, body, { ...asUser(uid), 'x-real-ip': '203.0.113.50', 'cf-connecting-ip': `198.51.100.${100 + (i % 100)}` });
+        };
+        for (let i = 0; i < 60; i++) assert.equal((await direct(newUid(4200 + i), i)).status, 200);
+        assert.equal((await direct(newUid(4300), 7)).status, 429, 'counted as 203.0.113.50');
+    } finally {
+        delete process.env.TRUST_PROXY;
+    }
+});
+
 test('limit nových uživatelů: NEW_USERS_PER_IP_LIMIT, výchozí 60', () => {
     const { newUsersLimit } = require('../routes/new-users');
     assert.equal(newUsersLimit({}), 60);

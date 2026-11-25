@@ -22,17 +22,58 @@ const express = require('express');
 const admin = require('../backend/admin');
 const { safeEqual, bearerToken, isProductionEnv } = require('../backend/auth-middleware');
 const { getFirestore } = require('../backend/firebase-admin-init');
+const { isCloudflareIp } = require('../backend/cloudflare-ips');
 
 // openssl rand -base64 32 gives 44 characters; anything this short is guessable.
 const MIN_SECRET_LENGTH = 16;
+
+const LOOPBACK_RE = /^(?:127\.\d+\.\d+\.\d+|::1|::ffff:127\.\d+\.\d+\.\d+)$/;
+
+/** The value of a header that holds exactly one IP address, else null. */
+function headerIp(value) {
+    if (typeof value !== 'string') return null;
+    const address = value.trim();
+    return net.isIP(address) ? address : null;
+}
+
+/**
+ * TRUST_PROXY=cloudflare: Cloudflare (proxy) -> a reverse proxy on this
+ * machine (nginx, which writes the address it sees into X-Real-IP) -> here.
+ *
+ * 1. The hop in front of nginx: X-Real-IP, but only when the connection came
+ *    from this machine; a direct connection is judged by its own address.
+ * 2. When that hop is a Cloudflare node, the visitor is CF-Connecting-IP,
+ *    except for Worker subrequests (CF-Worker): a Worker of any account may
+ *    send to the server's IP with a CF-Connecting-IP it chose itself.
+ *
+ * Anybody who goes around Cloudflare straight to the server's IP can forge
+ * CF-Connecting-IP and X-Forwarded-For, but not the address nginx sees, so
+ * they are counted as themselves. A hop count (the n-th X-Forwarded-For entry
+ * from the right) would trust the forged entries in that case. Works also when
+ * nginx restores the visitor itself (real_ip) or the proxy is switched off:
+ * X-Real-IP then is no Cloudflare address and is taken as it is.
+ */
+function cloudflareClientIp(req, socketIp) {
+    let peer = socketIp;
+    if (LOOPBACK_RE.test(socketIp)) peer = headerIp(req.headers['x-real-ip']) || socketIp;
+    if (isCloudflareIp(peer) && req.headers['cf-worker'] === undefined) {
+        const visitor = headerIp(req.headers['cf-connecting-ip']);
+        if (visitor) return visitor;
+    }
+    return peer;
+}
 
 /**
  * Client address for the rate limiter and the audit hash. On Vercel the
  * platform overwrites X-Forwarded-For / X-Real-IP ("do not forward external
  * IPs ... to prevent IP spoofing"); elsewhere these headers are client
- * controlled, so the socket address is used unless TRUST_PROXY=1.
+ * controlled, so the socket address is used unless TRUST_PROXY says
+ * otherwise: '1' = a reverse proxy of our own overwrites X-Real-IP (or
+ * X-Forwarded-For), 'cloudflare' = see cloudflareClientIp().
  */
 function clientIp(req, env = process.env) {
+    const socketIp = (req.socket && req.socket.remoteAddress) || 'unknown';
+    if (env.TRUST_PROXY === 'cloudflare') return cloudflareClientIp(req, socketIp);
     const trusted = env.VERCEL === '1' || env.VERCEL === 'true' || env.TRUST_PROXY === '1';
     if (trusted) {
         const real = req.headers['x-real-ip'];
@@ -40,7 +81,7 @@ function clientIp(req, env = process.env) {
         const xff = req.headers['x-forwarded-for'];
         if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim();
     }
-    return (req.socket && req.socket.remoteAddress) || 'unknown';
+    return socketIp;
 }
 
 /**
