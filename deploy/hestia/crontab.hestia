@@ -1,0 +1,39 @@
+# Lepší Rozvrh — scheduled jobs on the Hestia hosting (DEPLOYMENT.md, 4.8).
+#
+# Add every line below as one job in the Hestia panel: CRON → Add job,
+# Minute / Hour / Day / Month / Day of week = the first five fields,
+# Command = the rest of the line. Do NOT use `crontab -e`: Hestia writes the
+# user's crontab from its own list and drops lines it does not know.
+# The panel takes no variable lines (CRON_TZ=, PATH=), so every command
+# carries its full paths.
+#
+# UZIVATEL = the hosting user (`echo $HOME` over SSH shows /home/<user>).
+# Print the lines with the real home directory:
+#     sed "s#/home/UZIVATEL#$HOME#" deploy/hestia/crontab.hestia | grep -v '^#'
+#
+# Times are the server's: Europe/Prague (timedatectl). The app computes its
+# own times in Europe/Prague as well, so only the start times depend on it.
+#
+# Node: /opt/nodejs/22 (package.json "engines": 22.x), the same version the
+# web process runs on after 4.4. Logs: private/logs next to the pm2 logs.
+# Locks (flock -n): a job is skipped while its previous run still holds the
+# lock (a slow Bakaláři can stretch a prefetch past 15 minutes). The lock
+# files live in private/, not in /tmp shared with other users.
+
+# Prefetch from Bakaláři + change detection: every 15 minutes on school days
+# 6:00-17:59 (the hours /api/status counts as school hours, data older than
+# 120 min is stale then) ...
+*/15 6-17 * * 1-5 cd /home/UZIVATEL/web/rozvrhy.baratslab.eu/private/nodeapp && RUN_TRIGGER=cron /usr/bin/flock -n ../cron-prefetch.lock /opt/nodejs/22/bin/node scripts/run-prefetch.js >> ../logs/cron-prefetch.log 2>&1
+# ... and once an hour otherwise (evenings, nights, weekends: 12 h limit).
+7 0-5,18-23 * * 1-5 cd /home/UZIVATEL/web/rozvrhy.baratslab.eu/private/nodeapp && RUN_TRIGGER=cron /usr/bin/flock -n ../cron-prefetch.lock /opt/nodejs/22/bin/node scripts/run-prefetch.js >> ../logs/cron-prefetch.log 2>&1
+7 * * * 0,6 cd /home/UZIVATEL/web/rozvrhy.baratslab.eu/private/nodeapp && RUN_TRIGGER=cron /usr/bin/flock -n ../cron-prefetch.lock /opt/nodejs/22/bin/node scripts/run-prefetch.js >> ../logs/cron-prefetch.log 2>&1
+
+# Push notifications for the changes found by the prefetch: every 5 minutes.
+*/5 * * * * cd /home/UZIVATEL/web/rozvrhy.baratslab.eu/private/nodeapp && RUN_TRIGGER=cron /usr/bin/flock -n ../cron-notifications.lock /opt/nodejs/22/bin/node scripts/process-notifications.js >> ../logs/cron-notifications.log 2>&1
+
+# "Next lesson" reminders: every minute on school days 7:00-17:59 (windows
+# from 7:04 for the 0th lesson to 17:39 for the 12th).
+* 7-17 * * 1-5 cd /home/UZIVATEL/web/rozvrhy.baratslab.eu/private/nodeapp && RUN_TRIGGER=cron /usr/bin/flock -n ../cron-reminders.lock /opt/nodejs/22/bin/node scripts/send-lesson-reminders.js >> ../logs/cron-reminders.log 2>&1
+
+# Prune old records nightly (reminders 7 days, changes 2, runs 30, audit 90).
+17 2 * * * cd /home/UZIVATEL/web/rozvrhy.baratslab.eu/private/nodeapp && RUN_TRIGGER=cron /usr/bin/flock -n ../cron-cleanup.lock /opt/nodejs/22/bin/node scripts/cleanup.js >> ../logs/cron-cleanup.log 2>&1
