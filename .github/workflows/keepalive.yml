@@ -3,6 +3,9 @@ name: Keep scheduled workflows alive
 # GitHub disables every scheduled workflow after 60 days without commits
 # (that is what silently stopped prefetch on 2026-08-15). Re-enabling a
 # workflow through the API resets that counter, so do it once a week.
+# A workflow disabled by hand stays disabled: on an own server the jobs run
+# from its cron (DEPLOYMENT.md, chapter 4) and a second copy here would run
+# every job twice. Only `active` and `disabled_inactivity` are touched.
 on:
   schedule:
     - cron: '0 3 * * 1'
@@ -18,7 +21,12 @@ jobs:
       - name: Re-enable scheduled workflows
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           for wf in prefetch.yml process-notifications.yml check-status.yml cleanup.yml lesson-reminders.yml keepalive.yml; do
-            gh workflow enable "$wf" --repo "${{ github.repository }}" && echo "enabled $wf"
+            state=$(gh api "repos/$REPO/actions/workflows/$wf" --jq .state || echo unknown)
+            case "$state" in
+              active|disabled_inactivity) gh workflow enable "$wf" --repo "$REPO" && echo "enabled $wf" ;;
+              *) echo "skipped $wf ($state)" ;;
+            esac
           done

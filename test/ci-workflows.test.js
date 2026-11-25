@@ -82,3 +82,51 @@ test('rules.yml: emulátor pravidel při změně pravidel nebo jejich testu', ()
         assert.ok(!(dep in (pkg.dependencies || {})) && !(dep in (pkg.devDependencies || {})), `${dep} nepatří do package.json`);
     }
 });
+
+// keepalive.yml re-enables the scheduled workflows every week. On the own
+// server (DEPLOYMENT.md, chapter 4) the jobs run from its cron and the GitHub
+// copies are disabled by hand; re-enabling those would run every job twice
+// (two prefetches, every notification sent twice). A fake `gh` stands in for
+// the GitHub CLI, nothing leaves this machine.
+test('keepalive.yml: ručně vypnutý workflow znovu nezapne, ostatní ano', (t) => {
+    const { spawnSync } = require('node:child_process');
+    const os = require('node:os');
+    if (spawnSync('bash', ['--version']).status !== 0) return t.skip('bash není k dispozici');
+    const src = workflows['keepalive.yml'];
+    const lines = step(src, 'Re-enable scheduled workflows').split('\n');
+    const at = lines.findIndex((l) => /^\s+run: \|\s*$/.test(l));
+    assert.ok(at > 0, 'run: |');
+    const body = lines.slice(at + 1).filter((l) => l.trim());
+    const indent = Math.min(...body.map((l) => l.search(/\S/)));
+    const script = body.map((l) => l.slice(indent)).join('\n');
+    assert.doesNotMatch(script, /\$\{\{/, 'values come from env, not ${{ }}');
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'keepalive-'));
+    try {
+        const log = path.join(dir, 'gh.log');
+        fs.writeFileSync(path.join(dir, 'gh'), [
+            '#!/usr/bin/env bash',
+            'echo "$*" >> "$GH_LOG"',
+            'if [ "$1" = api ]; then',
+            '  wf=${2##*/}; v="STATE_${wf//[.-]/_}"',
+            '  [ "${!v}" = fail ] && exit 1',
+            '  echo "${!v:-active}"',
+            'fi',
+        ].join('\n'), { mode: 0o755 });
+        const r = spawnSync('bash', ['-e', '-c', script], {
+            encoding: 'utf8',
+            env: {
+                PATH: `${dir}:${process.env.PATH}`, GH_LOG: log, REPO: 'owner/repo', GH_TOKEN: 'x',
+                STATE_prefetch_yml: 'disabled_manually', STATE_cleanup_yml: 'disabled_inactivity', STATE_lesson_reminders_yml: 'fail',
+            },
+        });
+        assert.equal(r.status, 0, r.stdout + r.stderr);
+        const enabled = fs.readFileSync(log, 'utf8').split('\n').filter((l) => l.startsWith('workflow enable'))
+            .map((l) => l.split(' ')[2]);
+        assert.deepEqual(enabled.sort(), ['check-status.yml', 'cleanup.yml', 'keepalive.yml', 'process-notifications.yml']);
+        assert.match(r.stdout, /prefetch\.yml.*disabled_manually/);
+        assert.match(fs.readFileSync(log, 'utf8'), /^workflow enable cleanup\.yml --repo owner\/repo$/m);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
