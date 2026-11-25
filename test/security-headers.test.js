@@ -154,3 +154,31 @@ test('/api/csp-report: 204, jeden řádek do logu bez query, strop na minutu', a
         await local.close();
     }
 });
+
+// Vercel sends Strict-Transport-Security on its own; a self-hosted server
+// (nginx / Cloudflare in front, Express behind) did not send it at all, so a
+// first visit typed as http:// could be downgraded. Browsers ignore the header
+// on plain HTTP (RFC 6797, 8.1), so it only matters for HTTPS responses.
+test('HSTS: vlastní server v produkci přes HTTPS ano, na Vercelu, mimo produkci a přes HTTP ne', async () => {
+    const express = require('express');
+    const ask = async (env, headers = {}) => {
+        const app = express();
+        app.use(sec.createSecurityHeaders({ indexHtmlPath: null, env }));
+        app.get('/', (req, res) => res.send('ok'));
+        const local = await listen(app);
+        try {
+            return (await fetch(local.base + '/', { headers })).headers.get('strict-transport-security');
+        } finally {
+            await local.close();
+        }
+    };
+    const https = { 'x-forwarded-proto': 'https' };
+    assert.equal(await ask({ NODE_ENV: 'production' }, https), sec.HSTS);
+    assert.match(sec.HSTS, /^max-age=63072000$/, 'two years, like Vercel');
+    assert.equal(await ask({ NODE_ENV: 'production' }, { 'x-forwarded-proto': 'https, http' }), sec.HSTS, 'first hop decides');
+    assert.equal(await ask({ NODE_ENV: 'production' }), null, 'plain HTTP: browsers would ignore it');
+    assert.equal(await ask({ NODE_ENV: 'production' }, { 'x-forwarded-proto': 'http' }), null);
+    assert.equal(await ask({ NODE_ENV: 'production', VERCEL: '1' }, https), null, 'Vercel adds its own');
+    assert.equal(await ask({ NODE_ENV: 'development' }, https), null, 'not on a dev machine (would stick to localhost)');
+    assert.equal(await ask({}, https), null);
+});

@@ -138,10 +138,27 @@ function readHashes(indexHtmlPath) {
 }
 
 /**
- * Express middleware. The hashes are computed from index.html once, at start.
- * @param {{ indexHtmlPath?: string|null }} [options]
+ * Strict-Transport-Security of a self-hosted server. Vercel adds the header
+ * itself (two years), so it is not part of vercel.json; behind nginx (and
+ * Cloudflare) nothing else sends it. Only in production, so that a developer's
+ * https://localhost does not get pinned, and only on HTTPS responses: browsers
+ * ignore it on plain HTTP anyway (RFC 6797, 8.1), which is also why a forged
+ * X-Forwarded-Proto cannot do any harm.
  */
-function createSecurityHeaders({ indexHtmlPath = DEFAULT_INDEX_HTML } = {}) {
+const HSTS = 'max-age=63072000';
+
+function wantsHsts(req, env) {
+    if (env.NODE_ENV !== 'production' || env.VERCEL) return false;
+    if (req.socket && req.socket.encrypted) return true;
+    const proto = req.headers['x-forwarded-proto'];
+    return typeof proto === 'string' && proto.split(',')[0].trim().toLowerCase() === 'https';
+}
+
+/**
+ * Express middleware. The hashes are computed from index.html once, at start.
+ * @param {{ indexHtmlPath?: string|null, env?: Object }} [options]
+ */
+function createSecurityHeaders({ indexHtmlPath = DEFAULT_INDEX_HTML, env = process.env } = {}) {
     const appCsp = buildAppCsp({ scriptHashes: indexHtmlPath ? readHashes(indexHtmlPath) : [] });
     const headers = baseHeaders({ appCsp });
     return function securityHeaders(req, res, next) {
@@ -149,6 +166,7 @@ function createSecurityHeaders({ indexHtmlPath = DEFAULT_INDEX_HTML } = {}) {
         if (isAdminPath(req.path)) {
             for (const [name, value] of Object.entries(ADMIN_HEADERS)) res.setHeader(name, value);
         }
+        if (wantsHsts(req, env)) res.setHeader('Strict-Transport-Security', HSTS);
         next();
     };
 }
@@ -174,6 +192,7 @@ module.exports = {
     PERMISSIONS_POLICY,
     ADMIN_CSP,
     ADMIN_HEADERS,
+    HSTS,
     inlineScriptHashes,
     buildAppCsp,
     baseHeaders,
