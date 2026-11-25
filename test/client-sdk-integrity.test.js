@@ -60,17 +60,22 @@ test('index.html loads no code from public npm CDNs', () => {
     assert.ok(!/\bimport\(\s*['"]https?:/.test(html), 'no dynamic import() of a remote module (no SRI possible)');
 });
 
-/** Runs the inline analytics loader of index.html against a minimal window. */
-function runAnalyticsLoader() {
+/**
+ * Runs the inline analytics loader of index.html against a minimal window;
+ * `respond` answers its fetch() (the probe whether Vercel serves the page).
+ */
+function runAnalyticsLoader(respond) {
     const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
     const code = inline.filter((c) => c.includes('/_vercel/'));
     assert.equal(code.length, 1, 'one inline loader');
     const listeners = {};
     const idle = [];
     const appended = [];
+    const fetches = [];
     const window = {
         addEventListener: (type, fn) => (listeners[type] ||= []).push(fn),
         requestIdleCallback: (fn) => idle.push(fn),
+        fetch: (url, init) => { fetches.push({ url, init }); return respond(); },
     };
     const document = {
         createElement: (tag) => ({ tagName: tag.toUpperCase(), dataset: {} }),
@@ -80,16 +85,23 @@ function runAnalyticsLoader() {
     window.window = window;
     window.document = document;
     vm.runInNewContext(code[0], window);
-    return { window, listeners, idle, appended };
+    return { window, listeners, idle, appended, fetches };
 }
 
-test('Vercel Analytics and Speed Insights: own origin, deferred, only after load and an idle moment', () => {
-    const { window, listeners, idle, appended } = runAnalyticsLoader();
-    assert.equal(appended.length, 0, 'nothing on the critical path');
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+const answer = (headers) => () => Promise.resolve({ ok: true, status: 200, headers: new Headers(headers) });
+
+test('Vercel Analytics and Speed Insights: own origin, deferred, only after load and an idle moment, only on Vercel', async () => {
+    // Vercel puts x-vercel-id on every response (any domain of the project)
+    const { window, listeners, idle, appended, fetches } = runAnalyticsLoader(answer({ 'x-vercel-id': 'fra1::abcde-1' }));
+    assert.equal(appended.length + fetches.length, 0, 'nothing on the critical path');
     for (const fn of listeners.load || []) fn();
-    assert.equal(appended.length, 0, 'waits for an idle moment after load');
+    assert.equal(appended.length + fetches.length, 0, 'waits for an idle moment after load');
     assert.equal(idle.length, 1);
     idle[0]();
+    // one small request to this origin, past the service worker (it ignores HEAD) and every cache
+    assert.deepEqual(fetches.map((f) => [f.url, f.init.method, f.init.cache]), [['/', 'HEAD', 'no-store']]);
+    await settle();
     assert.deepEqual(appended.map((s) => s.src).sort(), ['/_vercel/insights/script.js', '/_vercel/speed-insights/script.js']);
     for (const script of appended) {
         assert.equal(script.tagName, 'SCRIPT');
@@ -100,4 +112,15 @@ test('Vercel Analytics and Speed Insights: own origin, deferred, only after load
     window.si('beforeSend', 'y');
     assert.deepEqual(Array.from(window.vaq[0]), ['event', { name: 'x' }]);
     assert.deepEqual(Array.from(window.siq[0]), ['beforeSend', 'y']);
+});
+
+test('Vercel Analytics: on an own server (nginx, Cloudflare) or offline nothing is requested from /_vercel/', async () => {
+    for (const respond of [answer({ server: 'cloudflare', 'cf-ray': '1-PRG' }), answer({}), () => Promise.reject(new TypeError('offline'))]) {
+        const { window, listeners, idle, appended } = runAnalyticsLoader(respond);
+        for (const fn of listeners.load || []) fn();
+        idle[0]();
+        await settle();
+        assert.deepEqual(appended, []);
+        assert.equal(typeof window.va, 'function', 'the queue exists anyway (calls are kept, never sent)');
+    }
 });

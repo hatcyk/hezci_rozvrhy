@@ -92,6 +92,7 @@ function startServer() {
     const source = rewriteGstatic(fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8'));
     const html = state.legacy ? withoutIntegrity(source) : withStubIntegrity(source, state.badIntegrity ? `sha384-${'A'.repeat(64)}` : STUB_SRI);
     if (state.csp) res.set('Content-Security-Policy', state.csp);
+    res.set('x-vercel-id', 'e2e::vercel'); // jako Vercel: stránka pak načte Analytics z /_vercel/*
     res.type('html').send(state.version === 'B' ? asVersionB(html).replace('<head>', '<head><meta name="e2e-version" content="B">') : html);
   });
   app.use((req, res, next) => (state.failPath && req.path === state.failPath ? res.status(503).send('e2e: výpadek') : next()));

@@ -11,10 +11,11 @@ const INDEX_HTML = path.join(__dirname, '..', '..', 'public', 'index.html');
 const APP_CSP = buildAppCsp({ scriptHashes: inlineScriptHashes(fs.readFileSync(INDEX_HTML, 'utf8')) });
 
 test.beforeEach(async ({ page }) => {
-  // Hlavička jen pro dokument (navigace), stejně jako ji posílá server
+  // Hlavička jen pro dokument (navigace), stejně jako ji posílá server. Odpovědi
+  // nesou x-vercel-id jako na Vercelu, takže se načte i Vercel Analytics.
   await page.route((url) => url.pathname === '/' || url.pathname === '/index.html', async (route) => {
     const response = await route.fetch();
-    await route.fulfill({ response, headers: { ...response.headers(), 'content-security-policy': APP_CSP } });
+    await route.fulfill({ response, headers: { ...response.headers(), 'content-security-policy': APP_CSP, 'x-vercel-id': 'e2e::vercel' } });
   });
   await page.addInitScript(() => {
     window.__csp = [];

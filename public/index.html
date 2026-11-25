@@ -671,20 +671,24 @@
         };
     </script>
 
-    <!-- Vercel Speed Insights + Web Analytics from this origin (Vercel serves /_vercel/* once both are
-         enabled in the project; elsewhere 404, harmless): loaded after the app, off the critical path -->
+    <!-- Vercel Speed Insights + Web Analytics from this origin, only where Vercel serves the page (its
+         responses carry x-vercel-id, on any domain of the project; /_vercel/* exists once both are enabled
+         in the project). On an own server nothing is requested. Loaded after the app, off the critical path -->
     <script>
         window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
         window.si = window.si || function () { (window.siq = window.siq || []).push(arguments); };
         window.addEventListener('load', () => {
             const idle = window.requestIdleCallback || ((cb) => setTimeout(cb, 1500));
             idle(() => {
-                for (const src of ['/_vercel/speed-insights/script.js', '/_vercel/insights/script.js']) {
-                    const script = document.createElement('script');
-                    script.src = src;
-                    script.defer = true;
-                    document.head.appendChild(script);
-                }
+                fetch('/', { method: 'HEAD', cache: 'no-store' }).then((response) => {
+                    if (!response.headers.has('x-vercel-id')) return;
+                    for (const src of ['/_vercel/speed-insights/script.js', '/_vercel/insights/script.js']) {
+                        const script = document.createElement('script');
+                        script.src = src;
+                        script.defer = true;
+                        document.head.appendChild(script);
+                    }
+                }, () => {});
             });
         });
     </script>

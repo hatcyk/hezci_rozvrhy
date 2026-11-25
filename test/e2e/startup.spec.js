@@ -45,8 +45,14 @@ test.describe('Požadavky při startu', () => {
     expect(asked).toBe(1);
   });
 
-  test('Vercel Analytics a Speed Insights z vlastní domény, až po načtení stránky; mimo Vercel 404 nic nerozbije', async ({ page, app }) => {
+  test('Vercel Analytics a Speed Insights na Vercelu (odpověď s x-vercel-id) z vlastní domény, až po načtení stránky', async ({ page, app }) => {
     const scripts = ['/_vercel/insights/script.js', '/_vercel/speed-insights/script.js'];
+    // Jako na Vercelu: každá odpověď nese x-vercel-id (tady jen ta na zkušební HEAD /)
+    await page.route((url) => url.pathname === '/', async (route) => {
+      if (route.request().method() !== 'HEAD') return route.fallback();
+      const response = await route.fetch();
+      return route.fulfill({ response, headers: { ...response.headers(), 'x-vercel-id': 'e2e::vercel' } });
+    });
     // Pořadí událostí z prohlížeče: načtení stránky, pak teprve požadavky analytiky
     const events = [];
     page.on('load', () => events.push('load'));
@@ -58,10 +64,23 @@ test.describe('Požadavky při startu', () => {
     await expect.poll(() => events.filter(e => e !== 'load').length).toBe(2);
     expect(events[0], 'mimo kritickou cestu: až po události load').toBe('load');
     for (const url of events.slice(1)) expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/_vercel\/(insights|speed-insights)\/script\.js$/);
-    // Statický server testů (jako `npm start` mimo Vercel) skripty nemá
+    // Statický server testů skripty nemá (jako Vercel bez zapnuté analytiky): 404 nic nerozbije
     await expect.poll(() => failed).toEqual([404, 404]);
     expect(await page.evaluate(() => typeof window.va === 'function' && typeof window.si === 'function'),
       'fronty window.va / window.si podle návodu Vercelu').toBe(true);
+    await expect(page.locator('#error')).toBeHidden();
+  });
+
+  test('vlastní server (bez x-vercel-id): na /_vercel/* se aplikace vůbec neptá', async ({ page, app }) => {
+    const vercel = [];
+    page.on('request', r => { if (new URL(r.url()).pathname.startsWith('/_vercel/')) vercel.push(r.url()); });
+    const probe = page.waitForResponse(r => r.request().method() === 'HEAD' && new URL(r.url()).pathname === '/');
+    await app.open('/');
+    await app.timetableReady();
+    expect((await probe).status(), 'jediný malý dotaz po načtení stránky').toBe(200);
+    // odpověď zkoušky už skript zpracoval (nic nepřidal); chvíli počkat na případné požadavky
+    await page.evaluate(() => new Promise(r => setTimeout(r, 300)));
+    expect(vercel).toEqual([]);
     await expect(page.locator('#error')).toBeHidden();
   });
 });
