@@ -30,7 +30,8 @@ verze 2.0.0 ([changelog](changelog.md))
   a upomínka pár minut před hodinou.
 - **Další:** oblíbené rozvrhy, „Jen změny“, sdílení odkazu, tisk týdne na A4,
   „Do kalendáře“ (iCal/webcal), světlý a tmavý režim (ráno a noc) podle systému
-  nebo ručně, přepínač „Omezit průhlednost“,
+  nebo ručně, přepínač „Omezit průhlednost“, volitelné animované pozadí
+  (výchozí vypnuto, při omezení pohybu v systému nejde zapnout),
   automatické přepnutí na příští týden v pátek od 14:00 a o víkendu.
 - **PWA a offline:** instalace na plochu, při výpadku sítě poslední uložená data
   s informací o jejich stáří; banner, když se data z Bakalářů nedaří aktualizovat.
