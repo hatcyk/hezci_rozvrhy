@@ -27,6 +27,7 @@ import { initTimetableTools } from './timetable-tools.js';
 import { applyLayout } from './layout-manager.js';
 import { initShell, syncScreenFromHistory, backToOverview } from './shell.js';
 import { showOverviewSkeleton } from './overview.js';
+import { applySavedBackground, initSky } from './sky.js';
 
 /**
  * Register the views behind the navigation. They are imported on first use:
@@ -258,6 +259,8 @@ async function init() {
         // Initialize theme
         initTheme();
         initThemeToggle();
+        // Animované pozadí: the layers pause in a hidden tab
+        initSky();
 
         // Initialize layout system
         initLayoutSystem();
@@ -438,6 +441,9 @@ async function init() {
         document.documentElement.dataset.kiosk = route.kiosk;
         document.documentElement.setAttribute('data-theme', 'dark');
     }
+    // Animované pozadí (Nastavení → Vzhled): the saved choice. The layers fade in, so a first paint
+    // with the still sky does not flash; the kiosk never animates (base.css)
+    applySavedBackground();
 })();
 
 // Start application when DOM is ready

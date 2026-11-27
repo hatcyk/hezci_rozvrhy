@@ -2,7 +2,9 @@
  * Nastavení (#settingsModal, a g-sheet <dialog>): grouped lists like iOS.
  *  - Vzhled: Systém / Světlý / Tmavý (theme.js setThemeMode) and the
  *    "Omezit průhlednost" switch (localStorage 'transparency', <html data-transparency>;
- *    index.html applies it before the first paint, tokens.css does the rest),
+ *    index.html applies it before the first paint, tokens.css does the rest) and the
+ *    "Animované pozadí" switch (sky.js: localStorage 'background', <html data-background>;
+ *    off by default, disabled with a note while the system reduces motion),
  *  - Rozvržení: whatever layout-registry.js offers for this screen size,
  *  - Upozornění: opens the notification sheet on top,
  *  - O aplikaci: version, author, data source, API attribution.
@@ -14,9 +16,15 @@ import { getAvailableLayouts, getLayoutById } from './layout-registry.js';
 import { openBottomSheet, closeBottomSheet } from './bottom-sheet.js';
 import { showNotificationModal } from './notifications-modal.js';
 import { getThemeMode, setThemeMode } from './theme.js';
+import { isBackgroundAnimated, setBackgroundAnimated, motionReduced } from './sky.js';
 import { esc, setPressed } from './utils.js';
 
 const TRANSPARENCY_KEY = 'transparency';
+/** Description under the "Animované pozadí" switch: what it does, or why it cannot be turned on. */
+export const BACKGROUND_DESC = {
+    allowed: 'Obloha se bude pomalu přelévat. Text zůstane stejně čitelný.',
+    reduced: 'Nejde zapnout: v systému je zapnuté omezení pohybu.',
+};
 const $ = (id) => document.getElementById(id);
 
 /**
@@ -61,6 +69,16 @@ function syncAppearance() {
     if (group) setPressed(group.querySelectorAll('button[data-theme-mode]'), b => b.dataset.themeMode === mode);
     const sw = $('settingsTransparency');
     if (sw) sw.checked = transparencyReduced();
+    // Reduced motion: the sky stays still (CSS), the switch shows that and says why; the saved
+    // choice is kept for when the system setting is turned off again
+    const bg = $('settingsBackground');
+    if (bg) {
+        const reduced = motionReduced();
+        bg.disabled = reduced;
+        bg.checked = !reduced && isBackgroundAnimated();
+        const desc = $('settingsBackgroundDesc');
+        if (desc) desc.textContent = reduced ? BACKGROUND_DESC.reduced : BACKGROUND_DESC.allowed;
+    }
 }
 
 function initAppearance() {
@@ -74,16 +92,19 @@ function initAppearance() {
         });
     }
     // The night warning may confirm later, the system may switch: keep the buttons true
-    new MutationObserver(syncAppearance).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-transparency'] });
+    new MutationObserver(syncAppearance).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-transparency', 'data-background'] });
     if (window.matchMedia) {
         window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
             if (getThemeMode() === 'system') setThemeMode('system');
         });
         window.matchMedia('(prefers-reduced-transparency: reduce)').addEventListener('change', syncAppearance);
+        window.matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', syncAppearance);
     }
 
     const sw = $('settingsTransparency');
     if (sw) sw.addEventListener('change', () => setTransparency(sw.checked));
+    const bg = $('settingsBackground');
+    if (bg) bg.addEventListener('change', () => setBackgroundAnimated(bg.checked));
     syncAppearance();
 }
 

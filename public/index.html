@@ -67,9 +67,11 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Rozvrhy">
-    <link rel="stylesheet" href="css/app.css?v=acb7e2744c">
+    <link rel="stylesheet" href="css/app.css?v=22be3e1654">
 </head>
 <body>
+    <!-- Animované pozadí (Nastavení → Vzhled, sky.js, base.css): vrstvy nad oblohou, bez volby nic nekreslí -->
+    <div class="g-sky" id="sky" aria-hidden="true"></div>
 
     <div class="app-container" id="app">
         <a class="skip-link" href="#timetableView" id="skipLink">Přeskočit na obsah</a>
@@ -562,6 +564,14 @@
                         </span>
                         <input type="checkbox" role="switch" class="g-switch" id="settingsTransparency" aria-describedby="settingsTransparencyDesc">
                     </label>
+                    <label class="set-row">
+                        <svg class="i set-row-icon" aria-hidden="true"><use href="icons.svg#waves"></use></svg>
+                        <span class="set-row-text">
+                            <span class="set-row-title">Animované pozadí</span>
+                            <span class="set-row-desc" id="settingsBackgroundDesc">Obloha se bude pomalu přelévat. Text zůstane stejně čitelný.</span>
+                        </span>
+                        <input type="checkbox" role="switch" class="g-switch" id="settingsBackground" aria-describedby="settingsBackgroundDesc">
+                    </label>
                 </div>
             </section>
 
@@ -693,6 +703,6 @@
         });
     </script>
 
-    <script type="module" src="js/app.js?v=75916b5bf3"></script>
+    <script type="module" src="js/app.js?v=a32c81c7c1"></script>
 </body>
 </html>
