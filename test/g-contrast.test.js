@@ -54,6 +54,9 @@ for (const mode of ['light', 'dark']) {
         'závoj silnější': over(t('veil-strong'), sky3),
         'spodní panel': over(t('sheet'), sky3),
         'čip na závoji': over(t('chip'), over(t('veil'), sky3)),
+        // čipy skupin a „Přestat sledovat“ v panelu Upozornění (i při najetí myší)
+        'čip na spodním panelu': over(t('chip'), over(t('sheet'), sky3)),
+        'čip na spodním panelu při najetí myší': over(t('chip-hover'), over(t('sheet'), sky3)),
         // plovoucí sklo (spodní lišta, hledání, toast) leží nad posouvaným obsahem: nejhorší je bílá
         // plocha (buňka „volno pro všechny“, vybraný čip) a zlatá (dnešek, štítek „teď“)
         'plovoucí sklo nad bílou': over(t('glass-float'), white),
@@ -70,7 +73,7 @@ for (const mode of ['light', 'dark']) {
             assert.ok(r >= 4.5, `${r.toFixed(2)} : 1`);
         });
         // na čipu (vybraný segment, filtr) se píše jen plnou bílou, tlumený text tam není
-        if (name === 'čip na závoji') continue;
+        if (name.startsWith('čip na ')) continue;
         test(`${mode}: tlumený text na ploše „${name}“ ≥ 4,5`, () => {
             const r = ratio(tx2(bg), bg);
             assert.ok(r >= 4.5, `${r.toFixed(2)} : 1`);

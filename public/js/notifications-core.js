@@ -493,7 +493,8 @@ export async function reconcileLessonReminderToken() {
 }
 
 /**
- * Save watched timetables to server
+ * Save watched timetables to server. Does not touch state.watchedTimetables:
+ * the caller puts the list there first (notifications-modal.js commit()).
  */
 export async function saveWatchedTimetables(timetables) {
     try {
@@ -506,7 +507,8 @@ export async function saveWatchedTimetables(timetables) {
             throw await apiError(response, 'Server změnu neuložil. Zkuste to prosím znovu.');
         }
 
-        updateState('watchedTimetables', timetables);
+        // The caller already shows the list (the panel saves a moment later); setting
+        // it here again would undo a newer change made while this request was out.
         debug.log('✅ Watched timetables saved');
 
     } catch (error) {

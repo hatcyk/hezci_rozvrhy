@@ -15,7 +15,7 @@ const { addRemovedLessonsFromPermanent } = require('../backend/bakalari-parser')
 const { filterChangesByPreferences } = require('../backend/fcm');
 
 const W = '2026-11-09';
-// Výchozí předvolby aplikace (public/js/notifications-preferences.js)
+// Výchozí předvolby aplikace (public/js/notifications-model.js getDefaultPreferences)
 const DEFAULTS = { changes: { lesson_removed: true, substitution: true, room_change: true, lesson_added: false, subject_change: false } };
 const only = (key) => ({ changes: { lesson_removed: false, substitution: false, room_change: false, lesson_added: false, subject_change: false, [key]: true } });
 

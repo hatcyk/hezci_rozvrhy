@@ -17,16 +17,7 @@ export const dom = {
     modalClose: null,
     notificationBell: null,
     notificationModal: null,
-    notificationModalClose: null,
-    notificationToggleEnable: null,
-    notificationToggleDisable: null,
-    notificationSection: null,
-    iosWarning: null,
-    reminderTokenWarning: null,
-    reminderWarningEnableBtn: null,
-    watchedTimetablesList: null,
-    flatTimetableList: null,
-    flatListSearch: null
+    notificationModalClose: null
 };
 
 // Initialize DOM references
@@ -50,15 +41,6 @@ export function initDOM() {
     dom.notificationBell = document.getElementById('notificationBell');
     dom.notificationModal = document.getElementById('notificationModal');
     dom.notificationModalClose = document.getElementById('notificationModalClose');
-    dom.notificationToggleEnable = document.getElementById('notificationToggleEnable');
-    dom.notificationToggleDisable = document.getElementById('notificationToggleDisable');
-    dom.notificationSection = document.getElementById('notificationSection');
-    dom.iosWarning = document.getElementById('iosWarning');
-    dom.reminderTokenWarning = document.getElementById('reminderTokenWarning');
-    dom.reminderWarningEnableBtn = document.getElementById('reminderWarningEnableBtn');
-    dom.watchedTimetablesList = document.getElementById('watchedTimetablesList');
-    dom.flatTimetableList = document.getElementById('flatTimetableList');
-    dom.flatListSearch = document.getElementById('flatListSearch');
 
     // Check if modal elements exist
     if (!dom.lessonModal || !dom.modalClose) {

@@ -97,10 +97,27 @@ test.describe('Bezpečná oblast: telefon na šířku', () => {
       const box = await dialog.boundingBox();
       expect([box.x, box.width]).toEqual([0, 844]);
       expect(await outside(page, `${sheet}`), sheet).toEqual([]);
-      const close = await dialog.locator('.g-sheet-head .g-circle').first().boundingBox();
+      const close = await dialog.locator('.g-sheet-head').getByRole('button', { name: /^Zavřít/ }).boundingBox();
       expect(844 - (close.x + close.width)).toBeGreaterThanOrEqual(INSET);
     });
   }
+
+  test('panel Upozornění v detailu rozvrhu: Zpět vlevo i Zavřít vpravo jsou v bezpečné oblasti', async ({ page, app }) => {
+    const entry = (scheduleType) => ({ type: 'Class', id: 'C2A', name: '2.A', scheduleType, groupFilters: [], notificationTypes: { changes: { lesson_removed: true } } });
+    await page.route('**/api/fcm/preferences/*', (route) => route.fulfill({ json: { watchedTimetables: [entry('Actual'), entry('Next')], notificationsEnabled: false, hasTokens: false } }));
+    await app.open('/');
+    await app.timetableReady();
+    await openFromMenu('#notifMenuBtn')(page);
+    const dialog = page.locator('#notificationModal');
+    await dialog.getByRole('button', { name: /^Třída 2\.A / }).click();
+    await expect(dialog.locator('#notifModalTitle')).toHaveText('Třída 2.A');
+    await page.waitForFunction(() => document.querySelector('#notificationModal').getAnimations({ subtree: true }).every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity));
+    expect(await outside(page, '#notificationModal'), '#notificationModal').toEqual([]);
+    const back = await dialog.getByRole('button', { name: 'Zpět na Upozornění' }).boundingBox();
+    expect(back.x).toBeGreaterThanOrEqual(INSET);
+    const close = await dialog.getByRole('button', { name: 'Zavřít upozornění' }).boundingBox();
+    expect(844 - (close.x + close.width)).toBeGreaterThanOrEqual(INSET);
+  });
 
   test('detail hodiny: obsah je v bezpečné oblasti', async ({ page, app }) => {
     await app.open('/');

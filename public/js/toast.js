@@ -59,9 +59,10 @@ function ensureContainer() {
  * @param {'change'|'reminder'|'info'} [opts.variant='info']
  * @param {number} [opts.timeout=7000]    Auto-dismiss ms (0 = sticky)
  * @param {Function} [opts.onClick]       Called when the toast body is clicked
+ * @param {{ label: string, onClick: Function }} [opts.action]  Button next to the text, e.g. „Vrátit“; closes the toast
  * @returns {HTMLElement} the toast element
  */
-export function showToast({ title, body = '', icon = '', variant = 'info', timeout = 7000, onClick } = {}) {
+export function showToast({ title, body = '', icon = '', variant = 'info', timeout = 7000, onClick, action } = {}) {
     const root = ensureContainer();
 
     const toast = document.createElement('div');
@@ -76,6 +77,7 @@ export function showToast({ title, body = '', icon = '', variant = 'info', timeo
             <div class="toast-title"></div>
             ${body ? '<div class="toast-body"></div>' : ''}
         </div>
+        ${action ? '<button type="button" class="g-btn g-btn--small toast-action"></button>' : ''}
         <button type="button" class="toast-close" aria-label="Zavřít oznámení"><svg class="i" aria-hidden="true"><use href="icons.svg#x"></use></svg></button>
     `;
     // Use textContent to avoid HTML injection from notification payloads.
@@ -96,6 +98,15 @@ export function showToast({ title, body = '', icon = '', variant = 'info', timeo
         e.stopPropagation();
         dismiss();
     });
+
+    if (action) {
+        const button = toast.querySelector('.toast-action');
+        button.textContent = action.label;
+        button.addEventListener('click', (e) => {
+            e.stopPropagation();
+            try { action.onClick(); } finally { dismiss(); }
+        });
+    }
 
     if (clickable) {
         // Keyboard users can open the deep link too (Enter / Space)

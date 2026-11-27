@@ -21,7 +21,7 @@ const fakeEl = () => ({
     addEventListener() {}, setAttribute() {}, querySelector: () => null, querySelectorAll: () => [],
 });
 const container = fakeEl();
-const byId = { flatTimetableList: fakeEl() };
+const byId = {};
 globalThis.window = { addEventListener() {}, location: { search: '' }, matchMedia: () => ({ matches: false }), innerWidth: 390 };
 globalThis.document = {
     querySelector: (sel) => (sel.startsWith('.timetable-container') ? container : null),
@@ -100,14 +100,24 @@ test('day / week / list / card layouts render a <img onerror> subject as text', 
     assertInert(container.innerHTML, 'card');
 });
 
-test('notification list escapes timetable names from definitions', async () => {
-    const { state } = await import('../public/js/state.js');
-    const { populateFlatList } = await import('../public/js/notifications-multiselect.js');
-    state.definitions = { classes: [{ id: 'X"1', name: `9.Z${EVIL}` }], teachers: [] };
-    state.watchedTimetables = [];
-    populateFlatList();
-    const html = byId.flatTimetableList.innerHTML;
-    assertInert(html, 'flat list');
-    assert.ok(html.includes('data-id="X&quot;1"'), 'attribute value escaped');
-    assert.match(html, /aria-label="Sledovat 9\.Z&lt;img/, 'toggle has an accessible name');
+test('notification panel escapes timetable and group names (cards, search rows, detail, chips)', async () => {
+    const { cardsFrom } = await import('../public/js/notifications-model.js');
+    const v = await import('../public/js/notifications-view.js');
+    const evilClass = { type: 'Class', id: 'X"1', name: `9.Z${EVIL}` };
+    const evilTeacher = { type: 'Teacher', id: 'T"1', name: `Nová${EVIL} Jana` };
+    const list = [evilClass, evilTeacher].flatMap(t => ['Actual', 'Next'].map(scheduleType => ({
+        ...t, scheduleType, groupFilters: [`1.sk${EVIL}`],
+        notificationTypes: { changes: { lesson_removed: true }, reminders: { next_lesson_room: true } },
+    })));
+    const cards = cardsFrom(list);
+    const listHtml = v.listHtml({ status: 'on', cards, openItem: evilClass });
+    assertInert(listHtml, 'cards');
+    assert.ok(listHtml.includes('data-key="Class:X&quot;1"'), 'attribute value escaped');
+    const empty = v.listHtml({ status: 'off', cards: [], openItem: evilClass });
+    assertInert(empty, 'quick button');
+    assertInert(v.pickRowHtml(evilTeacher), 'search row');
+    assertInert(v.pickRowHtml(evilClass, { watched: true }), 'watched search row');
+    const detail = v.detailHtml(cards[0], { status: 'on', others: [cards[1]], groups: { state: 'ready', aggregated: { [`TV${EVIL}`]: [`TV${EVIL}`] } } });
+    assertInert(detail, 'detail');
+    assertInert(v.reminderExtraHtml({ ...cards[0], reminder: false }, [cards[1]]), 'reminder note');
 });

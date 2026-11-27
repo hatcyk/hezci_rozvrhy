@@ -74,6 +74,46 @@ test.describe('Přístupnost (axe)', () => {
     }
   }
 
+  // Panel Upozornění (notifications-modal.js): každý krok a stav doručení zvlášť
+  const entry = (t, scheduleType) => ({ ...t, scheduleType, groupFilters: [], notificationTypes: { changes: { lesson_removed: true, substitution: true, room_change: true, lesson_added: false, subject_change: false }, reminders: {} } });
+  const WATCHED = ['Actual', 'Next'].flatMap(w => [entry({ type: 'Teacher', id: 'T1', name: 'Mgr. Jana Ukázková' }, w), entry({ type: 'Class', id: 'C2A', name: '2.A' }, w)]);
+  /** [název, oprávnění prohlížeče, sledované rozvrhy, krok] */
+  const PANEL = [
+    ['seznam', 'granted', WATCHED, async () => {}],
+    ['prázdný', 'default', null, async (panel) => { await expect(panel.getByText('Zatím nic nesledujete')).toBeVisible(); }],
+    ['přidat rozvrh s výsledky', 'granted', WATCHED, async (panel, page) => {
+      await panel.getByRole('button', { name: 'Přidat rozvrh' }).click();
+      await page.keyboard.type('ukáz');
+      await expect(panel.locator('#notifResults .sr-pick')).toHaveCount(1);
+    }],
+    ['detail rozvrhu s připomínkou a skupinami', 'granted', WATCHED, async (panel) => {
+      await panel.getByRole('button', { name: /^Třída 2\.A / }).click();
+      await expect(panel.locator('.ntf-chip').first()).toBeVisible();
+      await panel.getByRole('switch', { name: 'Připomenout 5 minut předem' }).click();
+      await expect(panel.locator('.ntf-preview')).toBeVisible();
+    }],
+    ['zablokováno s návodem', 'denied', WATCHED, async (panel) => { await panel.getByText('Návod pro jiné zařízení').click(); }],
+    ['zapnuto, ale tady nepovoleno', 'default', WATCHED, async (panel) => { await expect(panel.getByRole('button', { name: 'Povolit tady' })).toBeVisible(); }],
+  ];
+  for (const theme of ['dark', 'light']) {
+    for (const [name, permission, watched, prepare] of PANEL) {
+      test(`Upozornění: ${name} – ${theme === 'dark' ? 'tmavý' : 'světlý'} motiv: 0 porušení`, async ({ page, app, isMobile }) => {
+        await page.route('**/api/fcm/preferences/*', (route) => (watched
+          ? route.fulfill({ json: { watchedTimetables: watched, notificationsEnabled: true, hasTokens: true } })
+          : route.fulfill({ status: 404, json: {} })));
+        await page.route('**/api/fcm/update-preferences', (route) => route.fulfill({ json: { success: true } }));
+        await page.route('**/api/groups/*', (route) => route.fulfill({ json: { groups: ['1.sk', '2.sk'] } }));
+        await app.open('/', { theme, push: { permission } });
+        await app.timetableReady();
+        if (isMobile) { await page.click('#moreBtn'); await page.click('#notifMenuBtn'); } else await page.click('#notificationBell');
+        const panel = page.locator('#notificationModal');
+        await expect(panel).toHaveAttribute('open', '');
+        await prepare(panel, page);
+        expect(await axeViolations(page)).toEqual([]);
+      });
+    }
+  }
+
   test('kiosk: 0 porušení', async ({ page, app, isMobile }) => {
     test.skip(isMobile, 'kiosk je pro velkou obrazovku');
     await page.setViewportSize({ width: 1920, height: 1080 });

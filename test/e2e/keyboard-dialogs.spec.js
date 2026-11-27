@@ -147,6 +147,37 @@ test.describe('Dialogy: fokus a Esc', () => {
     await expect(page.locator('#settingsModal')).toHaveAttribute('open', '');
   });
 
+  test('vrstvené panely s kroky: Nastavení → Upozornění → detail; Esc vrací po krocích, Nastavení zůstane', async ({ page, app }) => {
+    const entry = (scheduleType) => ({ type: 'Class', id: 'C2A', name: '2.A', scheduleType, groupFilters: [], notificationTypes: { changes: { lesson_removed: true } } });
+    await page.route('**/api/fcm/preferences/*', (route) => route.fulfill({ json: { watchedTimetables: [entry('Actual'), entry('Next')], notificationsEnabled: true, hasTokens: true } }));
+    await app.open('/', { push: { permission: 'granted' } });
+    await app.timetableReady();
+    await page.click('#settingsToggle');
+    await page.locator('#settingsNotifications').focus();
+    await page.keyboard.press('Enter');
+    const notif = page.locator('#notificationModal');
+    await expect(notif).toHaveAttribute('open', '');
+    const card = notif.getByRole('button', { name: /^Třída 2\.A / });
+    await card.focus();
+    await page.keyboard.press('Enter');
+    await expect(notif.locator('#notifModalTitle')).toHaveText('Třída 2.A');
+    await expect(notif.locator('#notifModalTitle')).toBeFocused();
+    // Esc v detailu: zpět na seznam, fokus na kartu, oba panely zůstanou
+    await page.keyboard.press('Escape');
+    await expect(notif).toHaveAttribute('open', '');
+    await expect(page.locator('#settingsModal')).toHaveAttribute('open', '');
+    await expect(card).toBeFocused();
+    // Esc na seznamu: zavře jen Upozornění, fokus zpět na řádek v Nastavení
+    await page.keyboard.press('Escape');
+    await expect(notif).not.toHaveAttribute('open', '');
+    await expect(page.locator('#settingsModal')).toHaveAttribute('open', '');
+    await expect(page.locator('#settingsNotifications')).toBeFocused();
+    // otevřeno znovu: začíná na seznamu, ne v detailu
+    await page.keyboard.press('Enter');
+    await expect(notif.locator('#notifModalTitle')).toHaveText('Upozornění');
+    await expect(notif.getByRole('button', { name: 'Zpět na Upozornění' })).toBeHidden();
+  });
+
   test('Do kalendáře: webcal odkaz se mění podle volby týdne a skupiny', async ({ page, app }) => {
     await app.open('/');
     await app.timetableReady();

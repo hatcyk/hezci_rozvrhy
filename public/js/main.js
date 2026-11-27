@@ -8,7 +8,7 @@ import { initCustomDropdown, setDropdownValue, getDropdownValue, refreshDropdown
 import { buildTeacherAbbreviationMap, shouldAutoSwitchToNextWeek, setPressed } from './utils.js';
 import { initSunData } from './suntime.js';
 import { initializeFirebase, authenticateWithFirebase, getLastUpdateTime, isFirebaseSdkLoaded, FIREBASE_UNAVAILABLE_MESSAGE, withTimeout, isTimeout, STEP_LIMITS, TIMEOUT_MESSAGE } from './firebase-client.js';
-import { registerServiceWorker, initializeMessaging, reconcileLessonReminderToken, initNotificationButton, closeNotificationModal, enableNotifications, disableNotificationsHandler } from './notifications.js';
+import { registerServiceWorker, initializeMessaging, reconcileLessonReminderToken, initNotificationButton } from './notifications.js';
 import { initSettings } from './settings.js';
 import { initRefresh } from './refresh.js';
 import { loadFavorites } from './favorites.js';
@@ -351,20 +351,6 @@ async function init() {
         initRefresh();
         initNextLessonWidget();
         initLessonStatusUpdates();
-
-        // Initialize notification modal listeners
-        if (dom.notificationModalClose) {
-            dom.notificationModalClose.addEventListener('click', closeNotificationModal);
-        }
-        if (dom.notificationToggleEnable) {
-            dom.notificationToggleEnable.addEventListener('click', enableNotifications);
-        }
-        if (dom.notificationToggleDisable) {
-            dom.notificationToggleDisable.addEventListener('click', disableNotificationsHandler);
-        }
-        if (dom.reminderWarningEnableBtn) {
-            dom.reminderWarningEnableBtn.addEventListener('click', enableNotifications);
-        }
 
         // React to deep-link navigations sent by the SW after this page is loaded
         initServiceWorkerMessages();

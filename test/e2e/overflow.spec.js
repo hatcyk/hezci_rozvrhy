@@ -79,3 +79,45 @@ test.describe('Bez vodorovného přetečení', () => {
     });
   }
 });
+
+test.describe('Bez vodorovného přetečení: panel Upozornění', () => {
+  const entry = (t, scheduleType, extra = {}) => ({ ...t, scheduleType, groupFilters: [], notificationTypes: { changes: { lesson_removed: true, substitution: true, room_change: true, lesson_added: true, subject_change: false }, reminders: {} }, ...extra });
+  // dlouhé jméno vyučujícího a karta s nejdelším shrnutím (skupina, jen tento týden)
+  const WATCHED = [
+    ...['Actual', 'Next'].map(w => entry({ type: 'Teacher', id: 'T6', name: 'Ing. Tomáš Pokusný' }, w)),
+    entry({ type: 'Class', id: 'C2A', name: '2.A' }, 'Actual', { groupFilters: ['1.sk'] }),
+  ];
+  /** [název, oprávnění, příprava] */
+  const STEPS = [
+    ['seznam', 'granted', async () => {}],
+    ['přidat rozvrh', 'granted', async (panel, page) => { await panel.getByRole('button', { name: 'Přidat rozvrh' }).click(); await page.keyboard.type('i'); await expect(panel.locator('#notifResults .sr-pick').first()).toBeVisible(); }],
+    ['detail', 'granted', async (panel) => { await panel.getByRole('button', { name: /^Třída 2\.A / }).click(); await panel.getByRole('switch', { name: 'Připomenout 5 minut předem' }).click(); await expect(panel.locator('.ntf-chip').first()).toBeVisible(); }],
+    ['zablokováno s návodem', 'denied', async (panel) => { await panel.getByText('Návod pro jiné zařízení').click(); }],
+  ];
+  for (const [name, permission, prepare] of STEPS) {
+    test(`${name}: 320, 360 a 390 px`, async ({ page, app, isMobile }) => {
+      test.skip(!isMobile, 'úzké telefony');
+      await page.route('**/api/fcm/preferences/*', (route) => route.fulfill({ json: { watchedTimetables: WATCHED, notificationsEnabled: true, hasTokens: true } }));
+      await page.route('**/api/fcm/update-preferences', (route) => route.fulfill({ json: { success: true } }));
+      await page.route('**/api/groups/*', (route) => route.fulfill({ json: { groups: ['1.sk', '2.sk', 'TVk1', 'TVk2', 'TVDi'] } }));
+      const fails = [];
+      for (const [i, width] of [320, 360, 390].entries()) {
+        await page.setViewportSize({ width, height: 700 });
+        if (i === 0) await app.open('/', { reducedMotion: 'reduce', push: { permission } });
+        else await page.goto('/', { waitUntil: 'domcontentloaded' });
+        await app.timetableReady();
+        await page.click('#moreBtn');
+        await page.click('#notifMenuBtn');
+        const panel = page.locator('#notificationModal');
+        await expect(panel).toHaveAttribute('open', '');
+        await prepare(panel, page);
+        const m = await page.evaluate(measure);
+        const body = await page.locator('#notifBody').evaluate((b) => ({ scroll: b.scrollWidth, client: b.clientWidth }));
+        if (m.innerWidth !== width || m.scrollWidth > m.clientWidth || body.scroll > body.client) {
+          fails.push(`${width} px: dokument ${m.scrollWidth}/${m.clientWidth}, tělo panelu ${body.scroll}/${body.client}`);
+        }
+      }
+      expect(fails, 'panel přetéká do strany').toEqual([]);
+    });
+  }
+});

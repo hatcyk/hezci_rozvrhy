@@ -11,8 +11,12 @@
  *   slow: zpoždění (ms) nebo zaseknutí ('hang') čtení dokumentu (klíč = cesta, např. 'definitions/current')
  *   nebo přihlášení (klíč 'signIn'); časovače jdou přes setTimeout, takže je posune page.clock.
  *   requireSignIn: čtení bez přihlášení selže jako u Firestore s pravidly (permission-denied).
+ *   push: atrapa Web Push pro panel Upozornění: { permission: 'default'|'granted'|'denied', answer } =
+ *   oprávnění prohlížeče a odpověď na dotaz; service worker a Firebase Messaging (token
+ *   'e2e-fcm-token') jsou atrapy. Pořadí volání zapisuje do window.__pushLog ('permission', 'sw',
+ *   'token', 'deleteToken'), oprávnění jde změnit přes window.__setPermission(p).
  */
-function installFakeFirebase({ docs, storage, offline, userId, denied = [], stalled = [], slow = {}, requireSignIn = false }) {
+function installFakeFirebase({ docs, storage, offline, userId, denied = [], stalled = [], slow = {}, requireSignIn = false, push = null }) {
   const store = docs;
   const listeners = {};
   const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
@@ -52,6 +56,34 @@ function installFakeFirebase({ docs, storage, offline, userId, denied = [], stal
     firestore: () => db,
     auth: () => auth,
   };
+  if (push) {
+    const log = (window.__pushLog = []);
+    let permission = push.permission || 'default';
+    const N = window.Notification;
+    Object.defineProperty(N, 'permission', { configurable: true, get: () => permission });
+    N.requestPermission = () => {
+      log.push('permission');
+      if (permission === 'default') permission = push.answer || 'default';
+      return Promise.resolve(permission);
+    };
+    window.__setPermission = (p) => { permission = p; };
+    const reg = { scope: `${location.origin}/`, active: null, pushManager: { getSubscription: async () => null } };
+    const sw = {
+      register: async () => { log.push('sw'); return reg; },
+      getRegistration: async () => { log.push('sw'); return reg; },
+      getRegistrations: async () => [],
+      ready: Promise.resolve(reg),
+      controller: null,
+      addEventListener() {}, removeEventListener() {},
+    };
+    Object.defineProperty(Navigator.prototype, 'serviceWorker', { configurable: true, get: () => sw });
+    window.firebase.messaging = () => ({
+      getToken: async () => { log.push('token'); return 'e2e-fcm-token'; },
+      deleteToken: async () => { log.push('deleteToken'); return true; },
+      onMessage() {},
+    });
+  }
+
   // Pomocníci pro testy: změna dokumentu „na serveru“ (doručí onSnapshot) a počet odběrů
   window.__fakeSet = (p, data) => { store[p] = data; (listeners[p] || []).forEach(fn => fn(snap(p))); };
   window.__listenerCount = (p) => (listeners[p] || []).length;

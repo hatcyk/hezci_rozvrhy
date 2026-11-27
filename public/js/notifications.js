@@ -16,24 +16,10 @@ export {
     saveWatchedTimetables
 } from './notifications-core.js';
 
-// Modal and UI
+// Panel Upozornění (notifications-modal.js; kroky v notifications-view.js, data v notifications-model.js)
 export {
     updateNotificationBellUI,
     showNotificationModal,
     closeNotificationModal,
-    updateNotificationUIState,
-    updateEnableButtonState,
-    enableNotifications,
-    disableNotificationsHandler,
     initNotificationButton
 } from './notifications-modal.js';
-
-// Multiselect dropdown
-export {
-    populateMultiselectOptions,
-    updateMultiselectLabel,
-    updateMultiselectCheckboxes,
-    toggleMultiselect,
-    filterMultiselectOptions,
-    setupMultiselectGlobalListeners
-} from './notifications-multiselect.js';

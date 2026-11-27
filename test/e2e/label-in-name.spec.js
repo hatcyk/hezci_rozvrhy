@@ -84,3 +84,88 @@ test.describe('Label in Name: tlačítka hodin', () => {
     await check(page, '#timetable .lesson', 20);
   });
 });
+
+/**
+ * Ovládací prvky panelu Upozornění a jejich viditelný popisek: text prvku
+ * (bez skrytých slov pro čtečku), u přepínače text prvku, na který ukazuje
+ * aria-labelledby. Prvky jen s ikonou (Zpět, Zavřít) se přeskočí.
+ */
+function panelLabels(page) {
+  return page.locator('#notificationModal').evaluate((root) => {
+    const visibleText = (el) => {
+      let out = '';
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const p = n.parentElement;
+        if (p.closest('.vh, .sr-only, [aria-hidden="true"]')) continue;
+        if (!p.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
+        out += ` ${n.textContent}`;
+      }
+      return out.replace(/\s+/g, ' ').trim();
+    };
+    const out = [];
+    root.querySelectorAll('button, [role="switch"], input[type="search"]').forEach((el, i) => {
+      el.dataset.lin = String(i);
+      if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) || el.closest('#debugSimulateSection')) return;
+      let visible = '';
+      if (el.getAttribute('aria-labelledby')) visible = visibleText(document.getElementById(el.getAttribute('aria-labelledby')));
+      else if (el.matches('input[type="search"]')) visible = el.placeholder;
+      else visible = visibleText(el);
+      out.push({ i, visible, html: el.outerHTML.slice(0, 80) });
+    });
+    return out;
+  });
+}
+
+const reEscape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+async function checkPanel(page, min) {
+  // nový krok přijíždí s průhledností od nuly: počkat, až je vidět
+  await page.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity));
+  const items = (await panelLabels(page)).filter(x => x.visible);
+  expect(items.length, 'prvků s viditelným popiskem').toBeGreaterThanOrEqual(min);
+  for (const { i, visible } of items) {
+    // název začíná přesně tím, co je vidět (hlasové ovládání: „klepni na Třída 2.A“)
+    await expect(page.locator(`#notificationModal [data-lin="${i}"]`), visible).toHaveAccessibleName(new RegExp(`^${reEscape(visible)}`));
+  }
+}
+
+test.describe('Label in Name: panel Upozornění', () => {
+  const entry = (t, scheduleType) => ({ ...t, scheduleType, groupFilters: [], notificationTypes: { changes: { lesson_removed: true, substitution: true, room_change: true }, reminders: {} } });
+  const WATCHED = ['Actual', 'Next'].flatMap(w => [entry({ type: 'Teacher', id: 'T1', name: 'Mgr. Jana Ukázková' }, w), entry({ type: 'Class', id: 'C2A', name: '2.A' }, w)]);
+
+  test('seznam, hledání, detail a prázdný stav: název každého prvku začíná jeho viditelným popiskem', async ({ page, app, isMobile }) => {
+    let watched = WATCHED;
+    await page.route('**/api/fcm/preferences/*', (route) => route.fulfill({ json: { watchedTimetables: watched, notificationsEnabled: true, hasTokens: true } }));
+    await page.route('**/api/fcm/update-preferences', (route) => { watched = route.request().postDataJSON().watchedTimetables; return route.fulfill({ json: { success: true } }); });
+    await page.route('**/api/groups/*', (route) => route.fulfill({ json: { groups: ['1.sk', '2.sk'] } }));
+    await app.open('/', { push: { permission: 'granted' } });
+    await app.timetableReady();
+    if (isMobile) { await page.click('#moreBtn'); await page.click('#notifMenuBtn'); } else await page.click('#notificationBell');
+    const panel = page.locator('#notificationModal');
+    await expect(panel.getByRole('button', { name: /^Třída 2\.A / })).toBeVisible();
+    // karty: přepínač stavu, dvě karty (název + shrnutí), „Přidat rozvrh“
+    await checkPanel(page, 4);
+    await expect(panel.getByRole('button', { name: /^Třída 2\.A / })).toHaveAccessibleName('Třída 2.A Odpadá, suplování, jiná učebna');
+
+    await panel.getByRole('button', { name: 'Přidat rozvrh' }).click();
+    await expect(panel.locator('#notifResults .sr-pick').first()).toBeVisible();
+    // pole hledání a řádky výsledků („1.A třída“ → „1.A třída přidat ke sledovaným“)
+    await checkPanel(page, 6);
+    await expect(panel.getByRole('button', { name: '1.A třída přidat ke sledovaným' })).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    await panel.getByRole('button', { name: /^Třída 2\.A / }).click();
+    await expect(panel.locator('.ntf-chip').first()).toBeVisible();
+    // sedm přepínačů, dva čipy skupin, „Přestat sledovat“
+    await checkPanel(page, 10);
+    await expect(panel.getByRole('switch', { name: 'Jiná učebna' })).toBeVisible();
+
+    await panel.getByRole('button', { name: 'Přestat sledovat' }).click();
+    await panel.getByRole('button', { name: /^Mgr\. Jana Ukázková / }).click();
+    await panel.getByRole('button', { name: 'Přestat sledovat' }).click();
+    await expect(panel.getByText('Zatím nic nesledujete')).toBeVisible();
+    // „Sledovat třídu 2.A“, „Vybrat jiný rozvrh“
+    await checkPanel(page, 3);
+  });
+});
