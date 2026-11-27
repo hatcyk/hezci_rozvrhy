@@ -103,9 +103,10 @@ const test = base.extend({
 /** Porušení WCAG 2.2 A/AA podle axe ve čitelném tvaru (prázdné pole = v pořádku). */
 async function axeViolations(page, { include } = {}) {
   // Kontrast se počítá z vykreslených barev: během animace (vysouvání panelu,
-  // prolínání) by vyšel špatně, proto se čeká na doběhnutí konečných animací
+  // prolínání) by vyšel špatně, proto se čeká na doběhnutí konečných animací.
+  // Pseudoprvky (kroužek kolem bodu „teď“, závoj ::backdrop) axe do kontrastu nepočítá.
   await page.waitForFunction(() => document.getAnimations()
-    .filter(a => a.playState === 'running' && a.effect && a.effect.getComputedTiming().iterations !== Infinity)
+    .filter(a => a.playState === 'running' && a.effect && !a.effect.pseudoElement && a.effect.getComputedTiming().iterations !== Infinity)
     .length === 0, null, { timeout: 5_000 });
   let builder = new AxeBuilder({ page }).withTags(WCAG_TAGS);
   if (include) builder = builder.include(include);

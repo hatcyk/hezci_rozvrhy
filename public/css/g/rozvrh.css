@@ -432,7 +432,9 @@
   @media (prefers-reduced-motion: no-preference) {
     .ev, .ls-row, .ov-h, .wr, .wg-dh, .ov-tile, .card-main, .card-half { transition: background-color var(--t-fast) ease, transform var(--t-fast) ease; }
     .ev:active, .ov-h:active, .card-main:active, .card-half:active { transform: scale(.98); }
-    .nowline::after { animation: rz-breathe 2.8s ease-in-out infinite; }
+    /* dva nádechy po vykreslení (4,8 s), pak klid: pulzování delší než 5 s by potřebovalo
+       tlačítko pro zastavení (WCAG 2.2.2); polohu „teď“ dál ukazuje bod, čára a štítek času */
+    .nowline::after { animation: rz-breathe 2.4s ease-in-out 2; }
     @keyframes rz-breathe { 50% { opacity: 1; transform: none; } }
     .ev.deep-highlight, .ls-row.deep-highlight, .card-main.deep-highlight, .card-half.deep-highlight { animation: rz-pulse 1.4s ease-in-out 3; }
     @keyframes rz-pulse { 50% { box-shadow: 0 0 0 6px var(--now); } }
