@@ -102,3 +102,42 @@ test.describe('Vybraný stav je vidět (≥ 3 : 1 proti nevybranému)', () => {
     });
   }
 });
+
+// Rozbalené výsledky hledání v postranním panelu leží přes položky panelu (Rozvrh, Změny, Oblíbené,
+// „teď“). Panel je sklo s backdrop-filter, a sklo uvnitř něj už pod sebou nic nerozostří: text panelu
+// prosvítal ostře mezi výsledky. Měří se, jestli se plocha výsledků změní, když se položky pod ní skryjí.
+test.describe('Výsledky hledání v panelu zakryjí, co je pod nimi', () => {
+  test.skip(({ isMobile }) => isMobile, 'postranní panel je jen na počítači');
+  for (const theme of ['dark', 'light']) {
+    test(`text panelu neprosvítá – ${theme === 'dark' ? 'tmavý' : 'světlý'} motiv`, async ({ page, app }) => {
+      await app.open('/', { theme, reducedMotion: 'reduce' });
+      await app.timetableReady();
+      await page.click('#searchInput');
+      await page.keyboard.type('a');
+      const box = page.locator('#searchResults');
+      await expect(box.locator('.sr-row').first()).toBeVisible();
+      await page.mouse.move(1, 1);
+      const r = await box.boundingBox();
+      // vnitřek bez okraje a stínu
+      const clip = { x: r.x + 8, y: r.y + 8, width: r.width - 16, height: r.height - 16 };
+      const before = (await page.screenshot({ clip })).toString('base64');
+      await page.addStyleTag({ content: '.side > :not(.side-search) { visibility: hidden !important; }' });
+      const after = (await page.screenshot({ clip })).toString('base64');
+      const blank = await page.context().newPage();
+      const changed = await blank.evaluate(async ([a, b]) => {
+        const data = async (png) => {
+          const img = new Image(); img.src = 'data:image/png;base64,' + png; await img.decode();
+          const cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height;
+          const cx = cv.getContext('2d'); cx.drawImage(img, 0, 0);
+          return cx.getImageData(0, 0, img.width, img.height).data;
+        };
+        const [x, y] = [await data(a), await data(b)];
+        let n = 0;
+        for (let i = 0; i < x.length; i += 4) if (Math.abs(x[i] - y[i]) + Math.abs(x[i + 1] - y[i + 1]) + Math.abs(x[i + 2] - y[i + 2]) > 12) n++;
+        return n / (x.length / 4);
+      }, [before, after]);
+      await blank.close();
+      expect(changed, 'podíl pixelů výsledků, které se změnily skrytím položek panelu pod nimi').toBeLessThan(0.001);
+    });
+  }
+});
