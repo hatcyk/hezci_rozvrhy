@@ -49,8 +49,11 @@
   .view-nav a {
     display: grid; place-items: center; align-content: center; gap: 2px; min-width: 0;
     border-radius: calc(var(--tabbar-h) / 2 - 4px); text-decoration: none;
-    font-size: 11px; font-weight: 600; color: var(--tx-2); --is: 22px;
+    font-size: var(--fs-mini); font-weight: 600; color: var(--tx-2); --is: 22px;
   }
+  /* popisky záložek: lišta má pevnou výšku a čtyři záložky na šířku telefonu, proto rostou se
+     zvětšeným písmem jen do 13 px jako v iOS; jméno záložky čte čtečka celé */
+  @media (max-width: 1079px) { .vn-label { font-size: min(var(--fs-mini), 13px); } }
   /* aktuální záložka: bílá plocha s tmavým písmem jako ostatní vybrané prvky (čip, den v pásu týdne);
      samotný světlejší čip se od ostatních lišil jen 1,2–1,3 : 1 */
   .view-nav a[aria-current] { background: var(--tx); color: var(--now-ink); }
@@ -78,22 +81,36 @@
   }
 
   /* ---------- horní lišta (mobil) ---------- */
-  .topbar { display: flex; align-items: center; gap: 10px; min-height: 52px; margin-bottom: 4px; }
+  .topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 52px; margin-bottom: 4px; }
   :root[data-screen="day"] .topbar { margin-bottom: 12px; }
+  @media (max-width: 1079px) {
+    .topbar { container: topbar / inline-size; }
+    /* velké písmo na telefonu: tlačítko rozvrhu se zalomí pod sebe místo zkrácení trojtečkou a akce jdou
+       pod něj, když se vedle nevejdou; v Dni jsou zpět a akce nahoře a nadpis s podtitulem pod nimi */
+    @container topbar (max-width: 16rem) {
+      .topbar .who { flex: 0 1 auto; max-width: 100%; padding-block: 6px; text-align: left; flex-wrap: wrap; }
+      .who :is(.who-kind, .who-name) { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+      :root[data-screen="day"] .tb-head { order: 1; flex-basis: 100%; }
+    }
+  }
   .tb-back { flex: none; }
+  /* základ 0 a strop max-content: lišta se kvůli tlačítku nezalomí, dlouhé jméno se zkrátí (viz níže) */
   .who {
-    display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%;
+    flex: 1 1 0; display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: max-content;
     min-height: var(--tap); padding: 0 14px 0 12px; border-radius: var(--r-pill);
     background: var(--glass); border: 1px solid var(--rim); box-shadow: inset 0 1px 0 var(--hi), var(--shadow-float);
     font-size: var(--fs-em); font-weight: 600; color: var(--tx); --is: 18px;
   }
   .who:hover { background: var(--glass-strong); }
+  /* málo místa (úzký telefon, velké písmo): nejdřív se zkrátí druh („Třída“), jméno rozvrhu až potom */
+  .who-kind { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .who-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .who-kind[hidden] { display: none; }
   .who-chev { --is: 16px; }
   .tb-head { min-width: 0; flex: 1; }
   .tb-title { font-size: var(--fs-title); font-weight: 700; letter-spacing: -.01em; line-height: 1.1; }
-  .tb-sub { margin-top: 2px; font-size: var(--fs-body); font-weight: 500; color: var(--tx-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* podtitul (datum a rozvrh) se na úzkém telefonu zalomí, nezkrátí: jméno rozvrhu je v Dni jen tady */
+  .tb-sub { margin-top: 2px; font-size: var(--fs-body); font-weight: 500; color: var(--tx-2); overflow-wrap: anywhere; }
   .tb-sub:empty { display: none; }
   .tb-tools, .tb-nav, .tb-layout { display: none; }
   .tb-actions { position: relative; display: flex; gap: 10px; margin-left: auto; flex: none; }
@@ -153,7 +170,7 @@
   .search-input::-webkit-search-cancel-button { filter: invert(1); opacity: .8; }
   .search-kbd {
     display: none; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 6px;
-    border: 1px solid var(--rim); font: 600 12px/1 var(--font); color: var(--tx);
+    border: 1px solid var(--rim); font: 600 var(--fs-caption)/1 var(--font); color: var(--tx);
   }
   .search-results { margin-top: 12px; }
   .sr-group + .sr-group { margin-top: 14px; }
@@ -168,7 +185,8 @@
   .sr-pick[aria-current] { font-weight: 700; }
   .sr-ico { color: var(--tx-2); }
   .sr-pick:hover .sr-ico, .sr-pick:focus-visible .sr-ico { color: var(--tx); }
-  .sr-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* jméno se zalomí, nezkrátí: „Mgr. Jana Ukázková“ a „Mgr. Jana Ukázalová“ by po zkrácení splynuly */
+  .sr-name { min-width: 0; overflow-wrap: anywhere; padding-block: 4px; line-height: 1.25; }
   .sr-kind { margin-left: auto; flex: none; font-size: var(--fs-foot); color: var(--tx-2); }
   .sr-pick:hover .sr-kind, .sr-pick:focus-visible .sr-kind { color: var(--tx); }
   .sr-check { flex: none; color: var(--now); margin-left: auto; }
@@ -192,7 +210,7 @@
 
   /* ---------- pás týdne (Den) ---------- */
   .wk-strip {
-    display: grid; grid-template-columns: repeat(5, 1fr); padding: 6px; border-radius: 22px;
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 6px; border-radius: 22px;
     background: var(--glass); border: 1px solid var(--rim); box-shadow: inset 0 1px 0 var(--hi), var(--shadow-float);
   }
   .wk-strip.hide-day-selector { display: none; }
@@ -200,16 +218,17 @@
     display: grid; justify-items: center; gap: 2px; min-height: var(--tap); padding: 4px 0 4px; border-radius: 16px;
     font-size: var(--fs-caption); font-weight: 600; color: var(--tx-2);
   }
+  /* kroužek s číslem roste s písmem, ale ne přes pětinu pásu (velké písmo na úzkém telefonu) */
   .wk-num {
-    display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%;
-    font-size: 18px; font-weight: 600; color: var(--tx);
+    display: grid; place-items: center; width: min(2.375rem, 100%); aspect-ratio: 1; border-radius: 50%;
+    font-size: 1.125rem; font-weight: 600; color: var(--tx);
   }
   .wk-day:hover .wk-num { background: var(--chip); }
   .wk-day.today-btn .wk-num { color: var(--now); }
   .wk-day[aria-pressed="true"] .wk-num { background: var(--tx); color: var(--now-ink); }
   .wk-day.today-btn[aria-pressed="true"] .wk-num { background: var(--now); color: var(--now-ink); }
   .wk-day.no-date .wk-dn { display: none; }
-  .wk-day.no-date .wk-num { font-size: 15px; }
+  .wk-day.no-date .wk-num { font-size: var(--fs-body); }
   .wk-dot { width: 5px; height: 5px; border-radius: 50%; }
   .wk-dot.on { background: var(--tx-2); }
 
@@ -220,6 +239,9 @@
   .tt-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
   .pane-tools .tt-controls { justify-content: space-between; }
   .pane-tools .tt-sched > button { padding: 0 10px; }
+  /* velké písmo na úzkém telefonu: přepínač týdne se vejde, když jeho tlačítka uberou okraje */
+  .pane-tools { container-type: inline-size; }
+  @container (max-width: 17.5rem) { .pane-tools .tt-sched > button { padding: 0 6px; } }
   .tt-only { min-height: var(--tap); padding: 0 12px; }
   .tt-only[hidden] { display: none; }
   .tt-only .g-count:empty, .tt-only .g-count[hidden] { display: none; }
@@ -243,11 +265,11 @@
       border: 1px solid var(--rim); box-shadow: inset 0 1px 0 var(--hi), var(--shadow-float);
       overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
     }
-    .side-brand { display: flex; align-items: center; gap: 10px; padding: 0 8px; font-size: 18px; font-weight: 700; }
+    .side-brand { display: flex; align-items: center; gap: 10px; padding: 0 8px; font-size: 1.125rem; font-weight: 700; }
     .side-brand img { height: 22px; width: auto; }
     .side-search { display: block; margin: 16px 0 10px; }
     .search-field { height: 40px; }
-    .search-input { font-size: 14px; }
+    .search-input { font-size: var(--fs-sub); }
     .side-search { position: relative; z-index: 2; }
     .search-results {
       position: absolute; z-index: 2; left: -4px; right: -4px; top: calc(100% + 6px); margin: 0;
@@ -256,7 +278,7 @@
       -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
       border: 1px solid var(--rim); box-shadow: inset 0 1px 0 var(--hi), var(--shadow-sheet);
     }
-    .search-results .sr-pick { min-height: 40px; font-size: 14px; }
+    .search-results .sr-pick { min-height: 40px; font-size: var(--fs-sub); }
     .search-results .sr-fav { width: 40px; height: 40px; }
 
     .view-nav {
@@ -274,6 +296,8 @@
     .vn-count { position: static; order: 3; margin-left: auto; }
     .vn-long { display: inline; }
     .vn-short { display: none; }
+    /* boční panel má pevnou šířku: s velkým písmem se název pohledu zalomí, nevyteče */
+    .vn-label { white-space: normal; min-width: 0; }
     .search-fab { display: none; }
 
     .side-favs { display: block; }
@@ -299,13 +323,13 @@
     .side-favs + .now-card { margin-top: auto; }
     .now-k { display: flex; align-items: center; gap: 6px; font-size: var(--fs-foot); font-weight: 600; --is: 14px; }
     .now-k svg { color: var(--now); }
-    .now-s { margin-top: 6px; font-size: 19px; font-weight: 600; }
-    .now-big { font-size: 46px; font-weight: 200; line-height: 1.05; letter-spacing: -.02em; margin-top: 2px; overflow-wrap: anywhere; }
+    .now-s { margin-top: 6px; font-size: 1.1875rem; font-weight: 600; overflow-wrap: anywhere; }
+    .now-big { font-size: var(--fs-big); font-weight: 200; line-height: 1.05; letter-spacing: -.02em; margin-top: 2px; overflow-wrap: anywhere; }
     .now-big--word { margin-top: 8px; }
     .now-prog { height: 5px; margin: 12px 0 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
     .now-prog i { display: block; height: 100%; border-radius: 3px; background: var(--now); }
-    .now-left { font-size: 14px; font-weight: 600; }
-    .now-nx { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--hair); font-size: 14px; line-height: 1.35; }
+    .now-left { font-size: var(--fs-sub); font-weight: 600; }
+    .now-nx { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--hair); font-size: var(--fs-sub); line-height: 1.35; }
     .now-nx strong { font-weight: 600; }
 
     /* lišta pohledu: nahoře rozvrh, týden a „Jen změny“, vpravo akce;
@@ -320,7 +344,7 @@
     .tb-back { display: none; }
     .who { grid-area: who; min-height: var(--tap); font-size: var(--fs-body); }
     .tb-head { grid-area: head; position: static; width: auto; height: auto; clip-path: none; overflow: visible; }
-    :root[data-screen] .tb-head { position: static; width: auto; height: auto; clip-path: none; overflow: visible; }
+    :root[data-screen] .tb-head { position: static; width: auto; height: auto; clip-path: none; overflow: visible; white-space: normal; }
     :root[data-screen="day"] .who { display: inline-flex; }
     .tb-title, :root[data-screen="day"] .tb-title { font-size: var(--fs-large); letter-spacing: -.015em; }
     .tb-sub { display: none; }

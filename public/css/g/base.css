@@ -126,7 +126,7 @@
   .g-btn--primary:hover { background: var(--now-hover); }
   .g-btn--quiet { background: transparent; box-shadow: none; }
   .g-btn--quiet:hover { background: var(--chip); }
-  .g-btn--small { min-height: 36px; padding: 0 14px; font-size: 14px; --is: 16px; }
+  .g-btn--small { min-height: 36px; padding: 0 14px; font-size: var(--fs-sub); --is: 16px; }
 
   /* kulaté tlačítko (ikona) */
   .g-circle {
@@ -141,7 +141,7 @@
   .g-seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--r-card); }
   .g-seg > button, .g-seg > a {
     min-height: 36px; padding: 0 14px; border-radius: 11px;
-    font-size: 14px; font-weight: 500; color: var(--tx-2); text-decoration: none;
+    font-size: var(--fs-sub); font-weight: 500; color: var(--tx-2); text-decoration: none;
     display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
   }
   /* vybraný segment: bílá plocha s tmavým písmem jako vybraný čip; světlejší čip se od nevybraných
@@ -155,15 +155,15 @@
   .g-chip {
     display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px;
     border-radius: var(--r-pill); background: var(--chip); color: var(--tx);
-    font-size: 14px; font-weight: 600; --is: 16px; white-space: nowrap;
+    font-size: var(--fs-sub); font-weight: 600; --is: 16px; white-space: nowrap;
   }
   .g-chip:hover { background: var(--chip-hover); }
   .g-chip[aria-pressed="true"] { background: var(--tx); color: var(--now-ink); }
 
   /* počet (zlatá kapka) */
   .g-count {
-    display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px;
-    border-radius: 9px; background: var(--now); color: var(--now-ink); font-size: 11px; font-weight: 700; line-height: 1;
+    display: inline-grid; place-items: center; min-width: 1.125rem; height: 1.125rem; padding: 0 5px;
+    border-radius: var(--r-pill); background: var(--now); color: var(--now-ink); font-size: var(--fs-mini); font-weight: 700; line-height: 1;
   }
 
   /* pole formuláře */
@@ -215,7 +215,7 @@
   /* hláška (kapsle) */
   .g-banner {
     display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 14px; border-radius: var(--r-card);
-    font-size: 14px; font-weight: 500; --is: 18px;
+    font-size: var(--fs-sub); font-weight: 500; --is: 18px;
   }
   .g-banner .g-btn { margin-left: auto; }
   .g-banner--warn svg:first-child { color: var(--now); }
@@ -249,7 +249,7 @@
   /* toast nad spodní lištou */
   .g-toast {
     display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-radius: var(--r-pill);
-    font-size: 14px; font-weight: 600; --is: 18px;
+    font-size: var(--fs-sub); font-weight: 600; --is: 18px;
   }
 }
 

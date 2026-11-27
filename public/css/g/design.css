@@ -25,7 +25,7 @@
   .dz-sw { display: grid; grid-template-rows: 64px auto; border-radius: var(--r-card); overflow: hidden; background: var(--veil); border: 1px solid var(--rim); }
   .dz-sw > i { display: block; }
   .dz-sw > div { padding: 8px 12px 10px; display: grid; gap: 2px; font-size: var(--fs-foot); color: var(--tx-2); }
-  .dz-sw b { color: var(--tx); font-size: 14px; }
+  .dz-sw b { color: var(--tx); font-size: var(--fs-sub); }
 
   .dz-type { display: grid; gap: 14px; }
   .dz-type > div { display: grid; grid-template-columns: 220px 1fr; align-items: baseline; gap: 12px; }
@@ -51,7 +51,7 @@
   .dz-icons li { display: grid; justify-items: center; gap: 6px; padding: 12px 6px; border-radius: var(--r-card); background: var(--veil); font-size: var(--fs-caption); color: var(--tx-2); text-align: center; --is: 24px; word-break: break-word; }
   .dz-icons li svg { color: var(--tx); }
 
-  .dz-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .dz-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sub); }
   .dz-table th { text-align: left; font-size: var(--fs-foot); color: var(--tx-2); font-weight: 600; padding: 4px 8px 8px; }
   .dz-table td { padding: 7px 8px; border-top: 1px solid var(--hair); }
   .dz-table td:nth-child(3) { font-weight: 700; text-align: right; }

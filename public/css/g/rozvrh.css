@@ -28,7 +28,8 @@
     overflow-wrap: anywhere;
   }
   .ov-eyebrow { font-size: var(--fs-em); font-weight: 600; }
-  .ov-subj { margin-top: 4px; font-size: 30px; font-weight: 400; letter-spacing: .01em; line-height: 1.15; }
+  /* velký nadpis roste s písmem, ale na úzkém telefonu jen tak, aby se slovo nezlomilo uprostřed */
+  .ov-subj { margin-top: 4px; font-size: min(1.875rem, 13vw); font-weight: 400; letter-spacing: .01em; line-height: 1.15; }
   .ov-bigline { margin: 2px 0 4px; }
   .ov-big {
     display: block; font-size: min(var(--fs-hero), 26vw); font-weight: 200; line-height: 1.04;
@@ -36,9 +37,9 @@
   }
   .ov-big--split { display: flex; justify-content: center; gap: 28px; }
   .ov-big--split > span { display: grid; justify-items: center; }
-  .ov-big--split .ov-big-room { font-size: min(68px, 18vw); font-weight: 200; line-height: 1.04; letter-spacing: -.02em; }
+  .ov-big--split .ov-big-room { font-size: min(4.25rem, 18vw); font-weight: 200; line-height: 1.04; letter-spacing: -.02em; }
   .ov-big--split small { font-size: var(--fs-body); font-weight: 600; letter-spacing: 0; }
-  .ov-left { font-size: 20px; font-weight: 600; }
+  .ov-left { font-size: var(--fs-title3); font-weight: 600; }
   .ov-next { margin-top: 2px; font-size: var(--fs-em); font-weight: 500; color: var(--tx-2); max-width: 30ch; }
   .ov-hero--skel { gap: 10px; padding-top: 18px; }
   .ov-hero--skel .sk-line { height: 18px; }
@@ -66,14 +67,14 @@
   .ov-strip::-webkit-scrollbar { display: none; }
   .ov-strip > li { flex: none; scroll-snap-align: start; }
   .ov-h {
-    display: grid; justify-items: center; align-content: start; gap: 6px; width: 64px; min-height: var(--tap);
+    display: grid; justify-items: center; align-content: start; gap: 6px; width: 4rem; min-height: var(--tap);
     padding: 6px 2px 6px; border-radius: 14px; text-align: center; color: var(--tx);
   }
   .ov-h:hover { background: var(--hover); }
   .ov-h:focus-visible { outline-offset: -3px; }
-  .ov-h .t { font-size: 14px; font-weight: 600; color: var(--tx-2); }
-  .ov-h .a { font-size: 20px; font-weight: 600; line-height: 1.1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ov-h .r { font-size: 14px; font-weight: 500; }
+  .ov-h .t { font-size: var(--fs-sub); font-weight: 600; color: var(--tx-2); }
+  .ov-h .a { font-size: var(--fs-title3); font-weight: 600; line-height: 1.1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ov-h .r { font-size: var(--fs-sub); font-weight: 500; }
   .ov-h .r--long { font-size: var(--fs-caption); }
   .ov-h .s { display: grid; justify-items: center; min-height: 20px; --is: 20px; }
   .ov-h.cur { background: var(--chip); }
@@ -89,8 +90,9 @@
   .ov-week .g-mod-head { padding-bottom: 8px; border-bottom: 1px solid var(--hair); }
   .ov-week .g-mod-head + * { margin-top: 0; }
   .ov-weekrows > li + li { border-top: 1px solid var(--hair); }
+  /* sloupce v rem: se zvětšeným písmem rostou s textem, řádky dál lícují */
   .wr {
-    display: grid; grid-template-columns: 52px 36px 44px minmax(0, 1fr) 44px; align-items: center; gap: 6px;
+    display: grid; grid-template-columns: 3.25rem 2.25rem 3.125rem minmax(0, 1fr) 3.125rem; align-items: center; gap: 6px;
     width: 100%; min-height: 50px; padding: 0; font-size: var(--fs-em); text-align: left; color: var(--tx);
     border-radius: 8px;
   }
@@ -108,6 +110,17 @@
   .wr-bar i.k-room { background: var(--room); }
   .wr-bar i.k-extra { background: var(--extra); }
   .wr-bar i.k-x { background: transparent; box-shadow: inset 0 0 0 1.5px var(--cancel); }
+  /* úzký modul pro dané písmo (velké písmo na telefonu): pruh hodin pod den a časy, ať časy nepřetečou */
+  .ov-week { container-type: inline-size; }
+  @container (max-width: 15rem) {
+    .wr { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "d ic ic" "t1 bar t2"; row-gap: 4px; padding-block: 6px; }
+    .wr-d { grid-area: d; }
+    .wr-ic { grid-area: ic; }
+    .wr-t1 { grid-area: t1; }
+    .wr-bar { grid-area: bar; }
+    .wr-t2 { grid-area: t2; }
+    .wr-none { grid-area: t1 / t1 / t2 / t2; }
+  }
   .wr-dot {
     position: absolute; top: 50%; left: var(--at); width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%;
     background: var(--tx); box-shadow: 0 0 0 3px var(--sky-2), 0 0 0 4.5px var(--now);
@@ -121,20 +134,28 @@
   }
   .ov-tile:hover { background: var(--veil-strong); }
   @media (min-width: 600px) { .ov-tile { aspect-ratio: auto; min-height: 160px; } }
-  .ov-tile-big { margin-top: 6px; font-size: 46px; font-weight: 300; line-height: 1.05; }
-  .ov-tile-foot { margin-top: auto; font-size: 14px; font-weight: 500; color: var(--tx-2); line-height: 1.3; }
+  .ov-tile-big { margin-top: 6px; font-size: var(--fs-big); font-weight: 300; line-height: 1.05; }
+  .ov-tile-foot { margin-top: auto; font-size: var(--fs-sub); font-weight: 500; color: var(--tx-2); line-height: 1.3; }
 
   /* ---------- časová osa (Den) ---------- */
   .tt-empty { border-radius: var(--r-mod); }
   .tt-empty span { max-width: 36ch; }
   .tl {
     --pad: 14px;
-    position: relative; display: grid; grid-template-columns: 54px minmax(0, 1fr); padding-right: 10px;
-    border-radius: var(--r-mod);
+    position: relative; display: grid; grid-template-columns: 3.375rem minmax(0, 1fr); padding-right: 10px;
+    border-radius: var(--r-mod); container: tl / inline-size;
   }
+  /* úzká osa pro dané písmo (velké písmo na telefonu): zkratka předmětu jako v úzkém sloupci Týdne,
+     učebna zůstane vedle ní; celý název je v detailu hodiny a v rozvržení Seznam */
+  @container tl (max-width: 13.5rem) {
+    .tl .ev-s .fl { display: none; }
+    .tl .ev-s .sh { display: inline; }
+    .tl .ev-l1 { flex-wrap: wrap; column-gap: 6px; }
+  }
+  /* výška osy v rem (1,35 px na minutu při 16 px): se zvětšeným písmem roste i blok hodiny */
   .tl-axis, .tl-body {
     position: relative; box-sizing: border-box;
-    height: calc(var(--range) * 1.35px + 2 * var(--pad));
+    height: calc(var(--range) * .084375rem + 2 * var(--pad));
   }
   .tl-hl, .wg-axis .tl-hl {
     position: absolute; right: 8px; top: calc(var(--pad) + var(--m) / var(--range) * (100% - 2 * var(--pad)));
@@ -223,22 +244,22 @@
     --pad: 14px;
     display: grid; grid-template-rows: auto minmax(0, 1fr); border-radius: var(--r-panel); overflow: hidden;
   }
-  .wg-head { display: grid; grid-template-columns: 64px repeat(5, minmax(0, 1fr)); border-bottom: 1px solid var(--hair); }
+  .wg-head { display: grid; grid-template-columns: 4rem repeat(5, minmax(0, 1fr)); border-bottom: 1px solid var(--hair); }
   .wg-dh {
     display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 58px;
     border-left: 1px solid var(--hair); font-size: var(--fs-body); font-weight: 600; color: var(--tx-2);
   }
   .wg-dh:hover { background: var(--hover); }
   .wg-dh:focus-visible { outline-offset: -4px; }
-  .wg-date { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; font-size: var(--fs-em); color: var(--tx); }
+  .wg-date { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%; font-size: var(--fs-em); color: var(--tx); }
   .wg-dh.today { color: var(--tx); }
   .wg-dh.today .wg-date { background: var(--now); color: var(--now-ink); }
   .wg-chg { display: inline-flex; align-items: center; gap: 3px; font-size: var(--fs-caption); color: var(--tx); --is: 13px; }
   .wg-chg svg { color: var(--sub); }
-  .wg-body { display: grid; grid-template-columns: 64px repeat(5, minmax(0, 1fr)); }
+  .wg-body { display: grid; grid-template-columns: 4rem repeat(5, minmax(0, 1fr)); }
   .wg-axis, .wg-col {
     position: relative; box-sizing: border-box;
-    height: max(calc(var(--range) * 1.1px + 2 * var(--pad)), calc(100dvh - 216px));
+    height: max(calc(var(--range) * .06875rem + 2 * var(--pad)), calc(100dvh - 216px));
   }
   .wg-col { border-left: 1px solid var(--hair); container: wg-col / inline-size; }
   /* úzký sloupec (malý notebook): zkratka předmětu místo celého názvu */
@@ -257,7 +278,7 @@
     padding: 7px 10px 0 13px;
   }
   .wg-col .ev.is-split { padding: 7px 6px 0 10px; }
-  .wg-col .ev-l1 { font-size: 14px; }
+  .wg-col .ev-l1 { font-size: var(--fs-sub); }
   .wg-col .ev-l2 { font-size: var(--fs-caption); }
   .wg-col .ev:not(.is-split) .ev-s { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   /* nízký blok (krátké okno, např. 1366 × 650): název na jeden řádek, aby se pod něj vešel
@@ -274,8 +295,8 @@
 
   /* Den na počítači: stejná osa, výška podle okna */
   @media (min-width: 1080px) {
-    .tl { grid-template-columns: 64px minmax(0, 1fr); padding-right: 14px; border-radius: var(--r-panel); }
-    .tl-axis, .tl-body { height: max(calc(var(--range) * 1.15px + 2 * var(--pad)), calc(100dvh - 290px)); }
+    .tl { grid-template-columns: 4rem minmax(0, 1fr); padding-right: 14px; border-radius: var(--r-panel); }
+    .tl-axis, .tl-body { height: max(calc(var(--range) * .071875rem + 2 * var(--pad)), calc(100dvh - 290px)); }
     .tl .ev { padding: 8px 14px 0 16px; }
     .tl .ev-l1 { font-size: var(--fs-em); }
     .tl .ev-l2 { font-size: var(--fs-body); }
@@ -287,7 +308,7 @@
   .ls { border-radius: var(--r-mod); padding: 4px 0; overflow: hidden; }
   .ls-list > li + li { border-top: 1px solid var(--hair); }
   .ls-row {
-    display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 12px; align-items: start;
+    display: grid; grid-template-columns: 3.25rem minmax(0, 1fr); gap: 12px; align-items: start;
     width: 100%; min-height: 62px; padding: 11px 14px 11px 18px; color: var(--tx); text-align: left;
   }
   .ls-row.g-bar::before { left: 6px; top: 12px; bottom: 12px; width: 4px; border-radius: 2px; }
@@ -300,13 +321,21 @@
   .ls-time.is-cont { visibility: hidden; }
   .ls-main { display: grid; gap: 3px; min-width: 0; }
   .ls-l1 { display: flex; gap: 8px; font-size: var(--fs-em); font-weight: 600; line-height: 1.25; }
-  .ls-s { min-width: 0; }
+  .ls-s { min-width: 0; overflow-wrap: anywhere; }
   .ls-r { margin-left: auto; flex: none; }
   .ls-l2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: var(--fs-foot); color: var(--tx-2); }
   .ls-l3 { font-size: var(--fs-foot); color: var(--tx-2); }
   .ls-row.is-cancelled .ls-s, .ls-row.is-cancelled .ls-r { text-decoration: line-through; text-decoration-thickness: 2px; }
   .ls-free .ls-s { font-weight: 500; color: var(--tx-2); font-size: var(--fs-body); }
   .ls-free .ls-l2 { font-size: var(--fs-caption); }
+  /* úzký seznam pro dané písmo (velké písmo na telefonu): čas nad hodinou, učebna se zalomí pod předmět */
+  .ls { container-type: inline-size; }
+  @container (max-width: 16rem) {
+    .ls-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+    .ls-time { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; }
+    .ls-time.is-cont { display: none; }
+    .ls-l1 { flex-wrap: wrap; column-gap: 12px; }
+  }
 
   /* ---------- Karty ---------- */
   .cards { margin-inline: -16px; }
@@ -316,11 +345,11 @@
   }
   .cards-track::-webkit-scrollbar { display: none; }
   .card {
-    flex: 0 0 88%; scroll-snap-align: center; display: flex; flex-direction: column; gap: 10px;
+    flex: 0 0 88%; min-width: 0; scroll-snap-align: center; display: flex; flex-direction: column; gap: 10px;
     min-height: 260px; padding: 14px; border-radius: var(--r-panel);
     box-shadow: inset 0 1px 0 var(--hi); /* stín by posouvaný pás ořízl do obdélníku */
   }
-  .card-head { display: flex; justify-content: space-between; gap: 10px; padding: 0 4px; font-size: var(--fs-body); font-weight: 600; }
+  .card-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 10px; padding: 0 4px; font-size: var(--fs-body); font-weight: 600; }
   .card-t { color: var(--tx-2); font-weight: 500; }
   .card-main, .card-half {
     flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0;
@@ -329,18 +358,22 @@
   .card-main.g-bar::before, .card-half.g-bar::before { border-radius: var(--r-card) 0 0 var(--r-card); }
   .card-main.current-time, .card-half.current-time { --bar: var(--now); }
   .card-g { font-size: var(--fs-foot); font-weight: 700; }
-  .card-s { font-size: 26px; font-weight: 700; line-height: 1.15; overflow-wrap: anywhere; }
-  .card-r { margin: 4px 0; font-size: 64px; font-weight: 200; line-height: 1; letter-spacing: -.02em; }
+  /* velké písmo karty roste s nastavením prohlížeče, na úzkém telefonu jen do šířky karty */
+  .card-s { font-size: min(1.625rem, 9vw); font-weight: 700; line-height: 1.15; overflow-wrap: anywhere; }
+  .card-r { margin: 4px 0; font-size: min(4rem, 20vw); font-weight: 200; line-height: 1; letter-spacing: -.02em; overflow-wrap: anywhere; }
   .card-w { font-size: var(--fs-em); font-weight: 500; }
   .card-n { font-size: var(--fs-foot); color: var(--tx-2); }
-  .card-st { font-size: var(--fs-body); --is: 18px; }
+  .card-st { flex-wrap: wrap; font-size: var(--fs-body); --is: 18px; }
+  /* velké písmo na telefonu: dělená hodina má poloviny pod sebou, vedle sebe by text vytékal */
+  .card { container-type: inline-size; }
+  @container (max-width: 15rem) { .card .card-split { grid-template-columns: minmax(0, 1fr); } }
   .card-split { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .card-half .card-s { font-size: 20px; }
-  .card-half .card-r { font-size: 40px; }
+  .card-half .card-s { font-size: var(--fs-title3); }
+  .card-half .card-r { font-size: min(2.5rem, 12.5vw); }
   .card-main.is-cancelled, .card-half.is-cancelled { background: transparent; box-shadow: inset 0 0 0 1.5px var(--cancel-line); }
   .is-cancelled .card-s, .is-cancelled .card-r { text-decoration: line-through; text-decoration-thickness: 2px; }
   .card-main:focus-visible, .card-half:focus-visible { outline-offset: 2px; }
-  .card-free { flex: 1; display: grid; place-content: center; justify-items: center; gap: 8px; font-size: 20px; font-weight: 600; color: var(--tx-2); --is: 32px; }
+  .card-free { flex: 1; display: grid; place-content: center; justify-items: center; gap: 8px; font-size: var(--fs-title3); font-weight: 600; color: var(--tx-2); --is: 32px; }
   .cards-nav { display: flex; align-items: center; justify-content: center; gap: 16px; margin-top: 12px; }
   .cards-dots { display: flex; align-items: center; gap: 6px; }
   .card-dot { width: 6px; height: 6px; border-radius: 3px; background: var(--dot); }
@@ -376,15 +409,21 @@
   /* ---------- detail hodiny ---------- */
   .ld-head { align-items: flex-start; }
   .ld-title { display: grid; gap: 6px; min-width: 0; padding-top: 4px; }
-  .ld-title h2 { font-size: 24px; line-height: 1.15; overflow-wrap: anywhere; }
+  .ld-title h2 { font-size: min(1.5rem, 10vw); line-height: 1.15; overflow-wrap: anywhere; }
   .ld-status { display: flex; flex-wrap: wrap; gap: 6px 14px; }
   .ld-status[hidden] { display: none; }
   .ld-status .g-st { font-size: var(--fs-body); --is: 18px; }
   .ld-list { margin: 0; background: var(--veil-strong); }
-  .ld-row { display: grid; grid-template-columns: minmax(104px, auto) minmax(0, 1fr); align-items: center; gap: 12px; min-height: var(--tap); padding: 8px 14px; }
+  .ld-row { display: grid; grid-template-columns: minmax(6.5rem, auto) minmax(0, 1fr); align-items: center; gap: 12px; min-height: var(--tap); padding: 8px 14px; }
   .ld-row[hidden] { display: none; }
   .ld-row dt { display: flex; align-items: center; gap: 8px; color: var(--tx-2); font-size: var(--fs-body); --is: 17px; }
   .ld-row dd { margin: 0; text-align: right; font-weight: 500; overflow-wrap: anywhere; }
+  /* velké písmo na telefonu: popisek nad hodnotou, hodnota na celou šířku (jinak se lámala po písmenech) */
+  .ld-list { container-type: inline-size; }
+  @container (max-width: 15rem) {
+    .ld-row { grid-template-columns: minmax(0, 1fr); gap: 2px; padding-block: 10px; }
+    .ld-row dd { text-align: left; }
+  }
   .ld-none { color: var(--tx-2); }
   .modal-link {
     display: inline-flex; align-items: center; gap: 2px; min-height: var(--tap); color: var(--tx);
@@ -398,6 +437,12 @@
   .ld-diff-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 10px; align-items: start; margin-top: 8px; }
   .ld-diff-arrow { margin-top: 18px; color: var(--tx-2); }
   .ld-diff-col { display: grid; gap: 4px; min-width: 0; }
+  /* velké písmo na telefonu: „původně“ nad „nyní“, šipka dolů */
+  .ld-diff { container-type: inline-size; }
+  @container (max-width: 15rem) {
+    .ld-diff-grid { grid-template-columns: minmax(0, 1fr); }
+    .ld-diff-arrow { margin: 0; transform: rotate(90deg); }
+  }
   .ld-label { font-size: var(--fs-caption); font-weight: 600; color: var(--tx-2); }
   .ld-value { font-size: var(--fs-body); line-height: 1.35; overflow-wrap: anywhere; }
   .ld-value > .chg-kind { display: flex; width: fit-content; margin-bottom: 2px; }

@@ -15,7 +15,7 @@
   :root[data-kiosk] .toast-container { display: none; }
 
   .kiosk {
-    --k: clamp(16px, min(2.5vh, 1.42vw), 80px);
+    --k: clamp(1rem, min(2.5vh, 1.42vw), 5rem);
     position: fixed; inset: 0; z-index: 1;
     display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: .7em;
     padding:
@@ -28,7 +28,8 @@
   .kiosk-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1.5em; }
   .kiosk-brand { display: flex; align-items: center; gap: 1em; min-width: 0; }
   .kiosk-logo { height: 2.7em; width: auto; flex: none; }
-  .kiosk-title { font-size: 2.2em; font-weight: 700; letter-spacing: -.015em; line-height: 1.05; }
+  .kiosk-brand > div { min-width: 0; }
+  .kiosk-title { font-size: 2.2em; font-weight: 700; letter-spacing: -.015em; line-height: 1.05; overflow-wrap: anywhere; }
   .kiosk-sub { display: flex; flex-wrap: wrap; align-items: center; gap: .3em .7em; margin-top: .35em; font-size: 1.1em; font-weight: 500; color: var(--tx-2); }
   .kiosk-count:not(:empty) {
     padding: .12em .65em; border-radius: var(--r-pill); background: var(--solid-strong); box-shadow: inset 0 0 0 1px var(--rim);
@@ -116,7 +117,7 @@
   @media (max-aspect-ratio: 4/3) {
     /* telefon: hlavička nesmí pod stavový řádek a výřez, patička nad domovskou lištu */
     .kiosk {
-      --k: clamp(15px, min(2.2vh, 3.6vw), 64px);
+      --k: clamp(.9375rem, min(2.2vh, 3.6vw), 4rem);
       padding:
         max(1em, env(safe-area-inset-top)) max(1em, env(safe-area-inset-right))
         max(1em, env(safe-area-inset-bottom)) max(1em, env(safe-area-inset-left));
@@ -131,6 +132,14 @@
     .k-after { grid-area: after; }
     .k-before { grid-area: before; font-size: .85em; }
     .k-arrow { display: none; }
+  }
+  /* velké písmo na telefonu: logo nad názvem (jinak se název lámal po písmenech), hodina nad změnou */
+  .kiosk-head, .kiosk-board { container-type: inline-size; }
+  @container (max-width: 17rem) {
+    .kiosk-brand { flex-wrap: wrap; }
+    .k-row { grid-template-columns: minmax(0, 1fr); grid-template-areas: "h" "after" "before"; }
+    .k-hour { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .5em; }
+    .k-hour .chg-time { display: inline; }
   }
 }
 
