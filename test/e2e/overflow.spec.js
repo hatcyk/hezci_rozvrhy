@@ -79,3 +79,28 @@ test.describe('Bez vodorovného přetečení', () => {
     });
   }
 });
+
+// Přepínač týdne ve Společném volnu a rychlé dny ve Změnách: posuvník je skrytý, takže tlačítko,
+// které se nevejde, utíkalo za okraj („Stálý rozvr…“ na 320 px) a nebylo poznat, že tam je.
+// Tlačítka se místo toho zúží a popisek se zalomí.
+test.describe('Segmenty pohledů bez skrytého posouvání', () => {
+  for (const [name, url, sel] of [
+    ['společné volno: týden', '/?view=common&with=Teacher:T1,Class:C2A', '#commonWeek'],
+    ['změny: rychlé dny', '/?view=changes', '#changesQuickDays'],
+  ]) {
+    test(`${name}: celý na 320–390 px`, async ({ page, app, isMobile }) => {
+      test.skip(!isMobile, 'jen telefon');
+      const fails = [];
+      for (const [i, width] of [320, 360, 390].entries()) {
+        await page.setViewportSize({ width, height: 740 });
+        if (i === 0) await app.open(url, { reducedMotion: 'reduce' });
+        else await page.goto(url, { waitUntil: 'domcontentloaded' });
+        const seg = page.locator(sel);
+        await expect(seg.locator('button').first()).toBeVisible();
+        const m = await seg.evaluate((e) => ({ sw: e.scrollWidth, cw: e.clientWidth, labels: [...e.querySelectorAll('button')].map(b => b.textContent.trim()) }));
+        if (m.sw > m.cw + 1) fails.push(`${width} px: ${m.sw} > ${m.cw} (${m.labels.join(' | ')})`);
+      }
+      expect(fails, 'segment se nevejde a posouvá se').toEqual([]);
+    });
+  }
+});

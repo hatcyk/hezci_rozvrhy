@@ -264,6 +264,13 @@
     .view-seg { width: 100%; }
     .view-seg > button { flex: 1; padding: 0 10px; }
   }
+  /* úzký telefon nebo velké písmo: posuvník segmentu je skrytý, takže tlačítko, které se nevešlo,
+     utíkalo za okraj bez náznaku („Stálý rozvr…“ na 320 px). Tlačítka mají šířku podle popisku,
+     a když se ani tak nevejdou, zúží se a popisek se zalomí */
+  .view-controls { container-type: inline-size; }
+  @container (max-width: 22rem) {
+    .view-seg > button { flex: 1 1 auto; padding: 4px 8px; white-space: normal; text-align: center; line-height: 1.2; }
+  }
   @media (min-width: 1080px) {
     .app-view { gap: 16px; }
     .view-fields { display: flex; flex-wrap: wrap; flex: 0 1 auto; }
