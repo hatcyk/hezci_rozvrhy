@@ -162,6 +162,41 @@ test('hledání: bez diakritiky, seskupené, nejlepší shoda první', async () 
     assert.deepEqual(a.Room.map(x => x.id), ['RA1', 'RL1'], 'A101 začíná na „a“, LAB1 jen obsahuje');
 });
 
+test('hledání jako komponenta: „Vybrat rozvrh“ i „Přidat rozvrh“ v Upozornění skládají výsledky stejně', async () => {
+    const { searchResultsHtml } = await import('../public/js/dropdown.js');
+    const { state } = await import('../public/js/state.js');
+    state.definitions = {
+        classes: [{ id: 'C2A', name: '2.A' }, { id: 'C1A', name: '1.A' }],
+        teachers: [{ id: 'T1', name: 'Mgr. Jana Ukázková' }],
+        rooms: [{ id: 'RU', name: 'Ukázková učebna' }],
+    };
+    state.favoriteTimetables = [{ type: 'Room', id: 'RU' }, { type: 'Teacher', id: 'T1' }];
+    const row = (it, { showKind }) => `<li class="sr-row" data-k="${it.type}:${it.id}${showKind ? ':k' : ''}"></li>`;
+    const keys = (html) => [...html.matchAll(/data-k="([^"]+)"/g)].map(m => m[1]);
+
+    // hlavní hledání: všechny druhy, oblíbené se slovem druhu, třídy bez něj
+    const main = searchResultsHtml('', { row });
+    assert.equal(main.count, -1);
+    assert.deepEqual(keys(main.html), ['Room:RU:k', 'Teacher:T1:k', 'Class:C2A', 'Class:C1A'], 'classes in the order of the definitions');
+    assert.match(main.html, /id="sr-h-fav"/);
+    assert.deepEqual(keys(searchResultsHtml('ukaz', { row }).html), ['Teacher:T1', 'Room:RU']);
+
+    // panel Upozornění: jen třídy a vyučující, vlastní id nadpisů, skupina „Otevřený rozvrh“ první
+    const lead = [{ id: 'open', title: 'Otevřený rozvrh', items: [{ type: 'Class', id: 'C2A', name: '2.A' }] }];
+    const panel = searchResultsHtml('', { row, types: ['Class', 'Teacher'], idPrefix: 'ntf-h-', lead, hint: () => '<p class="sr-hint">tip</p>' });
+    assert.deepEqual(keys(panel.html), ['Class:C2A:k', 'Teacher:T1:k', 'Class:C2A', 'Class:C1A']);
+    assert.match(panel.html, /^<p class="sr-hint">tip<\/p>/);
+    assert.match(panel.html, /id="ntf-h-open"[^>]*>Otevřený rozvrh/);
+    assert.doesNotMatch(panel.html, /id="sr-h-/);
+    const found = searchResultsHtml('ukaz', { row, types: ['Class', 'Teacher'], idPrefix: 'ntf-h-' });
+    assert.equal(found.count, 1);
+    assert.deepEqual(keys(found.html), ['Teacher:T1']);
+    const none = searchResultsHtml('xyz<b>', { row, texts: { empty: (q) => `Nic pro ${q}` } });
+    assert.equal(none.count, 0);
+    assert.match(none.html, /Nic pro xyz&lt;b&gt;/);
+    state.favoriteTimetables = [];
+});
+
 /* ── opravy po revizi 15. 11. 2026 ──────────────────────────────────────── */
 
 test('skupiny ze staré podoby stránky („1. sk“) neztratí číslo a nejsou třída', async () => {

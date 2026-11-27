@@ -14,6 +14,10 @@
  * initCustomDropdown, openDropdown, setDropdownValue, getDropdownValue,
  * populateDropdown, refreshDropdownHeartIndicator, setFavoritesAccessBtnUpdater.
  * Popisek vybraného rozvrhu je dál v #valueDropdownLabel.
+ *
+ * Samotné hledání (výsledky, šipky, Enter, hlášení počtu) je komponenta
+ * createTimetableSearch(): stejnou používá i krok „Přidat rozvrh“ v panelu
+ * Upozornění (notifications-modal.js), jen s vlastním řádkem výsledku.
  */
 import { dom } from './dom.js';
 import { openBottomSheet, closeBottomSheet } from './bottom-sheet.js';
@@ -45,7 +49,6 @@ let currentValue = '';
 let changeCallback = null;
 let menuOpen = false;          // počítač: nabídka pod polem
 let typeItems = [];            // populateDropdown(): položky aktuálního druhu (kvůli kompatibilitě)
-let statusTimer = null;
 let suppressFocusOpen = false; // fokus vrácený do pole po zavření nabídku znovu neotevře
 
 const isMobile = () => typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia(MOBILE_QUERY).matches;
@@ -57,7 +60,7 @@ export function normalize(text) {
     return String(text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 }
 
-function allItems() {
+export function allItems() {
     const defs = state.definitions || {};
     const out = [];
     for (const type of TYPE_ORDER) {
@@ -69,7 +72,7 @@ function allItems() {
     return out;
 }
 
-function findItem(type, id) {
+export function findItem(type, id) {
     const defs = (state.definitions || {})[TYPES[type] ? TYPES[type].defs : ''] || [];
     const d = defs.find(x => x.id === id);
     if (d) return { type, id, name: d.name, key: normalize(d.name) };
@@ -104,7 +107,7 @@ export function searchItems(items, query) {
     return groups;
 }
 
-function readRecent() {
+export function readRecent() {
     try {
         const list = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
         return Array.isArray(list) ? list.filter(x => x && TYPES[x.type] && x.id) : [];
@@ -123,6 +126,7 @@ function shortName(item) {
 
 /* ── vykreslení ─────────────────────────────────────────────────────────── */
 
+/** Řádek „Vybrat rozvrh“: výběr rozvrhu a vedle něj hvězdička oblíbených. */
 function rowHtml(item, { showKind = false } = {}) {
     const t = TYPES[item.type];
     const fav = isFavorite(item.type, item.id);
@@ -142,60 +146,157 @@ function rowHtml(item, { showKind = false } = {}) {
 
 function groupHtml(id, title, rows, extra = '') {
     if (!rows.length) return '';
-    return `<section class="sr-group" aria-labelledby="sr-h-${id}">
-        <h3 class="sr-h" id="sr-h-${id}">${esc(title)}</h3>
+    return `<section class="sr-group" aria-labelledby="${id}">
+        <h3 class="sr-h" id="${id}">${esc(title)}</h3>
         <ul class="sr-list" role="list">${rows.join('')}</ul>${extra}
     </section>`;
 }
 
-function render() {
-    const box = dom.valueDropdownMenu;
-    if (!box) return;
-    const input = $('searchInput');
-    const query = input ? input.value : '';
-    const items = allItems();
+/** Texty „Vybrat rozvrh“ (tykání jako zbytek hledání). */
+const MAIN_TEXTS = {
+    empty: (q) => `Nic jsme nenašli pro „${q}“`,
+    emptyHint: 'Zkus jen část jména, třeba příjmení bez titulu, nebo číslo učebny.',
+    more: (n) => `a další ${n}, upřesni hledání`,
+};
+
+/**
+ * Výsledky hledání jako HTML, bez DOM. Bez dotazu: úvodní skupiny (`lead`),
+ * oblíbené, nedávné a všechny třídy; s dotazem skupiny podle druhu
+ * (Třídy / Vyučující / Učebny), nejlepší shoda první.
+ * @param {string} query
+ * @param {{ row: (item: object, opts: { showKind: boolean }) => string, types?: string[],
+ *   idPrefix?: string, lead?: Array<{ id: string, title: string, items: object[] }>,
+ *   hint?: (ctx: { favorites: number }) => string,
+ *   texts?: { empty?: (q: string) => string, emptyHint?: string, more?: (n: number) => string } }} opts
+ * @returns {{ html: string, count: number }} count -1 = bez dotazu
+ */
+export function searchResultsHtml(query, { row, types = TYPE_ORDER, idPrefix = 'sr-h-', lead = [], hint = null, texts = {} } = {}) {
+    const t = { ...MAIN_TEXTS, ...texts };
+    const allowed = (it) => types.includes(it.type);
+    const items = allItems().filter(allowed);
+    const q = String(query || '');
+    if (!normalize(q)) {
+        const favs = (state.favoriteTimetables || []).map(f => findItem(f.type, f.id)).filter(Boolean).filter(allowed);
+        const recent = readRecent().map(r => findItem(r.type, r.id)).filter(Boolean).filter(allowed)
+            .filter(r => !isFavorite(r.type, r.id));
+        let html = lead.map(g => groupHtml(idPrefix + g.id, g.title, g.items.filter(allowed).map(it => row(it, { showKind: true })))).join('');
+        html += groupHtml(`${idPrefix}fav`, 'Oblíbené', favs.map(it => row(it, { showKind: true })));
+        html += groupHtml(`${idPrefix}recent`, 'Nedávné', recent.map(it => row(it, { showKind: true })));
+        html += groupHtml(`${idPrefix}Class`, 'Třídy', items.filter(it => it.type === 'Class').map(it => row(it, { showKind: false })));
+        return { html: (hint ? hint({ favorites: favs.length }) : '') + html, count: -1 };
+    }
+    const groups = searchItems(items, q);
     let html = '';
     let count = 0;
-
-    if (!normalize(query)) {
-        const favs = (state.favoriteTimetables || []).map(f => findItem(f.type, f.id)).filter(Boolean);
-        const recent = readRecent().map(r => findItem(r.type, r.id)).filter(Boolean)
-            .filter(r => !isFavorite(r.type, r.id));
-        html += groupHtml('fav', 'Oblíbené', favs.map(it => rowHtml(it, { showKind: true })));
-        html += groupHtml('recent', 'Nedávné', recent.map(it => rowHtml(it, { showKind: true })));
-        const classes = items.filter(it => it.type === 'Class');
-        html += groupHtml('Class', 'Třídy', classes.map(it => rowHtml(it)));
-        if (!favs.length) {
-            html = `<p class="sr-hint">${svg('star')}<span>Hvězdičkou si rozvrh připneš do oblíbených. Učitele a učebny najdeš, když začneš psát.</span></p>` + html;
-        }
-        count = -1;
-    } else {
-        const groups = searchItems(items, query);
-        for (const type of TYPE_ORDER) {
-            const list = groups[type];
-            count += list.length;
-            const shown = list.slice(0, GROUP_LIMIT);
-            const more = list.length - shown.length;
-            html += groupHtml(type, TYPES[type].group, shown.map(it => rowHtml(it)),
-                more > 0 ? `<p class="sr-more">a další ${more}, upřesni hledání</p>` : '');
-        }
-        if (!count) {
-            html = `<div class="g-empty sr-empty">${svg('search')}<strong>Nic jsme nenašli pro „${esc(query.trim())}“</strong><span>Zkus jen část jména, třeba příjmení bez titulu, nebo číslo učebny.</span></div>`;
-        }
+    for (const type of TYPE_ORDER) {
+        if (!types.includes(type)) continue;
+        const list = groups[type];
+        count += list.length;
+        const shown = list.slice(0, GROUP_LIMIT);
+        const more = list.length - shown.length;
+        html += groupHtml(`${idPrefix}${type}`, TYPES[type].group, shown.map(it => row(it, { showKind: false })),
+            more > 0 ? `<p class="sr-more">${esc(t.more(more))}</p>` : '');
     }
-    box.innerHTML = html;
-    announce(count, query);
+    if (!count) {
+        html = `<div class="g-empty sr-empty">${svg('search')}<strong>${esc(t.empty(q.trim()))}</strong><span>${esc(t.emptyHint)}</span></div>`;
+    }
+    return { html, count };
 }
 
-function announce(count, query) {
-    const status = $('searchStatus');
-    if (!status) return;
-    clearTimeout(statusTimer);
-    statusTimer = setTimeout(() => {
-        if (count < 0) status.textContent = '';
-        else if (!count) status.textContent = `Pro „${query.trim()}“ nic nenalezeno.`;
-        else status.textContent = `Nalezeno ${count} ${count === 1 ? 'rozvrh' : count <= 4 ? 'rozvrhy' : 'rozvrhů'}.`;
-    }, 400);
+/** Hlášení pro čtečku: kolik se našlo (prázdné bez dotazu). */
+export function searchStatusText(count, query) {
+    if (count < 0) return '';
+    if (!count) return `Pro „${String(query || '').trim()}“ nic nenalezeno.`;
+    return `Nalezeno ${count} ${count === 1 ? 'rozvrh' : count <= 4 ? 'rozvrhy' : 'rozvrhů'}.`;
+}
+
+/**
+ * Hledání rozvrhu jako komponenta: pole, výsledky, šipky mezi výsledky,
+ * Enter vybere první shodu, psaní ve výsledcích pokračuje v poli a počet
+ * nalezených se ohlásí čtečce. Co dělá výběr a Esc, určuje volající.
+ * @param {{ input: HTMLInputElement, results: HTMLElement, status?: HTMLElement|null,
+ *   onEscape?: (e: KeyboardEvent, from: 'input'|'results') => void,
+ *   beforeArrowDown?: () => void } & Parameters<typeof searchResultsHtml>[1]} opts
+ */
+export function createTimetableSearch(opts) {
+    const { input, results, status = null, onEscape = null, beforeArrowDown = null } = opts;
+    let statusTimer = null;
+    const picks = () => [...(results ? results.querySelectorAll('.sr-pick') : [])];
+
+    function render() {
+        if (!results) return;
+        const query = input ? input.value : '';
+        const { html, count } = searchResultsHtml(query, opts);
+        results.innerHTML = html;
+        if (!status) return;
+        clearTimeout(statusTimer);
+        statusTimer = setTimeout(() => { status.textContent = searchStatusText(count, query); }, 400);
+    }
+
+    function onInputKeydown(e) {
+        if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            if (beforeArrowDown) beforeArrowDown();
+            picks()[0]?.focus();
+        } else if (e.key === 'Enter') {
+            // preventDefault: jinak by prohlížeč „keypress“ Enteru doručil prvku,
+            // na který výběr přesune fokus (karta v Upozornění by se hned otevřela)
+            e.preventDefault();
+            const first = picks()[0];
+            if (first && normalize(e.target.value)) first.click();
+        } else if (e.key === 'Escape') {
+            if (onEscape) onEscape(e, 'input');
+        }
+    }
+
+    function onResultsKeydown(e) {
+        const el = e.target;
+        const list = picks();
+        const i = list.indexOf(el.closest('.sr-row')?.querySelector('.sr-pick'));
+        switch (e.key) {
+            case 'ArrowDown':
+                e.preventDefault();
+                (list[i + 1] || list[i])?.focus();
+                break;
+            case 'ArrowUp':
+                e.preventDefault();
+                if (i <= 0) input?.focus();
+                else list[i - 1].focus();
+                break;
+            case 'Home':
+                e.preventDefault();
+                list[0]?.focus();
+                break;
+            case 'End':
+                e.preventDefault();
+                list[list.length - 1]?.focus();
+                break;
+            case 'ArrowRight':
+                if (el.classList.contains('sr-pick')) {
+                    const fav = el.parentElement.querySelector('.sr-fav');
+                    if (fav) { e.preventDefault(); fav.focus(); }
+                }
+                break;
+            case 'ArrowLeft':
+                if (el.classList.contains('sr-fav')) { e.preventDefault(); el.parentElement.querySelector('.sr-pick')?.focus(); }
+                break;
+            case 'Escape':
+                if (onEscape) onEscape(e, 'results');
+                break;
+            default:
+                // psaní kdekoli ve výsledcích pokračuje v poli
+                if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && input) input.focus();
+        }
+    }
+
+    return { render, picks, onInputKeydown, onResultsKeydown };
+}
+
+/** „Vybrat rozvrh“: instance komponenty nad #searchInput a #searchResults (initCustomDropdown). */
+let mainSearch = null;
+
+function render() {
+    if (mainSearch) mainSearch.render();
 }
 
 /** Oblíbené v postranním panelu (počítač). */
@@ -305,62 +406,16 @@ function placeSearch() {
 
 /* ── klávesnice ────────────────────────────────────────────────────────── */
 
-const picks = () => [...(dom.valueDropdownMenu?.querySelectorAll('.sr-pick') || [])];
-
-function onResultsKeydown(e) {
-    const el = e.target;
-    const list = picks();
-    const i = list.indexOf(el.closest('.sr-row')?.querySelector('.sr-pick'));
-    const input = $('searchInput');
-    switch (e.key) {
-        case 'ArrowDown':
-            e.preventDefault();
-            (list[i + 1] || list[i])?.focus();
-            break;
-        case 'ArrowUp':
-            e.preventDefault();
-            if (i <= 0) input?.focus();
-            else list[i - 1].focus();
-            break;
-        case 'Home':
-            e.preventDefault();
-            list[0]?.focus();
-            break;
-        case 'End':
-            e.preventDefault();
-            list[list.length - 1]?.focus();
-            break;
-        case 'ArrowRight':
-            if (el.classList.contains('sr-pick')) { e.preventDefault(); el.parentElement.querySelector('.sr-fav')?.focus(); }
-            break;
-        case 'ArrowLeft':
-            if (el.classList.contains('sr-fav')) { e.preventDefault(); el.parentElement.querySelector('.sr-pick')?.focus(); }
-            break;
-        case 'Escape':
-            if (!isMobile()) { e.preventDefault(); closeMenu(); }
-            break;
-        default:
-            // psaní kdekoli ve výsledcích pokračuje v poli
-            if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && input) input.focus();
+/** Esc v poli nebo ve výsledcích „Vybrat rozvrh“. */
+function onMainEscape(e, from) {
+    if (from === 'results') {
+        if (!isMobile()) { e.preventDefault(); closeMenu(); }
+        return;
     }
-}
-
-function onInputKeydown(e) {
-    const list = picks();
-    if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        if (!isMobile()) openMenu();
-        list[0]?.focus();
-    } else if (e.key === 'Enter') {
-        e.preventDefault();
-        const first = picks()[0];
-        if (first && normalize(e.target.value)) first.click();
-    } else if (e.key === 'Escape') {
-        e.preventDefault();
-        if (isMobile()) closeBottomSheet('searchSheet'); // jinak by Esc jen smazalo text pole
-        else if (menuOpen) closeMenu();
-        else e.target.blur();
-    }
+    e.preventDefault();
+    if (isMobile()) closeBottomSheet('searchSheet'); // jinak by Esc jen smazalo text pole
+    else if (menuOpen) closeMenu();
+    else e.target.blur();
 }
 
 /** „/“ kdekoli mimo pole formuláře otevře hledání (jako v Kalendáři / na GitHubu). */
@@ -385,6 +440,13 @@ export function initCustomDropdown(onChangeCallback) {
         return;
     }
 
+    mainSearch = createTimetableSearch({
+        input, results, status: $('searchStatus'), row: rowHtml,
+        hint: ({ favorites }) => (favorites ? '' : `<p class="sr-hint">${svg('star')}<span>Hvězdičkou si rozvrh připneš do oblíbených. Učitele a učebny najdeš, když začneš psát.</span></p>`),
+        onEscape: onMainEscape,
+        beforeArrowDown: () => { if (!isMobile()) openMenu(); },
+    });
+
     placeSearch();
     if (window.matchMedia) {
         const mq = window.matchMedia(MOBILE_QUERY);
@@ -402,8 +464,8 @@ export function initCustomDropdown(onChangeCallback) {
         render();
     });
     input.addEventListener('focus', () => { if (!isMobile() && !suppressFocusOpen) openMenu(); });
-    input.addEventListener('keydown', onInputKeydown);
-    results.addEventListener('keydown', onResultsKeydown);
+    input.addEventListener('keydown', mainSearch.onInputKeydown);
+    results.addEventListener('keydown', mainSearch.onResultsKeydown);
 
     results.addEventListener('click', async (e) => {
         const fav = e.target.closest('.sr-fav');
