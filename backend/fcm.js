@@ -138,7 +138,7 @@ async function sendNotificationToTokens(tokens, notification, { ttlSeconds } = {
             data: fitFcmDataPayload({
                 title: notification.title,
                 body: notification.body,
-                icon: notification.icon || '/icon-192.png',
+                icon: notification.icon || '/icon-g-192.png',
                 ...(notification.data || {})
             }),
             tokens: tokens
@@ -450,7 +450,7 @@ function buildChangeNotification(timetable, filteredChanges) {
             timestamp: new Date().toISOString(),
             detailedBody: detailedSummary
         },
-        icon: '/icon-192.png'
+        icon: '/icon-g-192.png'
     };
 }
 

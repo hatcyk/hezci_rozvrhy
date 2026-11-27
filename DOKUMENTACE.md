@@ -248,8 +248,8 @@ Těla se validují v `routes/validation.js`.
   Vzorník `design.html` ukazuje tokeny, materiály, stavy a živý kontrast.
 - **Bezpečné vykreslování:** všechna data z Bakalářů procházejí `esc()`
   (`utils.js`), takže HTML v názvu předmětu se zobrazí jako text.
-- **PWA:** `manifest.webmanifest` (maskovatelné ikony, snímky, zkratky na
-  pohledy), service worker s precache aplikace (navigace network-first) a
+- **PWA:** `manifest.webmanifest` (neprůhledné ikony na noční obloze G včetně
+  maskovatelných, kreslí je `tools/app-icons.js`; snímky, zkratky na pohledy), service worker s precache aplikace (navigace network-first) a
   obsluhou push.
 - **Administrace** `admin.html` + `admin/*.js`: samostatné moduly bez bundlu,
   tajemství jen v `sessionStorage`, vynucená CSP bez inline skriptů.

@@ -1436,7 +1436,7 @@ curl -sI "$URL/js/app.js?v=$V" | grep -i '^cache-control'                     # 
 curl -sI $URL/js/app.js | grep -i '^cache-control'                            # public, max-age=0 (bez otisku nic dlouhodobě)
 curl -sI $URL/firebase-messaging-sw.js | grep -iE '^(cache-control|cf-cache-status)'   # no-cache, ne HIT (4.6)
 curl -sI $URL/manifest.webmanifest | grep -i '^cache-control'                 # no-cache
-curl -sI $URL/icon-192.png | grep -i '^cache-control'                         # public, max-age=3600, stale-while-revalidate=86400
+curl -sI $URL/icon-g-192.png | grep -i '^cache-control'                         # public, max-age=3600, stale-while-revalidate=86400
 curl -sI $URL/admin | grep -iE '^(content-security-policy|x-robots-tag|cache-control)'   # vynucená CSP, noindex, no-cache
 curl -s -X POST -H 'Content-Type: application/json' -d '{}' $URL/api/auth | head -c 60; echo   # "token"…, userId anon-…
 curl -s -o /dev/null -w '%{http_code}\n' $URL/api/favorites/anon-00000000-0000-4000-8000-000000000000   # 401

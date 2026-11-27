@@ -27,7 +27,7 @@ test('vercel.json: cache headers match how the files are versioned', () => {
         assert.deepEqual(rules[0].has, [{ type: 'query', key: 'v' }], `${file}: immutable only for ?v=<hash>`);
     }
     // nothing without a version in its address may be immutable or cached for days
-    for (const file of ['/js/app.js.map', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/favicon.png', '/screenshots/mobil-rozvrh.png']) {
+    for (const file of ['/js/app.js.map', '/manifest.webmanifest', '/icon-g-192.png', '/icon-g-512.png', '/icon-g-maskable-512.png', '/favicon.png', '/screenshots/mobil-rozvrh.png']) {
         for (const rule of rulesFor(file)) {
             const value = cacheControl(rule);
             assert.doesNotMatch(value, /immutable/, file);
@@ -71,7 +71,7 @@ test('Express (vlastní server): Cache-Control statických souborů jako vercel.
     const { base, close } = await listen(createApp({ staticDir: path.join(ROOT, 'public') }));
     try {
         const paths = [`/js/app.js?v=${js}`, `/css/app.css?v=${css}`, '/js/app.js', '/css/app.css', '/js/app.js.map',
-            '/firebase-messaging-sw.js', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/favicon.png',
+            '/firebase-messaging-sw.js', '/manifest.webmanifest', '/icon-g-192.png', '/icon-g-512.png', '/icon-g-maskable-512.png', '/favicon.png',
             '/', '/index.html', '/icons.svg'];
         for (const p of paths) {
             const url = new URL(p, base);

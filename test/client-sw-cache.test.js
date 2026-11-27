@@ -228,7 +228,7 @@ test('precache: only what the shell needs offline, versioned files without a for
     for (const m of INDEX_HTML.matchAll(/<use href="([^"#]+)#/g)) used.add('/' + m[1]);
     for (const url of used) assert.ok(urls.includes(url), `${url} is used by index.html but not precached`);
     // icon and badge of the notifications the worker shows
-    assert.ok(urls.includes('/icon-192.png') && urls.includes('/badge-96.png'));
+    assert.ok(urls.includes('/icon-g-192.png') && urls.includes('/badge-96.png'));
     for (const url of urls) {
         assert.ok(used.has(url) || url === '/badge-96.png', `${url} is precached but the shell does not need it`);
         if (url !== '/') assert.ok(fs.existsSync(path.join(PUBLIC, url.split('?')[0])), `${url} is precached but missing`);

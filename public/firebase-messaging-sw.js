@@ -66,7 +66,7 @@ function buildNotification(data = {}) {
         options: {
             // Use detailed body if available (for expandable notifications on Android)
             body: data.detailedBody || data.body || '',
-            icon: data.icon || '/icon-192.png',
+            icon: data.icon || '/icon-g-192.png',
             // Monochrome, transparent: Android draws the status-bar badge as a mask
             badge: '/badge-96.png',
             vibrate: [100, 50, 100],
@@ -225,7 +225,7 @@ const PRECACHE_URLS = [
     SHELL_URL,
     '/manifest.webmanifest',
     '/favicon.png',
-    '/icon-192.png',
+    '/icon-g-192.png',
     '/badge-96.png',
     '/spsd_logo_white.png',
     '/icons.svg',

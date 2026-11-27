@@ -88,7 +88,7 @@ router.post('/test-notification-all', async (req, res) => {
                 type: 'test_broadcast',
                 timestamp: new Date().toISOString()
             },
-            icon: '/icon-192.png'
+            icon: '/icon-g-192.png'
         };
 
         const result = await sendNotificationToTokens(allTokens, notification);
