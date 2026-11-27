@@ -85,6 +85,24 @@ test.describe('Panel Upozornění: úlohy', () => {
     else await expect(page.locator('#notificationBell')).toHaveAttribute('aria-label', 'Upozornění (zapnuta)');
   });
 
+  test('1b. nový uživatel: token jde na server až po uložení rozvrhů (oba zápisy by jinak dokument založily a jeden přepsal druhý)', async ({ page, app, isMobile }) => {
+    // Dokument uživatele ještě neexistuje: /update-preferences i /subscribe ho zakládají
+    // celý (set), takže souběh by smazal buď sledované rozvrhy, nebo token (routes/fcm.js).
+    const order = [];
+    await page.route('**/api/fcm/preferences/*', (route) => route.fulfill({ status: 404, json: { error: 'v e2e testu není' } }));
+    await page.route('**/api/fcm/update-preferences', async (route) => {
+      order.push('prefs');
+      await new Promise((r) => setTimeout(r, 2000)); // studený start serveru
+      order.push('prefs done');
+      return route.fulfill({ json: { success: true } });
+    });
+    await page.route('**/api/fcm/subscribe', (route) => { order.push('subscribe'); return route.fulfill({ json: { success: true } }); });
+    const panel = await openPanel(page, app, isMobile, { push: { permission: 'default', answer: 'granted' } });
+    await panel.getByRole('button', { name: 'Sledovat třídu 2.A' }).click();
+    await expect(statusText(panel)).toHaveText('Zapnuto · hlídáme 1 rozvrh', { timeout: 10_000 });
+    expect(order).toEqual(['prefs', 'prefs done', 'subscribe']);
+  });
+
   test('2. přidat druhý rozvrh: „Přidat rozvrh“ → stejné hledání, „ukáz“ + Enter → karta vyučující, fokus na ní', async ({ page, app, isMobile }) => {
     const calls = await server(page, { watched: watch(CLASS), enabled: true });
     const panel = await openPanel(page, app, isMobile, { push: { permission: 'granted' } });

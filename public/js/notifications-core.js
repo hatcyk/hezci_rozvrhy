@@ -17,6 +17,14 @@ export { deliveryStatus };
 let messaging = null;
 let fcmToken = null;
 let foregroundHandlerBound = false;
+/**
+ * The save of the watched timetables still on its way to the server. The token
+ * waits for it (saveTokenToServer): for a user without a document yet, both
+ * /update-preferences and /subscribe create the whole document, and the later
+ * one would erase what the earlier one stored, the timetables or the token. The
+ * panel sends both in one click ("Sledovat třídu 2.A", notifications-modal.js).
+ */
+let preferencesInFlight = Promise.resolve();
 
 // Web Push VAPID public key (FCM). Single source of truth for token requests.
 const VAPID_KEY = 'BA7vbWhWxiPOE6sZtC9k4FMb2wHt2jNOmt5mo1EGtYhHvkbGraSGmkvAgacQO5IBL1Eu1KM-wJGWyY0z_D7yYL0';
@@ -265,6 +273,7 @@ export async function requestNotificationPermission() {
  */
 async function saveTokenToServer(token) {
     try {
+        await preferencesInFlight;
         // Authenticated call (contract S1): the server checks the ID token
         const response = await apiFetch((userId) => ['/api/fcm/subscribe', {
             method: 'POST',
@@ -496,7 +505,13 @@ export async function reconcileLessonReminderToken() {
  * Save watched timetables to server. Does not touch state.watchedTimetables:
  * the caller puts the list there first (notifications-modal.js commit()).
  */
-export async function saveWatchedTimetables(timetables) {
+export function saveWatchedTimetables(timetables) {
+    const request = sendWatchedTimetables(timetables);
+    preferencesInFlight = request.catch(() => {});
+    return request;
+}
+
+async function sendWatchedTimetables(timetables) {
     try {
         const response = await apiFetch((userId) => ['/api/fcm/update-preferences', {
             method: 'POST',
