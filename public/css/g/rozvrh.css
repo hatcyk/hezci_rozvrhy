@@ -103,7 +103,7 @@
   .wr-t2 { text-align: right; font-weight: 500; }
   .wr-none { grid-column: 3 / -1; font-size: var(--fs-body); color: var(--tx-2); }
   .wr-bar { position: relative; display: flex; gap: 2px; height: 6px; }
-  .wr-bar i { flex: 45; border-radius: 3px; background: rgb(255 255 255 / .62); }
+  .wr-bar i { flex: 45; border-radius: 3px; background: var(--mark); }
   .wr-bar i.k-sub { background: var(--sub); }
   .wr-bar i.k-room { background: var(--room); }
   .wr-bar i.k-extra { background: var(--extra); }
@@ -189,7 +189,7 @@
   }
   .ev.is-split .ev-w { flex: 1 1 0; }
   .ev.current-time { --bar: var(--now); }
-  .ev.is-cancelled { background: transparent; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--cancel) 72%, transparent); }
+  .ev.is-cancelled { background: transparent; box-shadow: inset 0 0 0 1.5px var(--cancel-line); }
   .ev.is-cancelled .ev-s, .ev.is-cancelled .ev-r { text-decoration: line-through; text-decoration-thickness: 2px; }
   .ev.deep-highlight, .ls-row.deep-highlight, .card-main.deep-highlight, .card-half.deep-highlight {
     box-shadow: 0 0 0 3px var(--now);
@@ -249,7 +249,7 @@
     .wg-col .ev:not(.is-split) .ev-s { -webkit-line-clamp: 1; }
   }
   .wg-col .ev.is-split .ev-l3 { display: none; }
-  .wg-col.today { background: rgb(255 255 255 / .05); }
+  .wg-col.today { background: var(--tint-now); }
   .wg-col .ev {
     --gap: 4px;
     left: calc(6px + var(--i) * (100% - 12px + var(--gap)) / var(--n));
@@ -293,7 +293,7 @@
   .ls-row.g-bar::before { left: 6px; top: 12px; bottom: 12px; width: 4px; border-radius: 2px; }
   button.ls-row:hover { background: var(--hover); }
   .ls-row:focus-visible { outline-offset: -3px; border-radius: 12px; }
-  .ls-row.current-time { --bar: var(--now); background: rgb(255 255 255 / .06); }
+  .ls-row.current-time { --bar: var(--now); background: var(--tint-now); }
   .ls-time { display: grid; font-variant-numeric: tabular-nums; }
   .ls-time > span { font-size: var(--fs-foot); color: var(--tx-2); }
   .ls-time > .ls-t1 { font-size: var(--fs-body); font-weight: 600; color: var(--tx); }
@@ -337,13 +337,13 @@
   .card-split { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .card-half .card-s { font-size: 20px; }
   .card-half .card-r { font-size: 40px; }
-  .card-main.is-cancelled, .card-half.is-cancelled { background: transparent; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--cancel) 72%, transparent); }
+  .card-main.is-cancelled, .card-half.is-cancelled { background: transparent; box-shadow: inset 0 0 0 1.5px var(--cancel-line); }
   .is-cancelled .card-s, .is-cancelled .card-r { text-decoration: line-through; text-decoration-thickness: 2px; }
   .card-main:focus-visible, .card-half:focus-visible { outline-offset: 2px; }
   .card-free { flex: 1; display: grid; place-content: center; justify-items: center; gap: 8px; font-size: 20px; font-weight: 600; color: var(--tx-2); --is: 32px; }
   .cards-nav { display: flex; align-items: center; justify-content: center; gap: 16px; margin-top: 12px; }
   .cards-dots { display: flex; align-items: center; gap: 6px; }
-  .card-dot { width: 6px; height: 6px; border-radius: 3px; background: rgb(255 255 255 / .4); }
+  .card-dot { width: 6px; height: 6px; border-radius: 3px; background: var(--dot); }
   .card-dot.active { width: 18px; background: var(--tx); }
 
   /* ---------- Jen změny ---------- */
@@ -388,7 +388,7 @@
   .ld-none { color: var(--tx-2); }
   .modal-link {
     display: inline-flex; align-items: center; gap: 2px; min-height: var(--tap); color: var(--tx);
-    text-decoration: underline; text-decoration-color: rgb(255 255 255 / .45); text-underline-offset: 3px; --is: 16px;
+    text-decoration: underline; text-decoration-color: var(--underline); text-underline-offset: 3px; --is: 16px;
   }
   .modal-link:hover { text-decoration-color: currentColor; }
   .ld-go { color: var(--tx-2); }

@@ -36,7 +36,7 @@
   .dz-blk { display: grid; gap: 4px; align-content: start; min-height: 84px; padding: 10px 12px 10px 16px; border-radius: var(--r-block); background: var(--blk); font-size: var(--fs-foot); color: var(--tx-2); overflow: hidden; }
   .dz-blk b { display: flex; justify-content: space-between; gap: 8px; color: var(--tx); font-size: var(--fs-body); font-weight: 600; }
   .dz-blk small { font-size: var(--fs-body); font-weight: 600; }
-  .dz-blk--x { background: transparent; box-shadow: inset 0 0 0 1.5px rgb(255 163 148 / .75); }
+  .dz-blk--x { background: transparent; box-shadow: inset 0 0 0 1.5px var(--cancel-line); }
   .dz-blk--x s { text-decoration-thickness: 2px; }
   .dz-split { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 

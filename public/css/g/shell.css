@@ -293,7 +293,7 @@
     /* karta „teď“: text na čipu je plně bílý */
     .now-card {
       display: block; margin-top: auto; padding: 14px; border-radius: var(--r-mod);
-      background: var(--chip); box-shadow: inset 0 1px 0 rgb(255 255 255 / .14); color: var(--tx);
+      background: var(--chip); box-shadow: inset 0 1px 0 var(--hi-soft); color: var(--tx);
     }
     .now-card[hidden] { display: none; }
     .side-favs + .now-card { margin-top: auto; }
