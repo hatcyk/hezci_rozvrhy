@@ -104,3 +104,38 @@ test.describe('Segmenty pohledů bez skrytého posouvání', () => {
     });
   }
 });
+
+// Vybraná hodnota rozbalovacího pole: prohlížeč ji v <select> nezkrátí trojtečkou, jen ořízne. Na
+// tabletu (768 px) dostaly Třída a Vyučující ve Změnách čtvrtinu řádku a z „Všichni vyučující“
+// zbylo „Všichni vyučujíc“. Měří se šířka textu (canvas, stejné písmo) proti vnitřní šířce pole.
+test.describe('Pole s celou vybranou hodnotou', () => {
+  for (const [name, url, view] of [
+    ['změny', '/?view=changes', '#changesView'],
+    ['volné učebny', '/?view=rooms', '#roomsView'],
+    ['společné volno', '/?view=common&with=Teacher:T1,Class:C2A', '#commonView'],
+  ]) {
+    test(`${name}: výchozí hodnoty polí se vejdou`, async ({ page, app, isMobile }) => {
+      const sizes = isMobile ? PHONE : DESK;
+      const fails = [];
+      for (const [i, [width, height]] of sizes.entries()) {
+        await page.setViewportSize({ width, height });
+        if (i === 0) await app.open(url, { reducedMotion: 'reduce' });
+        else await page.goto(url, { waitUntil: 'domcontentloaded' });
+        await expect(page.locator(`${view} select`).first()).toBeVisible();
+        const cut = await page.locator(view).evaluate((root) => {
+          const ctx = document.createElement('canvas').getContext('2d');
+          return [...root.querySelectorAll('select')].filter(s => s.offsetParent).flatMap((s) => {
+            const cs = getComputedStyle(s);
+            ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+            const text = s.options[s.selectedIndex] ? s.options[s.selectedIndex].text : '';
+            const room = s.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+            const need = ctx.measureText(text).width;
+            return need > room ? [`#${s.id} „${text}“ ${Math.ceil(need)} > ${Math.floor(room)} px`] : [];
+          });
+        });
+        if (cut.length) fails.push(`${width} px: ${cut.join('; ')}`);
+      }
+      expect(fails, 'oříznutá hodnota pole').toEqual([]);
+    });
+  }
+});

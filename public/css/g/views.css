@@ -188,7 +188,8 @@
   /* ---------- Společné volno ---------- */
   .common-pick { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .common-add { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
-  .common-add .g-field { flex: 1 1 12em; }
+  /* základ podle textu „Vyberte ze seznamu…“: užší pole ho ořízlo (360 px), tlačítko pak jde pod pole */
+  .common-add .g-field { flex: 1 1 13rem; }
   .common-add .g-field { min-width: 0; }
   /* pole se smí zúžit pod šířku nejdelší volby (200% zvětšení, úzké telefony) */
   .view-fields .g-field, .common-add .g-field { grid-template-columns: minmax(0, 1fr); }
@@ -259,6 +260,9 @@
     .view-act { width: var(--tap); padding: 0; border-radius: 50%; --is: 20px; }
     .view-act-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .view-fields--3 > :first-child { grid-column: 1 / -1; }
+    /* Třída a Vyučující nejvýš dvě vedle sebe: na tabletu měly čtvrtinu řádku a hodnota se ořízla
+       („Všichni vyučujíc“) */
+    .view-fields--3 { grid-template-columns: repeat(auto-fit, minmax(max(9.375rem, calc(50% - 6px)), 1fr)); }
     .view-fields--stack { grid-template-columns: 1fr; }
     .view-controls { gap: 10px; }
     .view-seg { width: 100%; }
