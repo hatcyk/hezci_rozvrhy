@@ -10,6 +10,9 @@ import { applyDeepLink } from './deeplink.js';
 import { apiFetch } from './api.js';
 import { apiError } from './api-error.js';
 import { isIOSDevice, isApplePushEndpoint } from './platform.js';
+import { deliveryStatus } from './notifications-model.js';
+
+export { deliveryStatus };
 
 let messaging = null;
 let fcmToken = null;
@@ -105,6 +108,21 @@ export function isIOS() {
 export function isStandalone() {
     return window.matchMedia('(display-mode: standalone)').matches ||
            window.navigator.standalone === true;
+}
+
+/**
+ * Delivery status of this browser right now (notifications-model.js
+ * deliveryStatus): on, off, blocked, elsewhere, ios-install, unsupported.
+ */
+export function currentDeliveryStatus() {
+    const supported = isNotificationSupported();
+    return deliveryStatus({
+        ios: isIOS(),
+        standalone: isStandalone(),
+        supported,
+        permission: supported ? Notification.permission : 'default',
+        enabled: !!state.notificationsEnabled,
+    });
 }
 
 /**

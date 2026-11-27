@@ -36,3 +36,19 @@ export function isApplePushEndpoint(endpoint) {
         return false;
     }
 }
+
+/**
+ * Which device the "blocked notifications" instructions are written for:
+ * iPhone/iPad, Android, or a computer.
+ * @param {string} [userAgent]
+ * @param {number} [maxTouchPoints]
+ * @returns {'ios'|'android'|'desktop'}
+ */
+export function devicePlatform(
+    userAgent = (typeof navigator !== 'undefined' ? navigator.userAgent : ''),
+    maxTouchPoints = (typeof navigator !== 'undefined' ? navigator.maxTouchPoints : 0)
+) {
+    if (isIOSDevice(userAgent, maxTouchPoints)) return 'ios';
+    if (/Android/i.test(String(userAgent || ''))) return 'android';
+    return 'desktop';
+}
