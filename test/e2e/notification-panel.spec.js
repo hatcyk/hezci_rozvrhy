@@ -370,6 +370,30 @@ test.describe('Panel Upozornění: klávesnice a fokus', () => {
     await expect(panel).not.toHaveAttribute('open', '');
     await expect(page.locator(isMobile ? '#moreBtn' : '#notificationBell')).toBeFocused();
   });
+
+  test('„Zavřít upozornění“ z detailu: panel se zavře, fokus na spouštěč, nové otevření začne seznamem', async ({ page, app, isMobile }) => {
+    await server(page, { watched: watch(CLASS), enabled: true });
+    const panel = await openPanel(page, app, isMobile, { push: { permission: 'granted' } });
+    await panel.getByRole('button', { name: /^Třída 2\.A / }).focus();
+    await page.keyboard.press('Enter');
+    await expect(panel.locator('#notifModalTitle')).toHaveText('Třída 2.A');
+    // ze shora: Zpět, nadpis (fokus), Zavřít
+    await page.keyboard.press('Tab');
+    await expect(panel.getByRole('button', { name: 'Zavřít upozornění' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(panel).not.toHaveAttribute('open', '');
+    const trigger = page.locator(isMobile ? '#moreBtn' : '#notificationBell');
+    await expect(trigger).toBeFocused();
+    if (isMobile) {
+      await page.click('#moreBtn');
+      await page.click('#notifMenuBtn');
+    } else {
+      await page.keyboard.press('Enter');
+    }
+    await expect(panel).toHaveAttribute('open', '');
+    await expect(panel.locator('#notifModalTitle')).toHaveText('Upozornění');
+    await expect(panel.getByRole('button', { name: /^Třída 2\.A / })).toBeVisible();
+  });
 });
 
 /** Ovládací prvky panelu (a toastu nad ním), které jsou vidět a jsou menší než 44 × 44 px. */
