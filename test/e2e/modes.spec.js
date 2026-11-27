@@ -99,7 +99,9 @@ test.describe('Režimy: panel Upozornění', () => {
     await app.timetableReady();
     if (isMobile) { await page.click('#moreBtn'); await page.click('#notifMenuBtn'); } else await page.click('#notificationBell');
     const panel = page.locator('#notificationModal');
-    const status = await panel.locator('.ntf-status').evaluate((el) => getComputedStyle(el).borderTopStyle);
+    // najít a změřit v jednom kroku: panel se po načtení ze serveru překreslí a
+    // odpojený prvek by vrátil prázdný styl
+    const status = await panel.evaluate((el) => getComputedStyle(el.querySelector('.ntf-status')).borderTopStyle);
     await panel.getByRole('button', { name: /^Třída 2\.A / }).click();
     await expect(panel.locator('.ntf-chip').first()).toBeVisible();
     return { panel, status };
@@ -121,7 +123,7 @@ test.describe('Režimy: panel Upozornění', () => {
     expect(on.bg).toBe(highlight);
     expect(ratio(parse(on.color), parse(on.bg))).toBeGreaterThanOrEqual(4.5);
     expect(off.bg, 'nevybraný čip nevypadá jako vybraný').not.toBe(highlight);
-    expect(await panel.locator('.ntf-preview').evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe('solid');
+    expect(await panel.evaluate((el) => getComputedStyle(el.querySelector('.ntf-preview')).borderTopStyle)).toBe('solid');
   });
 
   test('omezená průhlednost: panel je plná plocha bez rozmazání, bílý text na čipu skupiny ≥ 4,5 : 1', async ({ page, app, isMobile }) => {
