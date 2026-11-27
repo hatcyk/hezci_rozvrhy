@@ -889,7 +889,7 @@ expiresAt, usedAt }`. Uložený je jen otisk kódu, ne kód. Klientům kolekci
 zakazuje už pravidlo „vše ostatní“ ve `firestore.rules`. Prošlé záznamy maže
 `scripts/cleanup.js` (nebo zásada TTL na `expiresAt`). `settings` jen
 z výčtu klíčů (`theme`, `layoutMode`, `layoutPreferences`, `transparency`,
-`selectedType`, `selectedValue`, `hiddenRooms`, `recentTimetables`),
+`background`, `selectedType`, `selectedValue`, `hiddenRooms`, `recentTimetables`),
 s ověřenými hodnotami a nejvýš 4 kB.
 
 **TTL a vazba:** kód ve fragmentu platí 120 s (přechod trvá sekundy, rezerva

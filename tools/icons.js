@@ -24,7 +24,7 @@ const ICONS = [
     // admin
     'activity', 'database', 'server', 'chart-line', 'circle-check', 'circle-x',
     // kiosk, sdílení, nastavení, společné volno, o aplikaci
-    'tv', 'share', 'link', 'user-plus', 'sunrise', 'contrast', 'monitor-smartphone', 'code',
+    'tv', 'share', 'link', 'user-plus', 'sunrise', 'contrast', 'waves', 'monitor-smartphone', 'code',
 ];
 
 const dir = path.join(__dirname, '..', 'node_modules', 'lucide-static', 'icons');

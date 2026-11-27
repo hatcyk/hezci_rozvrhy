@@ -130,6 +130,10 @@
   }
   .g-switch:checked { background-color: var(--now); background-position: calc(100% - 2px) center; }
   .g-switch:disabled { opacity: .5; cursor: not-allowed; }
+  /* řádek se zablokovaným přepínačem (Animované pozadí při omezeném pohybu): nereaguje na myš,
+     popis s důvodem zůstává plně čitelný */
+  label.set-row:has(> .g-switch:disabled) { cursor: default; }
+  label.set-row:has(> .g-switch:disabled):hover { background: none; }
   .g-switch:focus-visible { outline-offset: -2px; }
 
   /* ---------- Upozornění ---------- */

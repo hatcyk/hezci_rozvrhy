@@ -12,6 +12,7 @@ Firestore se nemění.
 - **Hledání** místo rozbalovacího seznamu: Třídy / Vyučující / Učebny, bez ohledu na diakritiku, šipky a Enter, zkratka „/“, nedávné volby; hvězdička oblíbených jako samostatné tlačítko.
 - **Rám:** na mobilu plovoucí spodní lišta s pohledy a počtem změn a kulaté tlačítko hledání, na počítači postranní panel a lišta pohledu (Den / Týden, Stálý / Aktuální / Příští, Dnes, ‹ ›, „Jen změny“).
 - **Nastavení:** Systém / Světlý / Tmavý s náhledem oblohy, přepínač **Omezit průhlednost** (Safari systémové nastavení nepozná), sekce O aplikaci.
+- **Animované pozadí** (Nastavení → Vzhled, výchozí vypnuto): obloha pomalu „dýchá“, posouvá se přechod a vlevo dole se vlní modrá vlna (cykly 36 a 48 s). Jen `transform` a `opacity` v kompozitoru po krocích, ve skryté kartě stojí; při omezení pohybu v systému je vypnuté a přepínač řekne proč; kiosk a tisk ho nemají. Kontrast textu se nemění (vlna není nikde světlejší než spodek oblohy).
 - Vzorník návrhu `/design.html` (tokeny, materiály, stavy, živý kontrast) a sprite ikon Lucide `icons.svg` (`tools/icons.js`, `lucide-static` jen při buildu).
 - Testy: rozvrh návrhu G (`client-rozvrh.test.js`) a kontrast všech dvojic barevných tokenů v obou režimech (`g-contrast.test.js`); e2e testy na nové ovládání.
 

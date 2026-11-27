@@ -49,7 +49,7 @@
     const fmt = (r) => r.toFixed(2).replace('.', ',') + ' : 1';
 
     const SW = [
-        ['sky-1', 'obloha nahoře'], ['sky-2', 'obloha uprostřed'], ['sky-3', 'obloha dole'], ['blk', 'blok hodiny'],
+        ['sky-1', 'obloha nahoře'], ['sky-2', 'obloha uprostřed'], ['sky-3', 'obloha dole'], ['wave', 'vlna (animované pozadí)'], ['blk', 'blok hodiny'],
         ['now', 'teď, dnešek'], ['sub', 'suplování'], ['room', 'jiná učebna'], ['cancel', 'odpadá'], ['extra', 'akce, přidaná hodina'],
     ];
 
@@ -65,11 +65,12 @@
             'plovoucí sklo nad bílou': over(color('glass-float'), white),
             'spodní panel': over(color('sheet'), sky3),
             'blok hodiny': color('blk').c,
+            'vlna (animované pozadí)': color('wave').c,
         };
         document.getElementById('dzSwatches').innerHTML = SW.map(([t, label]) => {
             const c = color(t).c;
             const vsBlk = ratio(c, surf['blok hodiny']);
-            const info = ['sky-1', 'sky-2', 'sky-3', 'blk'].includes(t)
+            const info = ['sky-1', 'sky-2', 'sky-3', 'wave', 'blk'].includes(t)
                 ? `bílý text ${fmt(ratio(white, c))}`
                 : `na bloku ${fmt(vsBlk)}`;
             return `<div class="dz-sw"><i style="background:${hex(c)}"></i><div><b>${label}</b><span>--${t} ${hex(c)}</span><span>${info}</span></div></div>`;
@@ -81,7 +82,7 @@
             rows.push(['bílý text', white, name, bg, 4.5]);
             rows.push(['tlumený text', over(tx2, bg), name, bg, 4.5]);
         }
-        for (const [t, label] of SW.slice(4)) for (const name of ['blok hodiny', 'závoj', 'sklo']) rows.push([label, color(t).c, name, surf[name], 3]);
+        for (const [t, label] of SW.slice(5)) for (const name of ['blok hodiny', 'závoj', 'sklo']) rows.push([label, color(t).c, name, surf[name], 3]);
         rows.push(['text na zlaté', color('now-ink').c, 'zlatá', color('now').c, 4.5]);
         document.querySelector('#dzContrast tbody').innerHTML = rows.map(([fl, f, bl, b, need]) => {
             const r = ratio(f, b);

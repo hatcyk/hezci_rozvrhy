@@ -45,6 +45,9 @@
     -webkit-mask-image: linear-gradient(#000 calc(100% - 8px), transparent);
     mask-image: linear-gradient(#000 calc(100% - 8px), transparent);
   }
+  /* vrstvy animovaného pozadí (<div class="g-sky">, Nastavení → Animované pozadí): bez volby nic nekreslí,
+     obloha vypadá stejně jako dřív; pohyb je ve vrstvě motion */
+  .g-sky { display: none; }
   h1, h2, h3, h4 { font-weight: 700; line-height: 1.15; letter-spacing: -.01em; }
   a { text-decoration-thickness: 1px; text-underline-offset: 2px; }
   ::selection { background: rgb(255 210 94 / .45); color: var(--tx); }
@@ -266,6 +269,55 @@
     /* zástupné bloky pomalu „dýchají“ (jen průhlednost, kompozitor): načítání nevypadá jako zamrzlé */
     .g-skel { animation: g-skel-breathe 1.6s ease-in-out infinite; }
     @keyframes g-skel-breathe { 50% { opacity: .55; } }
+  }
+  /* Animované pozadí (Nastavení → Vzhled, <html data-background="animated">, výchozí vypnuto; sky.js):
+     obloha pomalu „dýchá“. Dvě vrstvy nad body::before a pod obsahem:
+       obzor  … světlejší spodek oblohy (--sky-3) stoupá a klesá, posouvá se tím přechod (cyklus 36 s),
+       vlna   … vlevo dole se vlní pás světla (--wave) s tmavším hřebenem (--sky-1) (cyklus 48 s).
+     Žádná barva vrstev není světlejší než --sky-3 (ani pod sklem se sytostí 170 %), takže nejhorší
+     kontrast textu zůstává stejný (test/g-contrast.test.js, test/e2e/sky.spec.js).
+     Animuje se jen transform a opacity, takže vrstvy jen posouvá kompozitor: nic se nepřekresluje a hlavní
+     vlákno nepracuje. Hodnoty se mění po krocích dvakrát za sekundu (posun o 1–3 px, který měkký přechod
+     skryje); mezi kroky se snímek vůbec nekreslí, takže se ani rozostření skla nad oblohou nepřepočítává
+     každý snímek (plynulá animace ho přepočítávala 60× za sekundu). Křivka „nádech, výdech“ je složená
+     z šesti úseků. Jen na obrazovce, bez omezeného pohybu a vynucených barev, ne v kiosku; ve skryté
+     kartě stojí (data-paused). WCAG 2.2.2: zastaví ji stejný přepínač, kterým se zapnula. */
+  @media screen and (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    :root[data-background="animated"]:not([data-kiosk]) .g-sky {
+      display: block; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+      overflow: hidden; contain: strict;
+      animation: g-sky-in 1.6s var(--ease-out);
+    }
+    .g-sky::before, .g-sky::after { content: ""; position: absolute; }
+    .g-sky::before {
+      left: -20%; right: -20%; top: 45%; height: 85%;
+      background: radial-gradient(closest-side, var(--sky-3), transparent);
+      animation: g-sky-horizon 36s infinite;
+      animation-timing-function: steps(12);
+    }
+    .g-sky::after {
+      left: -45vmax; top: calc(100% - 62vmax); width: 120vmax; height: 90vmax;
+      background:
+        radial-gradient(38% 16% at 55% 46%, var(--wave), transparent),
+        radial-gradient(50% 26% at 48% 56%, var(--wave), transparent),
+        radial-gradient(42% 14% at 60% 34%, var(--sky-1), transparent);
+      animation: g-sky-wave 48s infinite;
+      animation-timing-function: steps(16);
+    }
+    .g-sky[data-paused], .g-sky[data-paused]::before, .g-sky[data-paused]::after { animation-play-state: paused; }
+    @keyframes g-sky-in { from { opacity: 0; } }
+    @keyframes g-sky-horizon {
+      0%, 100% { transform: translateY(6%); opacity: .45; }
+      16.667%, 83.333% { transform: translateY(2.5%); opacity: .59; }
+      33.333%, 66.667% { transform: translateY(-4.5%); opacity: .86; }
+      50% { transform: translateY(-8%); opacity: 1; }
+    }
+    @keyframes g-sky-wave {
+      0%, 100% { transform: translate(-3vmax, 2vmax) rotate(-22deg); opacity: .7; }
+      16.667%, 83.333% { transform: translate(-1.25vmax, .75vmax) rotate(-20deg); opacity: .78; }
+      33.333%, 66.667% { transform: translate(2.25vmax, -1.75vmax) rotate(-16deg); opacity: .92; }
+      50% { transform: translate(4vmax, -3vmax) rotate(-14deg); opacity: 1; }
+    }
   }
   @media (prefers-reduced-motion: reduce) {
     /* přechody úplně vypnout (0s): „.01ms“ by zapnulo mikropřechod VŠECH vlastností na každém prvku

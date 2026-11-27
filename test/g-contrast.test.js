@@ -63,6 +63,11 @@ for (const mode of ['light', 'dark']) {
         'blok hodiny při najetí myší': t('blk-hover').c,
         'plná náhrada': t('solid').c,
         'plná náhrada silnější': t('solid-strong').c,
+        // animované pozadí (Nastavení → Animované pozadí): vlna vlevo dole a obsah nad ní
+        'vlna': t('wave').c,
+        'sklo nad vlnou': over(t('glass'), t('wave').c),
+        'závoj nad vlnou': over(t('veil'), t('wave').c),
+        'plovoucí sklo nad vlnou': over(t('glass-float'), t('wave').c),
     };
     for (const [name, bg] of Object.entries(surfaces)) {
         test(`${mode}: bílý text na ploše „${name}“ ≥ 4,5`, () => {
@@ -86,6 +91,21 @@ for (const mode of ['light', 'dark']) {
             });
         }
     }
+    // Animované pozadí nesmí kontrast zhoršit: vlna (i proměněná sytostí 170 % pod sklem, --glass-blur)
+    // není nikde světlejší než nejsvětlejší místo statické oblohy (--sky-3 dole), takže nejhorší případ
+    // všech ploch výše zůstává stejný. Obzor animace kreslí přímo barvou --sky-3, hřeben vlny --sky-1.
+    test(`${mode}: vlna animovaného pozadí není světlejší než obloha dole, ani pod sklem`, () => {
+        const wave = t('wave').c;
+        assert.strictEqual(t('wave').a, 1, 'vlna je plná barva (průhlednost dělá přechod)');
+        assert.ok(lum(wave) <= lum(sky3), `jas vlny ${lum(wave).toFixed(4)} > obloha dole ${lum(sky3).toFixed(4)}`);
+        const sat = ([r, g, b], s = 1.7) => [
+            (0.213 + 0.787 * s) * r + (0.715 - 0.715 * s) * g + (0.072 - 0.072 * s) * b,
+            (0.213 - 0.213 * s) * r + (0.715 + 0.285 * s) * g + (0.072 - 0.072 * s) * b,
+            (0.213 - 0.213 * s) * r + (0.715 - 0.715 * s) * g + (0.072 + 0.928 * s) * b,
+        ].map(v => Math.max(0, Math.min(255, v)));
+        assert.match(css, /--glass-blur:\s*blur\(\d+px\) saturate\(170%\)/, 'sytost skla, se kterou test počítá');
+        assert.ok(lum(sat(wave)) <= lum(sat(sky3)), `pod sklem: vlna ${lum(sat(wave)).toFixed(4)} > obloha dole ${lum(sat(sky3)).toFixed(4)}`);
+    });
     test(`${mode}: text na zlaté ≥ 4,5`, () => {
         const r = ratio(t('now-ink').c, t('now').c);
         assert.ok(r >= 4.5, `${r.toFixed(2)} : 1`);

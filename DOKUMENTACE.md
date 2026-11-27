@@ -242,7 +242,17 @@ Těla se validují v `routes/validation.js`.
   podpory `backdrop-filter`, při `prefers-reduced-transparency` nebo s volbou
   „Omezit průhlednost“ (`data-transparency="reduced"`, Safari systémové
   nastavení nepozná) je všude plná plocha. Obloha je pevná vrstva
-  `body::before`. Ikony jsou `<svg><use href="icons.svg#…">`; sprite skládá
+  `body::before`. S volbou „Animované pozadí“ (Nastavení → Vzhled, `sky.js`,
+  `<html data-background="animated">`, výchozí vypnuto) nad ní pomalu „dýchají“
+  dvě vrstvy `.g-sky`: obzor (posun přechodu, cyklus 36 s) a modrá vlna vlevo
+  dole (48 s). Animuje se jen `transform` a `opacity` v kompozitoru, po krocích
+  dvakrát za sekundu, takže se rozostření skla nad oblohou nepřepočítává každý
+  snímek. Ve skryté kartě animace stojí (`animation-play-state`); při
+  `prefers-reduced-motion` a ve vynucených barvách se nekreslí a přepínač je
+  zablokovaný s vysvětlením; kiosk ji nemá a tisk je bez pozadí. Žádné místo
+  vrstev není světlejší než `--sky-3`, takže se kontrast textu nemění
+  (`g-contrast.test.js`, `test/e2e/sky.spec.js`). WCAG 2.2.2: pohyb delší než
+  5 s zastaví stejný přepínač, kterým se zapíná. Ikony jsou `<svg><use href="icons.svg#…">`; sprite skládá
   `tools/icons.js` z balíčku `lucide-static`. Kiosk má vždy noční oblohu bez
   skla a písmo podle výšky obrazovky, tisk bílý papír a stav ikonou a slovem.
   Vzorník `design.html` ukazuje tokeny, materiály, stavy a živý kontrast.
