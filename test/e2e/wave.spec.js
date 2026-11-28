@@ -27,6 +27,8 @@ async function pixels(page, points) {
 }
 
 const bodyBlue = (rgb) => rgb[2] - rgb[0];
+// kolo 2 (ZADANI-kolo2, úkol 1): kolik ze 10 bodů smí vlna minout o více než 12 na kanál (vrcholy na 3–4 místech)
+const KOLO2_MAX_MISS = 4;
 
 test.describe('Statická vlna (tmavý motiv)', () => {
     test('počítač: modrá vlna vlevo dole, barva #1161F8 (průhledná 0,8), mimo ni tmavá obloha', async ({ page, app }) => {
@@ -62,6 +64,28 @@ test.describe('Statická vlna (tmavý motiv)', () => {
             return el ? { tag: el.tagName, id: el.id, cls: String(el.className) } : null;
         }), ref.map(([x, y]) => [x, y]));
         for (const u of under) expect(['BODY', 'HTML', 'MAIN', 'DIV'].includes(u.tag) && !u.id.includes('side'), `pod vlnou je ${JSON.stringify(u)}`).toBe(true);
+    });
+
+    test('kolo 2: pás se září a je široký, body hřbetu a těla na referenci (ZADANI-kolo2, úkol 1)', async ({ page, app }) => {
+        // reference-pocitac-tyden.png, 1558 × 1010: široký svítivý pás s vrcholem #1161F8 u (80, 985), ne tenký proužek.
+        // Body pod spodkem panelu (y ≥ 925) a mimo něj; pod vlnou není text.
+        await page.setViewportSize({ width: 1558, height: 1010 });
+        await app.open('/', { theme: 'dark', layout: 'week-view' });
+        await app.timetableReady();
+        const ref = [
+            [40, 985, [9, 68, 193]], [80, 985, [17, 97, 248]], [120, 985, [12, 61, 163]],
+            [40, 970, [5, 40, 112]], [80, 970, [12, 65, 172]], [120, 970, [16, 79, 196]], [160, 970, [9, 66, 171]],
+            [120, 955, [8, 44, 115]], [160, 955, [10, 58, 156]], [200, 955, [4, 44, 128]],
+        ];
+        const got = await pixels(page, ref.map(([x, y]) => [x, y]));
+        const bad = [];
+        ref.forEach(([x, y, want], i) => {
+            const d = Math.max(...want.map((_, c) => Math.abs(got[i][c] - want[c])));
+            if (d > 12) bad.push(`(${x}, ${y}) ${got[i]} proti ${want} (rozdíl ${d})`);
+        });
+        // široký pás: uprostřed těla (80, 970) je modrá silná, na referenci 172
+        expect(bodyBlue(got[4]), `(80, 970) má být pás: ${got[4]}`).toBeGreaterThanOrEqual(150);
+        expect(bad.length, `mimo toleranci 12:\n${bad.join('\n')}`).toBeLessThanOrEqual(KOLO2_MAX_MISS);
     });
 
     test('animované pozadí: stejný tvar (v nule pohybu se barvy shodují se statickou vlnou)', async ({ page, app }) => {
