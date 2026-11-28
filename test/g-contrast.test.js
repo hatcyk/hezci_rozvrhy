@@ -132,6 +132,13 @@ for (const mode of ['light', 'dark']) {
             assert.ok(ratio(white, crest.c) >= 3, `kontrast hřbetu ${ratio(white, crest.c).toFixed(2)} : 1`);
         });
     }
+    // odznak učebny na kartě hodiny (běžná i odpadlá), písmo --room-ink
+    for (const tag of ['room-tag', 'room-tag-off']) {
+        test(`${mode}: písmo odznaku učebny (--${tag}) ≥ 4,5`, () => {
+            const r = ratio(t('room-ink').c, t(tag).c);
+            assert.ok(r >= 4.5, `${r.toFixed(2)} : 1`);
+        });
+    }
     test(`${mode}: text na zlaté ≥ 4,5`, () => {
         const r = ratio(t('now-ink').c, t('now').c);
         assert.ok(r >= 4.5, `${r.toFixed(2)} : 1`);

@@ -201,7 +201,18 @@
   .ev-l1 { display: flex; gap: 8px; min-width: 0; font-size: var(--fs-body); font-weight: 600; line-height: 1.2; }
   /* název předmětu tučný (700); řádek s vyučujícím o stupeň menší (wg-col a tl níž), stav zůstává */
   .ev-s { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
-  .ev-r { margin-left: auto; flex: none; }
+  /* odznak učebny: malý zaoblený štítek (reference, #446197 v noci); dlouhé označení se zkrátí trojtečkou,
+     nejvýš půl řádku, aby štítek nevytlačil název a nepřetekl z karty */
+  .ev-r {
+    margin-left: auto; flex: none; align-self: center; max-width: 50%; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    padding: 2px 6px; border-radius: var(--r-small); background: var(--room-tag); color: var(--room-ink);
+    font-size: var(--fs-caption); font-weight: 600; line-height: 1.3;
+  }
+  .ev.is-cancelled .ev-r { background: var(--room-tag-off); }
+  @media (forced-colors: active) {
+    .ev-r { background: none; color: CanvasText; outline: 1px solid CanvasText; outline-offset: 0; }
+  }
   .ev-l2 {
     display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap;
     font-size: var(--fs-foot); color: var(--tx-2);

@@ -63,6 +63,8 @@
     --now-hover: #FFDC7A;                                   /* zlaté tlačítko při najetí myší */
     --selection: rgb(255 210 94 / .45);                     /* označený text */
     --cancel-line: color-mix(in srgb, var(--cancel) 72%, transparent);  /* obrys zrušené hodiny */
+    /* odznak učebny na kartě hodiny: písmo bílé na obou motivech */
+    --room-ink: #FFFFFF;
     /* nativní seznam voleb <select>: systém ho kreslí na světlém podkladu */
     --option-ink: #10243A;
     --option-bg: #FFFFFF;
@@ -210,6 +212,11 @@
          omezená průhlednost a zvýšený kontrast je níže vrátí jako --glass a --rim */
       --side-face: light-dark(var(--glass), transparent);
       --side-rim: light-dark(var(--rim), transparent);
+      /* odznak učebny na kartě hodiny: noc #446197 (o odstín světlejší než karta #304C7F, reference),
+         ráno tmavší navy na modrém bloku, aby bílé písmo mělo ≥ 4,5 : 1 */
+      --room-tag: light-dark(#173E72, #446197);
+      /* odpadlá hodina: štítek ve fialovém odstínu karty, o odstín světlejší než #56466E; ráno stejný navy */
+      --room-tag-off: light-dark(#173E72, #66547F);
     }
   }
   /* náhrada bez light-dark() (iOS 16.4–17.4, starší prohlížeče): stejné hodnoty napevno, shodu s větvemi
@@ -228,6 +235,7 @@
       --wk-head: #091E48; --wk-line: rgb(27 50 100 / .5);
       --ctl: #15274B; --ctl-hover: #1C3265; --hour: #304C7F; --hour-hover: #3B5B92; --hour-now: #162E5C; --hour-now-ring: var(--now); --now-card: #162E5C;
       --side-rule: #192E53; --side-face: transparent; --side-rim: transparent;
+      --room-tag: #446197; --room-tag-off: #66547F;
       --blk-off: #56466E; --blk-off-hover: #62527B; --off-line: transparent; --cancel-off: #FFB8AB;
       --hour-rule: transparent; --blk-gloss: #3B578F; --blk-rim: #1E3662; --blk-edge: #051A40;
       --tx-teacher: rgb(255 255 255 / .82);
@@ -246,6 +254,7 @@
       --blk-off: transparent; --blk-off-hover: rgb(255 255 255 / .06); --off-line: var(--cancel-line); --cancel-off: #FFA394;
       --hour-rule: var(--mark); --blk-gloss: transparent; --blk-rim: transparent; --blk-edge: transparent;
       --tx-teacher: rgb(255 255 255 / .84);
+      --room-tag: #173E72; --room-tag-off: #173E72;
     }
     /* omezená průhlednost a zvýšený kontrast v náhledu oblohy: rámeček vybraného náhledu (--sheet) jako s light-dark() */
     :root[data-transparency="reduced"] :is(.set-theme-sky--light, .set-theme-sky--dark) { --sheet: var(--solid-strong); }
