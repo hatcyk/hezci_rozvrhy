@@ -34,7 +34,50 @@
       radial-gradient(120% 60% at 85% -8%, var(--glow), transparent 60%),
       linear-gradient(180deg, var(--sky-1) 0%, var(--sky-2) 48%, var(--sky-3) 100%);
   }
-  body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; }
+  /* svítivá vlna vlevo dole (tmavý motiv; světlý ji má průhlednou): 14 pásů z bodů na referenci
+     reference-pocitac-tyden.png (nejjasnější pixely: začátek u levého okraje 97 % výšky, jádro kolem x 60–80 px
+     při 98 % výšky, dohasíná kolem x 240 px a 93 % výšky). Pásy mají poloosy 3,4 × 1,5 vmin (krok 1,7 vmin), jsou na sobě
+     průhledné (--arc), takže se jejich průhlednost sčítá jen na překryvu sousedů. Stejný seznam kreslí
+     animované pozadí (.g-sky::after), jen s posunem o 45 vmax / 62 vmax, aby seděl na stejná místa.
+     Hodnoty v vmin: 1 vmin = 10,1 px na referenčním okně 1558 × 1010 (test/g-wave.test.js). */
+  body::before, .g-sky::after {
+    --arc-layers:
+      radial-gradient(3.4vmin 1.5vmin at -1.7vmin calc(100% - 2.6vmin), var(--arc) 0%, transparent 100%),
+      radial-gradient(3.4vmin 1.5vmin at 0.0vmin calc(100% - 2.6vmin), var(--arc) 0%, transparent 100%),
+      radial-gradient(3.4vmin 1.5vmin at 1.7vmin calc(100% - 2.3vmin), var(--arc) 0%, transparent 100%),
+      radial-gradient(3.4vmin 1.5vmin at 3.4vmin calc(100% - 2.1vmin), var(--arc) 0%, transparent 100%),
+      radial-gradient(3.4vmin 1.5vmin at 5.1vmin calc(100% - 2.0vmin), var(--arc) 0%, transparent 100%),
+      radial-gradient(3.4vmin 1.5vmin at 6.8vmin calc(100% - 2.0vmin), var(--arc) 0%, transparent 100%),
+      radial-gradient(3.4vmin 1.5vmin at 8.5vmin calc(100% - 2.1vmin), var(--arc) 0%, transparent 100%),
+      radial-gradient(3.4vmin 1.5vmin at 10.2vmin calc(100% - 2.5vmin), var(--arc) 0%, transparent 100%),
+      radial-gradient(3.4vmin 1.5vmin at 11.9vmin calc(100% - 3.2vmin), var(--arc) 0%, transparent 100%),
+      radial-gradient(3.4vmin 1.5vmin at 13.6vmin calc(100% - 3.9vmin), var(--arc-core) 0%, transparent 100%),
+      radial-gradient(3.4vmin 1.5vmin at 15.3vmin calc(100% - 4.3vmin), var(--arc-core) 0%, transparent 100%),
+      radial-gradient(3.4vmin 1.5vmin at 17.0vmin calc(100% - 4.9vmin), var(--arc-core) 0%, transparent 100%),
+      radial-gradient(3.4vmin 1.5vmin at 18.7vmin calc(100% - 5.7vmin), var(--arc-core) 0%, transparent 100%),
+      radial-gradient(3.4vmin 1.5vmin at 20.4vmin calc(100% - 6.3vmin), var(--arc-core) 0%, transparent 100%);
+  }
+  body::before {
+    content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background-image:
+      var(--arc-layers),
+      radial-gradient(120% 60% at 85% -8%, var(--glow), transparent 60%),
+      linear-gradient(180deg, var(--sky-1) 0%, var(--sky-2) 48%, var(--sky-3) 100%);
+    background-size: 100% 100%; background-repeat: no-repeat;
+  }
+  /* vlna se nekreslí na telefonu (šířka do 699 px): pod spodní lištou a přes karty by rušila čtení a na úzké
+     obrazovce je oblouk velký a sahá do obsahu; omezená průhlednost ji vypíná úplně (plné sklo a plná
+     náhrada oblohy), kiosk ji může mít */
+  @media (max-width: 699px) {
+    body::before { --arc: transparent; --arc-core: transparent; }
+    .g-sky::after { --arc: transparent; --arc-core: transparent; }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    :root:not([data-transparency="normal"]) body::before { --arc: transparent; --arc-core: transparent; }
+    :root:not([data-transparency="normal"]) .g-sky::after { --arc: transparent; --arc-core: transparent; }
+  }
+  :root[data-transparency="reduced"] body::before { --arc: transparent; --arc-core: transparent; }
+  :root[data-transparency="reduced"] .g-sky::after { --arc: transparent; --arc-core: transparent; }
   /* pás pod stavovým řádkem (aplikace na ploše, viewport-fit=cover): obsah posunutý pod hodiny a výřez
      zakryje stejný kus oblohy, který je pod ním, takže se texty nepletou se stavovým řádkem. Obloha má
      velikost celé obrazovky, aby pás navazoval; bez výřezu má pás nulovou výšku. */
@@ -295,15 +338,24 @@
       animation: g-sky-horizon 36s infinite;
       animation-timing-function: steps(12);
     }
+    /* vlna: tatáž vrstva --arc-layers jako na body::before (tvar je stejný, přepnutí volby ho nemění), jen
+       posunutá tak, aby pás seděl na místo: box začíná 45 vmax vlevo a 62 vmax nad spodkem, obrazová plocha
+       100vw × 100vh. Modré pásy (--wave) a hřbet (--wave-crest) jsou ve tmavém motivu průhledné, ve světlém
+       zůstává animovaná vlna jako dřív. */
     .g-sky::after {
       left: -45vmax; top: calc(100% - 62vmax); width: 120vmax; height: 90vmax;
-      background:
+      background-image:
+        var(--arc-layers),
         radial-gradient(38% 16% at 55% 46%, var(--wave), transparent),
         radial-gradient(50% 26% at 48% 56%, var(--wave), transparent),
-        radial-gradient(42% 14% at 60% 34%, var(--sky-1), transparent);
+        radial-gradient(42% 14% at 60% 34%, var(--wave-crest), transparent);
+      background-size: 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, auto, auto, auto;
+      background-position: 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 0 0, 0 0, 0 0;
+      background-repeat: no-repeat;
       animation: g-sky-wave 48s infinite;
       animation-timing-function: steps(16);
     }
+    :root[data-background="animated"]:not([data-kiosk]) body::before { --arc: transparent; --arc-core: transparent; }
     .g-sky[data-paused], .g-sky[data-paused]::before, .g-sky[data-paused]::after { animation-play-state: paused; }
     @keyframes g-sky-in { from { opacity: 0; } }
     @keyframes g-sky-horizon {
@@ -312,11 +364,13 @@
       33.333%, 66.667% { transform: translateY(-4.5%); opacity: .86; }
       50% { transform: translateY(-8%); opacity: 1; }
     }
+    /* vlna se jen posouvá o zlomek vmin a dýchá průhledností; 0 % je přesně statická vlna (tvar se nemění),
+       průhlednost nikdy nepřekročí statickou (kontrast textu přes vlnu zůstává, g-contrast.test.js) */
     @keyframes g-sky-wave {
-      0%, 100% { transform: translate(-3vmax, 2vmax) rotate(-22deg); opacity: .7; }
-      16.667%, 83.333% { transform: translate(-1.25vmax, .75vmax) rotate(-20deg); opacity: .78; }
-      33.333%, 66.667% { transform: translate(2.25vmax, -1.75vmax) rotate(-16deg); opacity: .92; }
-      50% { transform: translate(4vmax, -3vmax) rotate(-14deg); opacity: 1; }
+      0%, 100% { transform: translate(0, 0); opacity: 1; }
+      16.667%, 83.333% { transform: translate(.2vmin, -.1vmin); opacity: .98; }
+      33.333%, 66.667% { transform: translate(.5vmin, -.25vmin); opacity: .94; }
+      50% { transform: translate(.8vmin, -.4vmin); opacity: .9; }
     }
   }
   @media (prefers-reduced-motion: reduce) {

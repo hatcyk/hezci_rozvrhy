@@ -75,6 +75,6 @@ test.describe('Náhrada za light-dark() (iOS 16.4–17.4)', () => {
     await app.open('/?kiosk=changes', { theme: 'light' });
     await expect(page.locator('.kiosk')).toBeVisible();
     const sky = await page.evaluate(() => getComputedStyle(document.body, '::before').backgroundImage);
-    expect(sky).toContain('rgb(5, 10, 26)'); // --sky-1 noc #050A1A
+    expect(sky).toContain('rgb(2, 19, 59)'); // --sky-1 noc #02133B
   });
 });

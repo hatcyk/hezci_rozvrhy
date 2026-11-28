@@ -247,10 +247,10 @@
     --pad: 14px;
     display: grid; grid-template-rows: auto minmax(0, 1fr); border-radius: var(--r-panel); overflow: hidden;
   }
-  .wg-head { display: grid; grid-template-columns: 4rem repeat(5, minmax(0, 1fr)); border-bottom: 1px solid var(--hair); }
+  .wg-head { display: grid; grid-template-columns: 4rem repeat(5, minmax(0, 1fr)); background: var(--wk-head); border-bottom: 1px solid var(--wk-line); }
   .wg-dh {
     display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 58px;
-    border-left: 1px solid var(--hair); font-size: var(--fs-body); font-weight: 600; color: var(--tx-2);
+    border-left: 1px solid var(--wk-line); font-size: var(--fs-body); font-weight: 600; color: var(--tx-2);
   }
   .wg-dh:hover { background: var(--hover); }
   .wg-dh:focus-visible { outline-offset: -4px; }
