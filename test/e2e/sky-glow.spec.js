@@ -55,3 +55,17 @@ test.describe('Záře oblohy (tmavý motiv)', () => {
         expect(Math.max(...lift), `záře je příliš silná: ${mid} proti ${edge}`).toBeLessThanOrEqual(20);
     });
 });
+
+test.describe('Záře oblohy na telefonu (tmavý motiv)', () => {
+    test('telefon: nahoře uprostřed je jemná záře, vlevo nahoře tmavší obloha (ZADANI-kolo2, úkol 6)', async ({ page, app, isMobile }) => {
+        test.skip(!isMobile, 'jen telefonní projekt');
+        await app.open('/', { theme: 'dark' });
+        await app.timetableReady();
+        const vw = await page.evaluate(() => window.innerWidth);
+        const [mid, edge] = await pixels(page, [[Math.round(vw * 0.62), 4], [5, 4]]);
+        const lift = mid.map((v, c) => v - edge[c]);
+        // stejný princip jako na počítači: modrá složka výš o 4–20, nic přebíjejícího
+        expect(lift[2], `zvednutí modré: ${mid} proti ${edge}`).toBeGreaterThanOrEqual(4);
+        expect(Math.max(...lift), `záře je příliš silná: ${mid} proti ${edge}`).toBeLessThanOrEqual(20);
+    });
+});
