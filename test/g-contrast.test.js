@@ -11,6 +11,7 @@ const root = css.slice(css.indexOf(':root {'), css.indexOf('@media (prefers-redu
 
 function parseColor(s) {
     s = s.trim();
+    if (s === 'transparent') return { c: [0, 0, 0], a: 0 };
     let m = s.match(/^#([0-9a-f]{6})$/i);
     if (m) return { c: [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)), a: 1 };
     m = s.match(/^rgb\(\s*(\d+)\s+(\d+)\s+(\d+)\s*(?:\/\s*([\d.]+))?\s*\)$/);
@@ -41,7 +42,8 @@ const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) +
 for (const mode of ['light', 'dark']) {
     const t = (n) => token(n, mode);
     const sky3 = t('sky-3').c, sky2 = t('sky-2').c;
-    const glowTop = over(t('glow'), t('sky-1').c);
+    // záře nahoře: jemná záře uprostřed (--sky-glow, tmavý motiv) položená na --glow a --sky-1
+    const glowTop = over(t('sky-glow'), over(t('glow'), t('sky-1').c));
     const white = [255, 255, 255];
     const tx2 = (bg) => over(t('tx-2'), bg);
     // vlna: ve tmavém motivu jsou na sobě položené pásy (--arc-layers, 12 kusů, každý s průhledností --arc);
@@ -148,6 +150,14 @@ for (const mode of ['light', 'dark']) {
         assert.ok(r >= 4.5, `${r.toFixed(2)} : 1`);
     });
     // rámeček fokusu (outline-offset 2 px) leží vně položky, na skle lišty; v noci i přes modrou pilulku
+    // vybranost bez bílého obrysu: 1px okraj v odlesku skla (#5B8CFF) musí být vidět proti skle panelu/lišty
+    if (mode === 'dark') {
+        test('tmavý: 1px okraj aktivní položky navigace není bílý a je vidět ≥ 3 : 1 proti skle', () => {
+            assert.notDeepStrictEqual(t('nav-on-ring').c, white);
+            const r = ratio(t('nav-on-ring').c, surfaces['sklo']);
+            assert.ok(r >= 3, `${r.toFixed(2)} : 1`);
+        });
+    }
     test(`${mode}: zlatý fokus z klávesnice u aktivní položky navigace ≥ 3`, () => {
         assert.ok(ratio(t('now').c, surfaces['plovoucí sklo nad oblohou']) >= 3);
         if (mode === 'dark') assert.ok(ratio(t('now').c, t('nav-on').c) >= 3, `${ratio(t('now').c, t('nav-on').c).toFixed(2)} : 1`);
@@ -162,8 +172,32 @@ for (const mode of ['light', 'dark']) {
 // (Stálý/Aktuální/Příští, Den/Týden, rychlé dny) zůstávají bílé (--tx). Hlídá to CSS, ne jen tokeny.
 test('aktivní položka navigace v shell.css čte --nav-on, segmenty zůstávají na --tx', () => {
     const shell = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'g', 'shell.css'), 'utf8');
-    assert.match(shell, /\.view-nav a\[aria-current\] \{ background: var\(--nav-on\); color: var\(--nav-on-ink\); box-shadow: inset 0 0 0 2px var\(--nav-on-ring\); \}/);
-    assert.match(shell, /\.side-item\[aria-current\] \{ background: var\(--nav-on\); color: var\(--nav-on-ink\); font-weight: 600; box-shadow: inset 0 0 0 2px var\(--nav-on-ring\); \}/);
+    assert.match(shell, /\.view-nav a\[aria-current\] \{ background: var\(--nav-on\); color: var\(--nav-on-ink\); box-shadow: inset 0 0 0 1px var\(--nav-on-ring\); \}/);
+    assert.match(shell, /\.side-item\[aria-current\] \{ background: var\(--nav-on\); color: var\(--nav-on-ink\); font-weight: 600; box-shadow: inset 0 0 0 1px var\(--nav-on-ring\); \}/);
     const base = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'g', 'base.css'), 'utf8');
     assert.match(base, /\.g-chip\[aria-pressed="true"\] \{ background: var\(--tx\); color: var\(--now-ink\); \}/);
 });
+
+// Vyučující na kartě hodiny (.ev-w) je tlumenější než --tx-2 jako v referenci (ZADANI-kolo2, úkol 5).
+// Reference: řádek vyučujícího na modrém skle #304C7F je (208, 221, 238), shoda ±12 na každé složce.
+const teacherRef = [208, 221, 238];
+test('dark: vyučující na kartě hodiny (--tx-teacher přes #304C7F) je shodný s referencí ±12', () => {
+    const shown = over(token('tx-teacher', 'dark'), token('blk', 'dark').c);
+    shown.forEach((v, i) => assert.ok(Math.abs(v - teacherRef[i]) <= 12, `složka ${i}: ${v} proti ${teacherRef[i]}`));
+});
+test('vyučující na kartě hodiny čte --tx-teacher (.ev-w), ne --tx-2', () => {
+    const rozvrh = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'g', 'rozvrh.css'), 'utf8');
+    assert.match(rozvrh, /\.ev-w \{[^}]*color: var\(--tx-teacher\)/);
+});
+for (const mode of ['light', 'dark']) {
+    test(`${mode}: vyučující (--tx-teacher) je tlumenější než --tx-2`, () => {
+        assert.ok(token('tx-teacher', mode).a < token('tx-2', mode).a, 'průhlednost vyučujícího musí být menší');
+    });
+    for (const [name, tokenName] of [['blok hodiny', 'blk'], ['blok hodiny při najetí myší', 'blk-hover']]) {
+        test(`${mode}: vyučující na ploše „${name}“ (--tx-teacher) ≥ 4,5`, () => {
+            const bg = token(tokenName, mode).c;
+            const r = ratio(over(token('tx-teacher', mode), bg), bg);
+            assert.ok(r >= 4.5, `${r.toFixed(2)} : 1`);
+        });
+    }
+}

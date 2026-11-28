@@ -1,5 +1,5 @@
 // Aktivní položka navigace: v tmavém motivu modrá pilulka #1051D2 s bílým písmem a ikonou (spodní lišta
-// na mobilu, boční panel na počítači), ve světlém bílá s tmavým písmem jako dřív. Segmentové přepínače
+// na mobilu, boční panel na počítači) bez bílého obrysu, ve světlém bílá s tmavým písmem jako dřív. Segmentové přepínače
 // zůstávají bílé. Fokus z klávesnice na aktivní položce je vidět.
 const { test, expect } = require('./support/fixtures');
 
@@ -22,6 +22,15 @@ test.describe('Aktivní položka navigace', () => {
         expect(s.bg).toBe('rgb(16, 81, 210)');
         expect(s.color).toBe('rgb(255, 255, 255)');
         expect(s.icon).toBe('rgb(255, 255, 255)');
+    });
+
+    test('tmavý motiv: bez bílého obrysu, vybranost nese jen 1px světlejší modrý okraj', async ({ page, app }) => {
+        await app.open('/', { theme: 'dark' });
+        await app.timetableReady();
+        const shadow = await page.locator('#viewNav a[aria-current]').evaluate((el) => getComputedStyle(el).boxShadow);
+        expect(shadow).not.toContain('255, 255, 255');
+        expect(shadow).toContain('inset');
+        expect(shadow).toMatch(/0px 0px 0px 1px/);
     });
 
     test('světlý motiv: bílá pilulka s tmavým písmem jako dřív', async ({ page, app }) => {

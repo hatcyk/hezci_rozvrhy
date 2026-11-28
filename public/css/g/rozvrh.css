@@ -31,13 +31,14 @@
   /* velký nadpis roste s písmem, ale na úzkém telefonu jen tak, aby se slovo nezlomilo uprostřed */
   .ov-subj { margin-top: 4px; font-size: min(1.875rem, 13vw); font-weight: 400; letter-spacing: .01em; line-height: 1.15; }
   .ov-bigline { margin: 2px 0 4px; }
+  /* číslo místnosti v hrdinovi: tučné a asi o třetinu menší než dřív (jako karta „teď“ na počítači, ZADANI-kolo2 úkol 3) */
   .ov-big {
-    display: block; font-size: min(var(--fs-hero), 26vw); font-weight: 200; line-height: 1.04;
+    display: block; font-size: min(4rem, 17vw); font-weight: 600; line-height: 1.04;
     letter-spacing: -.03em;
   }
   .ov-big--split { display: flex; justify-content: center; gap: 28px; }
   .ov-big--split > span { display: grid; justify-items: center; }
-  .ov-big--split .ov-big-room { font-size: min(4.25rem, 18vw); font-weight: 200; line-height: 1.04; letter-spacing: -.02em; }
+  .ov-big--split .ov-big-room { font-size: min(2.875rem, 12vw); font-weight: 600; line-height: 1.04; letter-spacing: -.02em; }
   .ov-big--split small { font-size: var(--fs-body); font-weight: 600; letter-spacing: 0; }
   .ov-left { font-size: var(--fs-title3); font-weight: 600; }
   .ov-next { margin-top: 2px; font-size: var(--fs-em); font-weight: 500; color: var(--tx-2); max-width: 30ch; }
@@ -191,7 +192,8 @@
   .ev.is-cancelled:hover { background: var(--blk-off-hover); }
   .ev:focus-visible { z-index: 3; outline-offset: 2px; }
   .ev-l1 { display: flex; gap: 8px; min-width: 0; font-size: var(--fs-body); font-weight: 600; line-height: 1.2; }
-  .ev-s { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* název předmětu tučný (700); řádek s vyučujícím o stupeň menší (wg-col a tl níž), stav zůstává */
+  .ev-s { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
   .ev-r { margin-left: auto; flex: none; }
   .ev-l2 {
     display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap;
@@ -199,7 +201,7 @@
   }
   .ev-l2 .g-st { font-size: inherit; font-weight: 500; flex: none; }
   .ev-g { font-weight: 600; color: var(--tx); flex: none; }
-  .ev-w { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .ev-w { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--tx-teacher); }
   .ev-l3 { font-size: var(--fs-caption); color: var(--tx-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tl .ev-l3 { display: none; }
   .ev.is-split { padding-right: 8px; }
@@ -284,6 +286,7 @@
   .wg-col .ev.is-split { padding: 7px 6px 0 10px; }
   .wg-col .ev-l1 { font-size: var(--fs-sub); }
   .wg-col .ev-l2 { font-size: var(--fs-caption); }
+  .wg-col .ev-w { font-size: var(--fs-mini); }
   .wg-col .ev:not(.is-split) .ev-s { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   /* nízký blok (krátké okno, např. 1366 × 650): název na jeden řádek, aby se pod něj vešel
      řádek se stavem (2 řádky názvu + stav potřebují asi 60 px) */
@@ -304,6 +307,7 @@
     .tl .ev { padding: 8px 14px 0 16px; }
     .tl .ev-l1 { font-size: var(--fs-em); }
     .tl .ev-l2 { font-size: var(--fs-body); }
+    .tl .ev-w { font-size: var(--fs-sub); }
     .tl .ev-l3 { display: block; font-size: var(--fs-foot); }
     .tl .ev.is-split .ev-l1 { font-size: var(--fs-body); }
   }
