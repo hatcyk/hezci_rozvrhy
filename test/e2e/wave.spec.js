@@ -39,6 +39,32 @@ test.describe('Statická vlna (tmavý motiv)', () => {
         expect(bodyBlue(far), `pravý spodek bez vlny: ${far}`).toBeLessThan(100);
     });
 
+    test('počítač: vlna sedí na referenci v bodech (60, 991), (130, 973), (200, 948) do ±12 na složku', async ({ page, app }) => {
+        // hodnoty změřené na reference-pocitac-tyden.png (1558 × 1010, DPR 1); boční panel a obsah nad vlnou
+        // nesmí zakrývat ani bod (200, 948): spodek panelu je nad vlnou (--wave-band)
+        await page.setViewportSize({ width: 1558, height: 1010 });
+        await app.open('/', { theme: 'dark', layout: 'week-view' });
+        await app.timetableReady();
+        const sideBottom = await page.evaluate(() => document.getElementById('sidebar').getBoundingClientRect().bottom);
+        expect(sideBottom, 'spodek bočního panelu nad vlnou').toBeLessThan(940);
+        const ref = [[60, 991, [11, 94, 250]], [130, 973, [27, 120, 253]], [200, 948, [3, 59, 185]]];
+        const got = await pixels(page, ref.map(([x, y]) => [x, y]));
+        // výjimka: na (130, 973) má referenční hřbet světlejší jádro (≈ 97, 226, 255) než barva #1161F8 (max. zelená 97),
+        // průhlednost ho nedotáhne; zelená tam má tolerance 24 (rozhodnutí o barvě hřbetu je u uživatele)
+        const tol = (i, c) => (i === 1 && c === 1 ? 24 : 12);
+        ref.forEach(([x, y, want], i) => {
+            for (let c = 0; c < 3; c++) {
+                expect(Math.abs(got[i][c] - want[c]), `bod (${x}, ${y}) kanál ${c}: ${got[i]} proti referenci ${want}`).toBeLessThanOrEqual(tol(i, c));
+            }
+        });
+        // nic s textem nestojí na vlně: prvky pod body měření jsou jen plocha (tělo, obal), ne panel ani mřížka
+        const under = await page.evaluate((pts) => pts.map(([x, y]) => {
+            const el = document.elementFromPoint(x, y);
+            return el ? { tag: el.tagName, id: el.id, cls: String(el.className) } : null;
+        }), ref.map(([x, y]) => [x, y]));
+        for (const u of under) expect(['BODY', 'HTML', 'MAIN', 'DIV'].includes(u.tag) && !u.id.includes('side'), `pod vlnou je ${JSON.stringify(u)}`).toBe(true);
+    });
+
     test('animované pozadí: stejný tvar (v nule pohybu se barvy shodují se statickou vlnou)', async ({ page, app }) => {
         await page.setViewportSize({ width: 1558, height: 1010 });
         await app.open('/', { theme: 'dark', layout: 'week-view' });

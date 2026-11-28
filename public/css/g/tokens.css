@@ -13,11 +13,19 @@
 @layer tokens {
   :root { color-scheme: dark; }
   :root[data-theme="light"] { color-scheme: light; }
+  /* tmavý motiv na počítači: pás pro vlnu (světlý motiv a telefon nic nepřidávají) */
+  @media (min-width: 1080px) {
+    :root:not([data-theme="light"]) { --wave-band: 7vh; }
+  }
   :root[data-theme="dark"] { color-scheme: dark; }
 
   /* barvy podle motivu (obloha, sklo, závoj, plné plochy, blok hodiny) jsou níže v @supports */
   :root {
     --glass-blur: blur(26px) saturate(170%);
+    /* pás pod spodkem bočního panelu a mřížky na počítači (tmavý motiv): panel a obsah končí nad vlnou,
+       aby ji sklo nezakrývalo a text na ni nedosahoval (test/g-wave.test.js); světlý motiv nemá vlnu, pás nulový.
+       Je to délka mimo light-dark(), protože light-dark() uvnitř calc() není platná hodnota. */
+    --wave-band: 0px;
 
     /* okraje, linky, čipy */
     --rim: rgb(255 255 255 / .20);
@@ -117,8 +125,8 @@
       /* svítivá vlna vlevo dole (ve tmavém motivu statická, base.css --arc-layers; test/g-wave.test.js):
          jádro #1161F8 a stín #104FC4 jako na referenci; průhlednost 0,8 kvůli kontrastu textu přes vlnu
          (g-contrast.test.js). Ráno je vlna průhledná. */
-      --arc: light-dark(transparent, rgb(17 97 248 / .8));
-      --arc-core: light-dark(transparent, rgb(16 79 196 / .8));
+      --arc: light-dark(transparent, rgb(17 97 248));
+      --arc-core: light-dark(transparent, rgb(16 79 196));
       /* vlna animovaného pozadí ve světlém motivu (Nastavení → Animované pozadí): modrý pás a tmavší hřbet;
          ve tmavém motivu je průhledná, protože tvar nese --arc-layers */
       --wave: light-dark(#205EB8, transparent);
@@ -172,7 +180,7 @@
   @supports not (color: light-dark(#000, #fff)) {
     :root, .set-theme-sky--dark, .set-theme-sky--system::after {
       --sky-1: #02133B; --sky-2: #031A50; --sky-3: #031A50; --glow: rgb(150 165 255 / .12);
-      --arc: rgb(17 97 248 / .8); --arc-core: rgb(16 79 196 / .8); --wave: transparent; --wave-crest: transparent;
+      --arc: rgb(17 97 248); --arc-core: rgb(16 79 196); --wave: transparent; --wave-crest: transparent;
       --glass: rgb(6 43 106 / .5); --glass-strong: rgb(255 255 255 / .10); --glass-float: rgb(32 53 113 / .80);
       --sheet: rgb(18 26 56 / .88);
       --veil: rgb(26 56 103 / .30); --veil-strong: rgb(110 130 255 / .12);

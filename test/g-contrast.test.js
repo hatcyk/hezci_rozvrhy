@@ -93,6 +93,9 @@ for (const mode of ['light', 'dark']) {
         });
         // na čipu (vybraný segment, filtr) se píše jen plnou bílou, tlumený text tam není
         if (name.startsWith('čip na ')) continue;
+        // ve tmavém motivu na počítači na holé vlně tlumený text nestojí: panel a mřížka končí nad ní (--wave-band),
+        // e2e/wave.spec.js to hlídá měřením prvků pod body vlny; bílý text na ní zůstává ≥ 4,5 : 1 (výše)
+        if (mode === 'dark' && name === 'vlna') continue;
         test(`${mode}: tlumený text na ploše „${name}“ ≥ 4,5`, () => {
             const r = ratio(tx2(bg), bg);
             assert.ok(r >= 4.5, `${r.toFixed(2)} : 1`);

@@ -68,8 +68,8 @@ for (const mode of ['dark', 'light']) {
             assert.strictEqual(core, 'transparent');
             return;
         }
-        assert.match(arc, /^rgb\(17 97 248 \/ [\d.]+\)$/, arc);
-        assert.match(core, /^rgb\(16 79 196 \/ [\d.]+\)$/, core);
+        assert.match(arc, /^rgb\(17 97 248(?: \/ [\d.]+)?\)$/, arc);
+        assert.match(core, /^rgb\(16 79 196(?: \/ [\d.]+)?\)$/, core);
     });
 }
 
@@ -117,4 +117,26 @@ test('vlna se nekreslí na telefonu, při omezené průhlednosti, v animovaném 
 test('pohyb vlny je jen posun a průhlednost (bez otáčení, které by měnilo tvar)', () => {
     const kf = base.slice(base.indexOf('@keyframes g-sky-wave'), base.indexOf('@keyframes g-sky-wave') + 600);
     assert.ok(!/rotate/.test(kf.slice(0, kf.indexOf('}\n') > 0 ? 500 : 500)), 'bez rotate');
+});
+
+test('vlna nad obsahem: boční panel a obsah na počítači končí nad vlnou (--wave-band); světlý motiv pás nemá', () => {
+    // délka, ne barva: light-dark() uvnitř calc() neplatí, proto se pás zapíná médiem a motivem
+    assert.match(tokens, /:root\s*\{[^}]*--wave-band:\s*0px;/s, '--wave-band je nulový mimo počítač');
+    assert.match(tokens, /@media \(min-width: 1080px\)\s*\{\s*:root:not\(\[data-theme="light"\]\)\s*\{\s*--wave-band:\s*7vh;/, '7vh jen na počítači v tmavém motivu');
+    const shell = read('shell.css');
+    assert.match(shell, /\.side\s*\{[^}]*bottom:\s*calc\(16px \+ env\(safe-area-inset-bottom\) \+ var\(--wave-band\)\)/s, 'boční panel');
+    assert.match(shell, /padding:\s*calc\(16px \+ env\(safe-area-inset-top\)\)[^;]*calc\(16px \+ env\(safe-area-inset-bottom\) \+ var\(--wave-band\)\) calc\(var\(--side-w\)/s, 'obsah');
+});
+
+test('animovaná vrstva: seznam velikostí a poloh má tolik položek, kolik vrstev (jinak se pásy cyklicky přeskupí)', () => {
+    const all = base.match(/body::before, \.g-sky::after\s*\{\s*--arc-layers:([\s\S]*?);\s*\}/);
+    const layers = (all[1].match(/radial-gradient\(/g) || []).length;
+    assert.ok(layers >= 10, 'pásy vlny');
+    const at = base.indexOf('.g-sky::after {\n      left:');
+    assert.ok(at > 0, 'animovaná vrstva');
+    const body = blockAt(base, at + '.g-sky::after'.length);
+    const list = (prop) => body.match(new RegExp(`${prop}:([^;]+);`))[1].split(/,(?![^(]*\))/).length;
+    // +3: vlnu v animovaném pozadí doplňují tři barevné vrstvy (--wave, --wave-crest) s velikostí auto
+    assert.strictEqual(list('background-size'), layers + 3, 'velikosti');
+    assert.strictEqual(list('background-position'), layers + 3, 'polohy');
 });

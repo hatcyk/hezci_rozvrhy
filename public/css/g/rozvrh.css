@@ -262,7 +262,7 @@
   .wg-body { display: grid; grid-template-columns: 4rem repeat(5, minmax(0, 1fr)); }
   .wg-axis, .wg-col {
     position: relative; box-sizing: border-box;
-    height: max(calc(var(--range) * .06875rem + 2 * var(--pad)), calc(100dvh - 216px));
+    height: max(calc(var(--range) * .06875rem + 2 * var(--pad)), calc(100dvh - 216px - var(--wave-band)));
   }
   .wg-col { border-left: 1px solid var(--hair); container: wg-col / inline-size; }
   /* úzký sloupec (malý notebook): zkratka předmětu místo celého názvu */
@@ -299,7 +299,7 @@
   /* Den na počítači: stejná osa, výška podle okna */
   @media (min-width: 1080px) {
     .tl { grid-template-columns: 4rem minmax(0, 1fr); padding-right: 14px; border-radius: var(--r-panel); }
-    .tl-axis, .tl-body { height: max(calc(var(--range) * .071875rem + 2 * var(--pad)), calc(100dvh - 290px)); }
+    .tl-axis, .tl-body { height: max(calc(var(--range) * .071875rem + 2 * var(--pad)), calc(100dvh - 290px - var(--wave-band))); }
     .tl .ev { padding: 8px 14px 0 16px; }
     .tl .ev-l1 { font-size: var(--fs-em); }
     .tl .ev-l2 { font-size: var(--fs-body); }

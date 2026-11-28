@@ -42,20 +42,41 @@
      Hodnoty v vmin: 1 vmin = 10,1 px na referenčním okně 1558 × 1010 (test/g-wave.test.js). */
   body::before, .g-sky::after {
     --arc-layers:
-      radial-gradient(3.4vmin 1.5vmin at -1.7vmin calc(100% - 2.6vmin), var(--arc) 0%, transparent 100%),
-      radial-gradient(3.4vmin 1.5vmin at 0.0vmin calc(100% - 2.6vmin), var(--arc) 0%, transparent 100%),
-      radial-gradient(3.4vmin 1.5vmin at 1.7vmin calc(100% - 2.3vmin), var(--arc) 0%, transparent 100%),
-      radial-gradient(3.4vmin 1.5vmin at 3.4vmin calc(100% - 2.1vmin), var(--arc) 0%, transparent 100%),
-      radial-gradient(3.4vmin 1.5vmin at 5.1vmin calc(100% - 2.0vmin), var(--arc) 0%, transparent 100%),
-      radial-gradient(3.4vmin 1.5vmin at 6.8vmin calc(100% - 2.0vmin), var(--arc) 0%, transparent 100%),
-      radial-gradient(3.4vmin 1.5vmin at 8.5vmin calc(100% - 2.1vmin), var(--arc) 0%, transparent 100%),
-      radial-gradient(3.4vmin 1.5vmin at 10.2vmin calc(100% - 2.5vmin), var(--arc) 0%, transparent 100%),
-      radial-gradient(3.4vmin 1.5vmin at 11.9vmin calc(100% - 3.2vmin), var(--arc) 0%, transparent 100%),
-      radial-gradient(3.4vmin 1.5vmin at 13.6vmin calc(100% - 3.9vmin), var(--arc-core) 0%, transparent 100%),
-      radial-gradient(3.4vmin 1.5vmin at 15.3vmin calc(100% - 4.3vmin), var(--arc-core) 0%, transparent 100%),
-      radial-gradient(3.4vmin 1.5vmin at 17.0vmin calc(100% - 4.9vmin), var(--arc-core) 0%, transparent 100%),
-      radial-gradient(3.4vmin 1.5vmin at 18.7vmin calc(100% - 5.7vmin), var(--arc-core) 0%, transparent 100%),
-      radial-gradient(3.4vmin 1.5vmin at 20.4vmin calc(100% - 6.3vmin), var(--arc-core) 0%, transparent 100%);
+      radial-gradient(2.20vmin 1.00vmin at 0.0vmin calc(100% - 2.60vmin), var(--arc) 0%, var(--arc) 55%, transparent 100%),
+      radial-gradient(2.24vmin 1.02vmin at 0.8vmin calc(100% - 2.48vmin), var(--arc) 0%, var(--arc) 55%, transparent 100%),
+      radial-gradient(2.28vmin 1.04vmin at 1.6vmin calc(100% - 2.36vmin), var(--arc) 0%, var(--arc) 55%, transparent 100%),
+      radial-gradient(2.32vmin 1.06vmin at 2.4vmin calc(100% - 2.24vmin), var(--arc) 0%, var(--arc) 55%, transparent 100%),
+      radial-gradient(2.36vmin 1.08vmin at 3.2vmin calc(100% - 2.12vmin), var(--arc) 0%, var(--arc) 55%, transparent 100%),
+      radial-gradient(2.40vmin 1.10vmin at 4.0vmin calc(100% - 2.00vmin), var(--arc) 0%, var(--arc) 55%, transparent 100%),
+      radial-gradient(2.40vmin 1.10vmin at 4.8vmin calc(100% - 2.04vmin), var(--arc) 0%, var(--arc) 55%, transparent 100%),
+      radial-gradient(2.40vmin 1.10vmin at 5.6vmin calc(100% - 2.08vmin), var(--arc) 0%, var(--arc) 55%, transparent 100%),
+      radial-gradient(2.40vmin 1.10vmin at 6.4vmin calc(100% - 2.12vmin), var(--arc) 0%, var(--arc) 55%, transparent 100%),
+      radial-gradient(2.40vmin 1.10vmin at 7.2vmin calc(100% - 2.16vmin), var(--arc) 0%, var(--arc) 55%, transparent 100%),
+      radial-gradient(2.40vmin 1.10vmin at 8.0vmin calc(100% - 2.22vmin), var(--arc) 0%, var(--arc) 55%, transparent 100%),
+      radial-gradient(2.35vmin 1.08vmin at 8.8vmin calc(100% - 2.38vmin), var(--arc) 0%, var(--arc) 55%, transparent 100%),
+      radial-gradient(2.31vmin 1.06vmin at 9.6vmin calc(100% - 2.54vmin), var(--arc) 0%, var(--arc) 55%, transparent 100%),
+      radial-gradient(2.27vmin 1.04vmin at 10.4vmin calc(100% - 2.70vmin), var(--arc) 0%, var(--arc) 55%, transparent 100%),
+      radial-gradient(2.24vmin 1.02vmin at 11.2vmin calc(100% - 2.86vmin), var(--arc) 0%, var(--arc) 55%, transparent 100%),
+      radial-gradient(2.19vmin 0.99vmin at 12.0vmin calc(100% - 3.04vmin), var(--arc) 0%, var(--arc) 55%, transparent 100%),
+      radial-gradient(2.11vmin 0.95vmin at 12.8vmin calc(100% - 3.36vmin), var(--arc) 0%, var(--arc) 55%, transparent 100%),
+      radial-gradient(2.03vmin 0.91vmin at 13.6vmin calc(100% - 3.68vmin), var(--arc) 0%, var(--arc) 55%, transparent 100%),
+      radial-gradient(1.95vmin 0.85vmin at 14.4vmin calc(100% - 4.01vmin), color-mix(in srgb, var(--arc) 97%, transparent) 0%, color-mix(in srgb, var(--arc) 97%, transparent) 55%, transparent 100%),
+      radial-gradient(1.86vmin 0.76vmin at 15.2vmin calc(100% - 4.35vmin), color-mix(in srgb, var(--arc) 93%, transparent) 0%, color-mix(in srgb, var(--arc) 93%, transparent) 55%, transparent 100%),
+      radial-gradient(1.78vmin 0.68vmin at 16.0vmin calc(100% - 4.70vmin), color-mix(in srgb, var(--arc) 87%, transparent) 0%, color-mix(in srgb, var(--arc) 87%, transparent) 55%, transparent 100%),
+      radial-gradient(1.70vmin 0.62vmin at 16.8vmin calc(100% - 5.10vmin), color-mix(in srgb, var(--arc) 75%, transparent) 0%, color-mix(in srgb, var(--arc) 75%, transparent) 55%, transparent 100%),
+      radial-gradient(1.62vmin 0.56vmin at 17.6vmin calc(100% - 5.50vmin), color-mix(in srgb, var(--arc) 63%, transparent) 0%, color-mix(in srgb, var(--arc) 63%, transparent) 55%, transparent 100%),
+      radial-gradient(1.54vmin 0.53vmin at 18.4vmin calc(100% - 5.78vmin), color-mix(in srgb, var(--arc) 51%, transparent) 0%, color-mix(in srgb, var(--arc) 51%, transparent) 55%, transparent 100%),
+      radial-gradient(1.46vmin 0.51vmin at 19.2vmin calc(100% - 6.02vmin), color-mix(in srgb, var(--arc) 39%, transparent) 0%, color-mix(in srgb, var(--arc) 39%, transparent) 55%, transparent 100%),
+      radial-gradient(1.38vmin 0.49vmin at 20.0vmin calc(100% - 6.27vmin), color-mix(in srgb, var(--arc) 30%, transparent) 0%, color-mix(in srgb, var(--arc) 30%, transparent) 55%, transparent 100%),
+      radial-gradient(1.30vmin 0.45vmin at 20.8vmin calc(100% - 6.55vmin), color-mix(in srgb, var(--arc) 30%, transparent) 0%, color-mix(in srgb, var(--arc) 30%, transparent) 55%, transparent 100%),
+      radial-gradient(1.22vmin 0.41vmin at 21.6vmin calc(100% - 6.83vmin), color-mix(in srgb, var(--arc) 30%, transparent) 0%, color-mix(in srgb, var(--arc) 30%, transparent) 55%, transparent 100%),
+      radial-gradient(1.14vmin 0.37vmin at 22.4vmin calc(100% - 7.05vmin), color-mix(in srgb, var(--arc) 27%, transparent) 0%, color-mix(in srgb, var(--arc) 27%, transparent) 55%, transparent 100%),
+      radial-gradient(1.06vmin 0.33vmin at 23.2vmin calc(100% - 7.25vmin), color-mix(in srgb, var(--arc) 23%, transparent) 0%, color-mix(in srgb, var(--arc) 23%, transparent) 55%, transparent 100%),
+      radial-gradient(2.20vmin 0.70vmin at 0.0vmin calc(100% - 1.70vmin), var(--arc-core) 0%, var(--arc-core) 40%, transparent 100%),
+      radial-gradient(2.32vmin 0.70vmin at 2.4vmin calc(100% - 1.34vmin), var(--arc-core) 0%, var(--arc-core) 40%, transparent 100%),
+      radial-gradient(2.40vmin 0.70vmin at 4.8vmin calc(100% - 1.14vmin), var(--arc-core) 0%, var(--arc-core) 40%, transparent 100%),
+      radial-gradient(2.40vmin 0.70vmin at 7.2vmin calc(100% - 1.26vmin), var(--arc-core) 0%, var(--arc-core) 40%, transparent 100%),
+      radial-gradient(2.31vmin 0.70vmin at 9.6vmin calc(100% - 1.64vmin), var(--arc-core) 0%, var(--arc-core) 40%, transparent 100%);
   }
   body::before {
     content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
@@ -349,8 +370,8 @@
         radial-gradient(38% 16% at 55% 46%, var(--wave), transparent),
         radial-gradient(50% 26% at 48% 56%, var(--wave), transparent),
         radial-gradient(42% 14% at 60% 34%, var(--wave-crest), transparent);
-      background-size: 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, auto, auto, auto;
-      background-position: 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 0 0, 0 0, 0 0;
+      background-size: 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, 100vw 100vh, auto, auto, auto;
+      background-position: 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 45vmax calc(62vmax - 100vh), 0 0, 0 0, 0 0;
       background-repeat: no-repeat;
       animation: g-sky-wave 48s infinite;
       animation-timing-function: steps(16);
