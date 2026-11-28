@@ -69,15 +69,16 @@
   .ov-h {
     display: grid; justify-items: center; align-content: start; gap: 6px; width: 4rem; min-height: var(--tap);
     padding: 6px 2px 6px; border-radius: 14px; text-align: center; color: var(--tx);
+    background: var(--hour);
   }
-  .ov-h:hover { background: var(--hover); }
+  .ov-h:hover { background: var(--hour-hover); }
   .ov-h:focus-visible { outline-offset: -3px; }
   .ov-h .t { font-size: var(--fs-sub); font-weight: 600; color: var(--tx-2); }
   .ov-h .a { font-size: var(--fs-title3); font-weight: 600; line-height: 1.1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ov-h .r { font-size: var(--fs-sub); font-weight: 500; }
   .ov-h .r--long { font-size: var(--fs-caption); }
   .ov-h .s { display: grid; justify-items: center; min-height: 20px; --is: 20px; }
-  .ov-h.cur { background: var(--chip); }
+  .ov-h.cur { background: var(--hour-now); }
   .ov-h.cur .t { color: var(--tx); }
   .ov-h.is-cancelled .a, .ov-h.is-cancelled .r { text-decoration: line-through; text-decoration-thickness: 2px; }
   /* zrušená hodina: v tmavém motivu fialová plocha (--blk-off), ve světlém průhledná; štítek má --cancel-off */

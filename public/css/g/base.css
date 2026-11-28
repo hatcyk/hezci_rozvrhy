@@ -233,11 +233,11 @@
   .g-btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 8px;
     min-height: var(--tap); padding: 0 18px; border-radius: var(--r-pill);
-    background: var(--chip); color: var(--tx); font-size: var(--fs-body); font-weight: 600;
+    background: var(--ctl); color: var(--tx); font-size: var(--fs-body); font-weight: 600;
     box-shadow: inset 0 1px 0 var(--hi-soft); text-decoration: none; white-space: nowrap;
     --is: 18px;
   }
-  .g-btn:hover { background: var(--chip-hover); }
+  .g-btn:hover { background: var(--ctl-hover); }
   .g-btn:active { background: var(--chip-press); }
   .g-btn[disabled], .g-btn[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
   .g-btn--primary { background: var(--now); color: var(--now-ink); box-shadow: none; }
@@ -252,8 +252,8 @@
     width: var(--tap); height: var(--tap); border-radius: 50%;
     color: var(--tx); --is: 20px;
   }
-  .g-circle:not(.g-glass) { background: var(--chip); }
-  .g-circle:not(.g-glass):hover { background: var(--chip-hover); }
+  .g-circle:not(.g-glass) { background: var(--ctl); }
+  .g-circle:not(.g-glass):hover { background: var(--ctl-hover); }
 
   /* segmentový přepínač: <div class="g-seg g-glass" role="group"><button aria-pressed="true">… */
   .g-seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--r-card); }
@@ -272,10 +272,10 @@
   /* čip (přepínač filtru) */
   .g-chip {
     display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px;
-    border-radius: var(--r-pill); background: var(--chip); color: var(--tx);
+    border-radius: var(--r-pill); background: var(--ctl); color: var(--tx);
     font-size: var(--fs-sub); font-weight: 600; --is: 16px; white-space: nowrap;
   }
-  .g-chip:hover { background: var(--chip-hover); }
+  .g-chip:hover { background: var(--ctl-hover); }
   .g-chip[aria-pressed="true"] { background: var(--tx); color: var(--now-ink); }
 
   /* počet (zlatá kapka) */
@@ -288,7 +288,7 @@
   .g-field { display: grid; gap: 6px; font-size: var(--fs-foot); font-weight: 600; color: var(--tx-2); }
   .g-input, .g-select, .g-field select, .g-field input {
     min-height: var(--tap); width: 100%; padding: 0 14px; border-radius: 12px;
-    background: var(--chip); color: var(--tx); border: 1px solid var(--rim);
+    background: var(--ctl); color: var(--tx); border: 1px solid var(--rim);
     font-size: var(--fs-body); font-weight: 500;
   }
   .g-select, .g-field select {

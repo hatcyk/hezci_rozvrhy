@@ -159,7 +159,7 @@
   .search { position: relative; }
   .search-field {
     display: flex; align-items: center; gap: 8px; height: var(--tap); padding: 0 10px 0 12px;
-    border-radius: 12px; background: var(--chip); color: var(--tx); --is: 17px;
+    border-radius: 12px; background: var(--ctl); color: var(--tx); --is: 17px;
   }
   .search-field:has(.search-input:focus-visible) { outline: 3px solid var(--now); outline-offset: 2px; }
   .search-input {

@@ -145,7 +145,7 @@
          5,6 : 1 (ráno) a 6,4 : 1 (noc), tlumený 4,8 : 1 a 5,4 : 1 */
       --glass-float: light-dark(rgb(18 82 172 / .88), rgb(32 53 113 / .80));
       /* spodní panely a dialogy: sklo, ale skoro neprůhledné, aby text nad obsahem zůstal čitelný */
-      --sheet: light-dark(rgb(18 52 104 / .86), rgb(18 26 56 / .88));
+      --sheet: light-dark(rgb(18 52 104 / .86), rgb(4 22 66 / .9));
 
       /* závoj (obsah, bez rozostření) */
       --veil: light-dark(rgb(0 55 200 / .38), rgb(26 56 103 / .30));
@@ -175,6 +175,14 @@
          ráno se hlavička nekreslí (mřížka je závoj jako dřív) */
       --wk-head: light-dark(transparent, #091E48);
       --wk-line: light-dark(rgb(255 255 255 / .16), rgb(27 50 100 / .5));
+      /* ovládání (Jen změny, výběry v Týdnu, Učebnách a Volnu, hledání, kulatá tlačítka): tmavé sklo #15274B
+         podle referenčního snímku místo šedého bílého závoje; ráno zůstává jako dřív */
+      --ctl: light-dark(rgb(255 255 255 / .14), #15274B);
+      --ctl-hover: light-dark(rgb(255 255 255 / .20), #1C3265);
+      /* karty hodin v přehledu (pás hodin): modré sklo jako bloky Dne (#304C7F), „teď“ tmavší #162E5C */
+      --hour: light-dark(transparent, #304C7F);
+      --hour-hover: light-dark(rgb(255 255 255 / .06), #3B5B92);
+      --hour-now: light-dark(rgb(255 255 255 / .14), #162E5C);
     }
   }
   /* náhrada bez light-dark() (iOS 16.4–17.4, starší prohlížeče): stejné hodnoty napevno, shodu s větvemi
@@ -186,11 +194,12 @@
       --sky-1: #02133B; --sky-2: #031A50; --sky-3: #031A50; --glow: rgb(150 165 255 / .12);
       --arc: rgb(17 97 248); --arc-core: rgb(16 79 196); --arc-crest: rgb(27 120 253); --arc-tail: rgb(3 59 185); --wave: transparent; --wave-crest: transparent;
       --glass: rgb(6 43 106 / .5); --glass-strong: rgb(255 255 255 / .10); --glass-float: rgb(32 53 113 / .80);
-      --sheet: rgb(18 26 56 / .88);
+      --sheet: rgb(4 22 66 / .9);
       --veil: rgb(26 56 103 / .30); --veil-strong: rgb(110 130 255 / .12);
       --solid: #18213D; --solid-strong: #1E2847; --blk: #304C7F; --blk-hover: #3B5B92;
       --nav-on: #1051D2; --nav-on-ink: #FFFFFF;
       --wk-head: #091E48; --wk-line: rgb(27 50 100 / .5);
+      --ctl: #15274B; --ctl-hover: #1C3265; --hour: #304C7F; --hour-hover: #3B5B92; --hour-now: #162E5C;
       --blk-off: #56466E; --blk-off-hover: #62527B; --off-line: transparent; --cancel-off: #FFB8AB;
     }
     :root:where([data-theme="light"]:not([data-kiosk])), .set-theme-sky--light, .set-theme-sky--system::before {
@@ -202,6 +211,7 @@
       --solid: #1D4A85; --solid-strong: #173E72; --blk: #44669A; --blk-hover: #3D5D8F;
       --nav-on: #FFFFFF; --nav-on-ink: #1A2340;
       --wk-head: transparent; --wk-line: rgb(255 255 255 / .16);
+      --ctl: rgb(255 255 255 / .14); --ctl-hover: rgb(255 255 255 / .20); --hour: transparent; --hour-hover: rgb(255 255 255 / .06); --hour-now: rgb(255 255 255 / .14);
       --blk-off: transparent; --blk-off-hover: rgb(255 255 255 / .06); --off-line: var(--cancel-line); --cancel-off: #FFA394;
     }
     /* omezená průhlednost a zvýšený kontrast v náhledu oblohy: rámeček vybraného náhledu (--sheet) jako s light-dark() */
