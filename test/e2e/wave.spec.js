@@ -112,11 +112,17 @@ test.describe('Statická vlna (tmavý motiv)', () => {
         expect(await arcPainted(page)).toBe(false);
     });
 
-    test('telefon 390 px: vlna se nekreslí (spodní lišta a karty)', async ({ page, app }) => {
+    test('telefon 390 px: vlna se kreslí v levém spodním rohu, pod lištou a nad obsahem nic (ZADANI-kolo2, úkol 6)', async ({ page, app }) => {
+        // telefon: vlna je ve stejném tvaru, jen v měřítku telefonu (--wu 2,16vmin ≈ 8,4 px na jednotku);
+        // spodní lišta ji částečně zakrývá, ale pod ní a vedle ní (vpravo dole, střed) je vidět jako pás
         await page.setViewportSize({ width: 390, height: 844 });
         await app.open('/', { theme: 'dark' });
         await app.timetableReady();
-        expect(await arcPainted(page)).toBe(false);
+        expect(await arcPainted(page)).toBe(true);
+        const [under, high, right] = await pixels(page, [[60, 828], [200, 700], [380, 838]]);
+        expect(bodyBlue(under), `vlna pod lištou u (60, 828): ${under}`).toBeGreaterThanOrEqual(100);
+        expect(bodyBlue(high), `obsah u (200, 700) bez vlny: ${high}`).toBeLessThan(100);
+        expect(bodyBlue(right), `pravý spodek bez vlny: ${right}`).toBeLessThan(100);
     });
 
     test('světlý motiv vlnu nekreslí (barva je průhledná)', async ({ page, app }) => {

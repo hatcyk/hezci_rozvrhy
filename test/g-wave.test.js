@@ -92,7 +92,10 @@ test('vlna je v base.css jedna sdílená vrstva --arc-layers na body::before i .
 });
 
 test('vlna začíná u levého okraje ~97 % výšky a v 250 px dohasíná (podle referenčního snímku)', () => {
-    const layers = declIn(base, 'body::before, .g-sky::after', '--arc-layers') || base;
+    // vrstvy jsou v jednotkách --wu (1vmin na počítači, 2,16vmin na telefonu); pro měření je vracíme na vmin
+    const layers = (declIn(base, 'body::before, .g-sky::after', '--arc-layers') || base)
+        .replace(/calc\(([\d.]+) \* var\(--wu\)\)/g, '$1vmin')
+        .replace(/calc\(100% - ([\d.]+) \* var\(--wu\)\)/g, 'calc(100% - $1vmin)');
     const pts = [...layers.matchAll(/radial-gradient\(\s*[\d.]+vmin\s+[\d.]+vmin\s+at\s+(-?[\d.]+)vmin\s+calc\(100%\s*-\s*([\d.]+)vmin\)/g)]
         .map((m) => ({ x: +m[1], y: +m[2] }));
     assert.ok(pts.length >= 30, 'pásy vlny');
@@ -106,12 +109,14 @@ test('vlna začíná u levého okraje ~97 % výšky a v 250 px dohasíná (podle
     assert.ok(Math.max(...pts.map((p) => p.x)) <= 26.5, 'vlna dohasíná kolem 250 px');
 });
 
-test('vlna se nekreslí na telefonu, při omezené průhlednosti, v animovaném režimu bez vlastní vlny a v tisku', () => {
-    // telefon: pod spodní lištou a přes karty by vlna rušila čtení, proto se vypíná
-    assert.match(base, /@media \(max-width: 699px\)\s*\{[^}]*(body::before|--arc:\s*transparent)/s, 'telefon vypíná vlnu');
+test('vlna na telefonu: stejný tvar v měřítku telefonu (--wu 2,16vmin), ne vypnutá', () => {
+    // telefon: vmin je šířka (390 px), takže 1vmin by vlnu zmenšil na třetinu počítače a schoval ji pod lištu;
+    // proto se jednotka pro telefon zvětší tak, aby 1 jednotka byla ~8,4 px (počítač ~10,1 px)
+    assert.match(base, /@media \(max-width: 699px\)\s*\{\s*:root\s*\{\s*--wu:\s*2\.16vmin/s, 'telefon zvětší jednotku vlny');
+    assert.doesNotMatch(base, /@media \(max-width: 699px\)\s*\{[^}]*--arc-layers:\s*none/s, 'telefon vlnu nevypíná');
     // vypnutá vlna nesmí jen zprůhlednit barvy: 85 gradientů by se dál kreslilo (na telefonu se to projevilo
     // jako zpoždění přechodů), proto se vypíná celý seznam
-    assert.ok((base.match(/--arc-layers:\s*none/g) || []).length >= 4, 'všechna vypnutí vlny vyřadí --arc-layers');
+    assert.ok((base.match(/--arc-layers:\s*none/g) || []).length >= 3, 'všechna vypnutí vlny vyřadí --arc-layers');
     // omezená průhlednost (přepínač i systém)
     assert.match(base, /\:root\[data-transparency="reduced"\][^{]*body::before\s*\{[^}]*--arc:\s*transparent/s, 'přepínač omezené průhlednosti');
     assert.match(base, /prefers-reduced-transparency: reduce\)\s*\{\s*:root:not\(\[data-transparency="normal"\]\)\s+body::before\s*\{[^}]*--arc:\s*transparent/s, 'systémová omezená průhlednost');
