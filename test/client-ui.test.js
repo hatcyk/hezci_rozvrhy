@@ -71,12 +71,13 @@ test('partial prefetch: the banner says that only a part of the timetables is ol
     assert.match(outageBannerText({ lastStatus: 'network', dataAgeMin: 150, lastSuccessAt: today }, now), /^Data z Bakalářů se teď nedaří aktualizovat/);
 });
 
-test('notification switches: "Odpadlé hodiny" says it also covers a restored and a replaced lesson', async () => {
-    const { NOTIFICATION_TYPES, getDefaultPreferences } = await import('../public/js/notifications-preferences.js');
-    const { lesson_removed: removed } = NOTIFICATION_TYPES.changes.options;
-    assert.match(removed.description, /odpadne/);
-    assert.match(removed.description, /vrátí/, 'lesson_restored goes through this switch');
-    assert.match(removed.description, /nahradí/, 'lesson_replaced goes through this switch');
+test('notification switches: "Odpadá" says it also covers a restored and a replaced lesson', async () => {
+    const { CHANGE_TYPES, getDefaultPreferences } = await import('../public/js/notifications-model.js');
+    const removed = CHANGE_TYPES.find(t => t.key === 'lesson_removed');
+    assert.equal(removed.word, 'Odpadá', 'the same word as the timetable (rozvrh-core.js KINDS)');
+    assert.match(removed.desc, /odpadne/);
+    assert.match(removed.desc, /vrátí/, 'lesson_restored goes through this switch');
+    assert.match(removed.desc, /nahradí/, 'lesson_replaced goes through this switch');
     // the server maps the new types to the existing switches: no new keys in stored preferences
     assert.deepEqual(Object.keys(getDefaultPreferences().changes).sort(),
         ['lesson_added', 'lesson_removed', 'room_change', 'subject_change', 'substitution']);

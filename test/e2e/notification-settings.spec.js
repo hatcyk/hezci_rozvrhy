@@ -1,5 +1,5 @@
 // Nastavení upozornění, které server neuloží (429 z limitu zápisů, výpadek):
-// přepínač se vrátí do uloženého stavu a toast řekne česky, že se změna
+// panel se vrátí do uloženého stavu a toast řekne česky, že se změna
 // neuložila. Dřív zůstal přepnutý a uživatel si myslel, že je uloženo.
 const { test, expect } = require('./support/fixtures');
 
@@ -16,10 +16,6 @@ const watched = (scheduleType) => ({
 });
 
 test.describe('Nastavení upozornění, které se neuloží', () => {
-  test.beforeEach(({ isMobile }) => {
-    test.skip(isMobile, 'zvonek je na počítači; na mobilu se panel otevírá z nabídky');
-  });
-
   /** Odpovědi serveru na čtení a zápis předvoleb; zápis vrací `save`. */
   async function server(page, { preferences = null, save }) {
     const writes = [];
@@ -30,62 +26,67 @@ test.describe('Nastavení upozornění, které se neuloží', () => {
       writes.push(route.request().postDataJSON());
       return route.fulfill(save);
     });
+    // první přidaný rozvrh zároveň zapne upozornění (token se uloží)
+    await page.route('**/api/fcm/subscribe', (route) => route.fulfill({ json: { success: true } }));
     return writes;
   }
 
-  async function openSheet(page, app) {
-    await app.open('/');
+  async function openSheet(page, app, isMobile) {
+    await app.open('/', { push: { permission: 'granted' } });
     await app.timetableReady();
-    await page.click('#notificationBell');
+    if (isMobile) {
+      await page.click('#moreBtn');
+      await page.click('#notifMenuBtn');
+    } else {
+      await page.click('#notificationBell');
+    }
     await expect(page.locator('#notificationModal')).toHaveAttribute('open', '');
-    await page.getByRole('button', { name: /^Třídy/ }).click();
+    return page.locator('#notificationModal');
   }
 
-  test('výběr rozvrhu ke sledování (429): přepínač se vrátí, toast řekne proč', async ({ page, app }) => {
+  test('přidání rozvrhu z hledání (429): karta zmizí, toast řekne proč', async ({ page, app, isMobile }) => {
     const writes = await server(page, { save: { status: 429, json: LIMIT, headers: { 'Retry-After': '300' } } });
-    await openSheet(page, app);
-    const toggle = page.getByRole('switch', { name: 'Sledovat 2.A' });
-    await expect(toggle).not.toBeChecked();
-    await toggle.click();
+    const panel = await openSheet(page, app, isMobile);
+    await panel.getByRole('button', { name: 'Vybrat jiný rozvrh' }).click();
+    await panel.getByRole('button', { name: '1.A třída přidat ke sledovaným' }).click();
     const toast = page.locator('.toast').filter({ hasText: NOT_SAVED });
     await expect(toast).toBeVisible();
     await expect(toast).toContainText('Příliš mnoho změn nastavení upozornění, zkuste to později. Znovu to půjde zhruba za 5 min.');
     expect(writes).toHaveLength(1);
-    await expect(toggle).not.toBeChecked();
-    await expect(page.getByRole('button', { name: 'Nastavení upozornění: 2.A' })).toBeHidden();
-    // ani stav aplikace si nemyslí, že se rozvrh sleduje: tlačítko Zapnout bez výběru nejde
-    await expect(page.locator('#notificationToggleEnable')).toBeDisabled();
-    await expect(page.locator('#flatTimetableList .flat-accordion-count').first()).toBeHidden();
+    expect(writes[0].watchedTimetables.map(e => `${e.id}/${e.scheduleType}`)).toEqual(['C1A/Actual', 'C1A/Next']);
+    // ani stav aplikace si nemyslí, že se rozvrh sleduje
+    await expect(panel.getByRole('button', { name: /^Třída 1\.A / })).toHaveCount(0);
+    await expect(panel.getByText('Zatím nic nesledujete')).toBeVisible();
+    await expect(page.locator('#notifStatusDesc')).toHaveText('Zapnuto · zatím nic nehlídáme');
   });
 
-  test('přepínač druhu upozornění (výpadek serveru): vrátí se a toast řekne, že se změna neuložila', async ({ page, app }) => {
+  test('přepínač druhu upozornění (výpadek serveru): vrátí se, jeden zápis se změnou v obou týdnech', async ({ page, app, isMobile }) => {
     const writes = await server(page, {
       preferences: { watchedTimetables: [watched('Actual'), watched('Next')], notificationsEnabled: false, hasTokens: false },
       save: { status: 503, contentType: 'text/html', body: '<html>Service Unavailable</html>' },
     });
-    await openSheet(page, app);
-    await expect(page.getByRole('switch', { name: 'Sledovat 2.A' })).toBeChecked();
-    await page.getByRole('button', { name: 'Nastavení upozornění: 2.A' }).click();
-    await page.locator('#notifPreferencesContainer').getByRole('button', { name: /Aktuální/ }).click();
-    const substitution = page.locator('#notifPreferencesContainer').getByRole('switch', { name: /Suplování/ }).first();
+    const panel = await openSheet(page, app, isMobile);
+    await panel.getByRole('button', { name: /^Třída 2\.A / }).click();
+    const substitution = panel.getByRole('switch', { name: 'Suplování' });
     await expect(substitution).toBeChecked();
     await substitution.click();
     const toast = page.locator('.toast').filter({ hasText: NOT_SAVED });
     await expect(toast).toBeVisible();
     await expect(toast).not.toContainText(/Failed|Server refused/);
     expect(writes).toHaveLength(1);
-    expect(writes[0].watchedTimetables[0].notificationTypes.changes.substitution, 'odeslaná změna').toBe(false);
+    // jeden přepínač = oba týdny v jednom zápisu (dřív dvě karty a dva zápisy)
+    expect(writes[0].watchedTimetables.map(e => e.notificationTypes.changes.substitution), 'odeslaná změna').toEqual([false, false]);
     await expect(substitution, 'vrácený přepínač').toBeChecked();
+    await expect(substitution, 'fokus zůstal na přepínači').toBeFocused();
   });
 
-  test('uložení, které projde, toast neukáže a přepínač zůstane', async ({ page, app }) => {
+  test('uložení, které projde, toast neukáže a karta zůstane', async ({ page, app, isMobile }) => {
     const writes = await server(page, { save: { json: { success: true } } });
-    await openSheet(page, app);
-    const toggle = page.getByRole('switch', { name: 'Sledovat 2.A' });
-    await toggle.click();
+    const panel = await openSheet(page, app, isMobile);
+    await panel.getByRole('button', { name: 'Vybrat jiný rozvrh' }).click();
+    await panel.getByRole('button', { name: '1.A třída přidat ke sledovaným' }).click();
     await expect.poll(() => writes.length).toBe(1);
-    await expect(toggle).toBeChecked();
+    await expect(panel.getByRole('button', { name: /^Třída 1\.A / })).toBeVisible();
     await expect(page.locator('.toast').filter({ hasText: NOT_SAVED })).toHaveCount(0);
-    await expect(page.locator('#notificationToggleEnable')).toBeEnabled();
   });
 });

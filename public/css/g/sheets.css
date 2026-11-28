@@ -39,9 +39,6 @@
     font-size: var(--fs-foot); font-weight: 600; color: var(--tx-2);
   }
   .g-sheet-body > .set-group:first-child > .sheet-group-title, .g-sheet-body > .sheet-group-title:first-child { margin-top: 6px; }
-  .sheet-intro + .notification-section > .sheet-group-title { margin-top: 16px; }
-  .notif-enable-hint { display: none; margin-top: 8px; text-align: center; }
-  .sheet-actions:has(#notificationToggleEnable:disabled:not([hidden])) + .notif-enable-hint { display: block; }
   .sheet-intro { margin: 2px 4px 4px; font-size: var(--fs-body); color: var(--tx-2); line-height: 1.4; }
   .sheet-hint { margin: 10px 4px 0; font-size: var(--fs-foot); color: var(--tx-2); line-height: 1.4; }
   .sheet-actions { display: grid; gap: 10px; margin-top: 18px; }
@@ -137,72 +134,118 @@
     background-repeat: no-repeat; background-size: 27px 27px; background-position: 2px center; background-origin: padding-box;
   }
   .g-switch:checked { background-color: var(--now); background-position: calc(100% - 2px) center; }
-  .g-switch:disabled { opacity: .5; cursor: not-allowed; }
+  .g-switch:disabled, .g-switch[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
   /* řádek se zablokovaným přepínačem (Animované pozadí při omezeném pohybu): nereaguje na myš,
      popis s důvodem zůstává plně čitelný */
   label.set-row:has(> .g-switch:disabled) { cursor: default; }
   label.set-row:has(> .g-switch:disabled):hover { background: none; }
   .g-switch:focus-visible { outline-offset: -2px; }
 
-  /* ---------- Upozornění ---------- */
-  .notif-ico-back { display: none; }
-  #notificationModal:has(.notif-prefs-open) .notif-ico-back { display: block; }
-  #notificationModal:has(.notif-prefs-open) .notif-ico-close { display: none; }
-  #notificationModal:has(.notif-prefs-open) #notificationModalClose { order: -1; margin-left: -6px; }
-  #notificationModal:has(.notif-prefs-open) .g-sheet-head { padding-left: 12px; }
-  #notifPreferencesView { display: none; }
-  #notifViews.notif-prefs-open #notifListView { display: none; }
-  #notifViews.notif-prefs-open #notifPreferencesView { display: block; }
-  #notifPreferencesContainer { display: grid; gap: 12px; padding-top: 4px; }
-
-  .flat-timetable-list { display: grid; gap: 10px; }
-  .flat-accordion { border-radius: var(--r-card); background: var(--blk); box-shadow: inset 0 1px 0 var(--hi); overflow: hidden; }
-  .flat-accordion-header { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 0 14px; font-size: var(--fs-em); font-weight: 600; text-align: left; --is: 18px; }
-  .flat-accordion-header:hover { background: var(--solid-strong); }
-  .flat-accordion-label { flex: 1; }
-  .flat-accordion-count[hidden] { display: none; }
-  .flat-accordion-chevron { color: var(--tx-2); }
-  .flat-accordion.open .flat-accordion-chevron { transform: rotate(180deg); }
-  .flat-accordion-body { display: none; }
-  .flat-accordion.open .flat-accordion-body { display: block; }
-  .flat-list-item { display: flex; align-items: center; gap: 4px; min-height: 52px; padding: 2px 4px 2px 16px; border-top: 1px solid var(--hair); }
-  .flat-item-name { flex: 1; min-width: 0; font-weight: 500; }
-  .flat-item-settings { display: grid; place-items: center; width: var(--tap); height: var(--tap); border-radius: 50%; color: var(--tx-2); --is: 19px; }
-  .flat-item-settings:hover { color: var(--tx); background: var(--solid-strong); }
-
-  .timetable-preference-item { border-radius: var(--r-card); background: var(--blk); box-shadow: inset 0 1px 0 var(--hi); overflow: hidden; }
-  .timetable-preference-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 54px; padding: 0 14px; cursor: pointer; --is: 18px; }
-  .timetable-preference-header:hover { background: var(--solid-strong); }
-  .timetable-preference-name { display: flex; align-items: center; gap: 10px; font-size: var(--fs-em); font-weight: 600; }
-  .timetable-preference-badge { padding: 1px 8px; border-radius: var(--r-small); box-shadow: inset 0 0 0 1px var(--rim); color: var(--tx); font-size: var(--fs-caption); font-weight: 600; }
-  .timetable-preference-arrow { color: var(--tx-2); }
-  .timetable-preference-header.expanded .timetable-preference-arrow { transform: rotate(180deg); }
-  .timetable-preference-body { display: none; }
-  .timetable-preference-body.expanded { display: block; }
-  .timetable-preference-body-inner { display: grid; gap: 14px; padding: 2px 14px 14px; }
-  .group-filter-section { display: grid; gap: 6px; }
-  .group-filter-label { font-size: var(--fs-foot); font-weight: 600; color: var(--tx-2); }
-  .multiselect-dropdown { position: relative; }
-  .multiselect-trigger {
-    display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: var(--tap); padding: 0 12px 0 14px;
-    border-radius: 12px; background: var(--solid-strong); border: 1px solid var(--rim); cursor: pointer; font-weight: 500; --is: 16px;
+  /* ---------- Upozornění (notifications-modal.js, kroky z notifications-view.js) ---------- */
+  /* hlavička kroků: Zpět vlevo, nadpis, Zavřít vpravo */
+  .sheet .notif-head h2 { display: block; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sheet .notif-head .notif-back { margin-left: -6px; margin-right: 0; }
+  .sheet .notif-head .notif-back[hidden] { display: none; }
+  .sheet .notif-head:has(.notif-back:not([hidden])) { padding-left: 12px; }
+  #notifListExtras[hidden] { display: none; }
+  /* počítač: panel jen tak vysoký, jak je potřeba (ne z poloviny prázdný); auto nestačí,
+     modální <dialog> má top i bottom 0 a natáhl by se přes celé okno */
+  @media (min-width: 1080px) {
+    dialog.notif-sheet.sheet { height: fit-content; }
   }
-  .multiselect-trigger.active .multiselect-arrow { transform: rotate(180deg); }
-  .multiselect-menu {
-    display: none; position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 5; padding: 6px;
-    border-radius: 12px; background: var(--solid-strong); border: 1px solid var(--rim); box-shadow: var(--shadow-float);
+
+  /* stav doručení nahoře: slovem i ikonou, pod ním návod pro daný problém */
+  .ntf-status { border-radius: var(--r-card); background: var(--blk); box-shadow: inset 0 1px 0 var(--hi); overflow: hidden; }
+  .ntf-status-row { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px 10px 10px 14px; }
+  label.ntf-status-row { cursor: pointer; }
+  .ntf-status-icon { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: var(--r-block); background: var(--chip); --is: 20px; }
+  .ntf-status--on .ntf-status-icon { color: var(--now); }
+  .ntf-state { display: inline-flex; align-items: flex-start; gap: 6px; font-size: var(--fs-foot); font-weight: 600; line-height: 1.35; color: var(--tx); --is: 16px; }
+  .ntf-state > svg { margin-top: 1px; }
+  .ntf-state--on > svg { color: var(--sub); }
+  .ntf-state--off > svg { color: var(--tx-2); }
+  .ntf-state--bad > svg { color: var(--cancel); }
+  .ntf-state--warn > svg { color: var(--now); }
+  .ntf-status-more { display: grid; gap: 12px; padding: 0 14px 14px; font-size: var(--fs-body); line-height: 1.45; }
+  .ntf-status-more .g-btn { width: 100%; }
+  .ntf-steps { counter-reset: ntf-step; list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .ntf-steps > li { counter-increment: ntf-step; display: grid; grid-template-columns: 26px 1fr; gap: 10px; align-items: start; }
+  .ntf-steps > li::before {
+    content: counter(ntf-step); display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%;
+    background: var(--tx); color: var(--now-ink); font-size: var(--fs-foot); font-weight: 700;
   }
-  .multiselect-menu.active { display: block; }
-  .multiselect-option { display: flex; align-items: center; gap: 10px; min-height: var(--tap); padding: 0 10px; border-radius: 8px; cursor: pointer; }
-  .multiselect-option:hover { background: var(--chip); }
-  .multiselect-option input { width: 20px; height: 20px; margin: 0; accent-color: var(--now); }
-  .notification-type-group-title { display: flex; align-items: center; gap: 8px; padding: 6px 0 4px; font-size: var(--fs-foot); font-weight: 600; color: var(--tx-2); --is: 15px; }
-  .notification-type-group-note { margin-left: auto; font-weight: 500; }
-  .notification-type-option { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 0; border-top: 1px solid var(--hair); cursor: pointer; }
-  .notification-type-option label { order: 1; flex: 1; display: grid; gap: 2px; cursor: pointer; }
-  .notification-type-option input { order: 2; }
-  .notification-type-option-label { font-weight: 500; }
-  .notification-type-option-description { font-size: var(--fs-foot); color: var(--tx-2); line-height: 1.35; }
+  /* klávesa nebo tlačítko v návodu: obrys, ne čip (bílé písmo na čipu v bloku má ráno jen 4,3 : 1) */
+  .ntf-key {
+    display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: var(--r-small);
+    box-shadow: inset 0 0 0 1px var(--rim); font-weight: 600; --is: 15px; vertical-align: -3px; white-space: nowrap;
+  }
+  .ntf-other { border-top: 1px solid var(--hair); padding-top: 4px; }
+  .ntf-other > summary { display: flex; align-items: center; gap: 8px; min-height: var(--tap); cursor: pointer; font-weight: 600; list-style: none; --is: 16px; }
+  .ntf-other > summary::-webkit-details-marker { display: none; }
+  .ntf-other[open] > summary .ntf-sum-chev { transform: rotate(180deg); }
+  .ntf-other dl { display: grid; gap: 8px; margin: 0 0 4px; }
+  .ntf-other dt { font-weight: 600; }
+  .ntf-other dd { margin: 0; color: var(--tx-2); }
+
+  /* sledované rozvrhy: karty */
+  .ntf-cards { margin: 0; padding: 0; list-style: none; }
+  .ntf-add-row .set-row-icon { color: var(--now); }
+  .ntf-hint { margin: 10px 4px 0; display: flex; gap: 8px; font-size: var(--fs-foot); color: var(--tx-2); line-height: 1.4; --is: 16px; }
+  .ntf-hint > svg { margin-top: 1px; }
+  .ntf-hint--flush { margin: 0; }
+  .ntf-center { text-align: center; }
+
+  /* prázdný stav */
+  .ntf-empty { display: grid; justify-items: center; gap: 6px; padding: 22px 16px 6px; text-align: center; color: var(--tx-2); --is: 30px; }
+  .ntf-empty > svg { color: var(--tx); margin-bottom: 4px; }
+  .ntf-empty strong { color: var(--tx); font-size: var(--fs-em); font-weight: 600; }
+  .ntf-empty span { max-width: 34ch; line-height: 1.4; }
+  .ntf-cta { white-space: normal; text-align: center; line-height: 1.25; min-height: 52px; }
+
+  /* detail rozvrhu: ikony druhů v barvách stavů z rozvrhu (.g-st), přímo na bloku: na čipu by
+     ráno měly pod 3 : 1. Selektor přebíjí obecnou ikonu řádku .set-row > svg.i:first-child */
+  .ntf-opt .set-row-text { padding: 2px 0; }
+  .ntf-opt > svg.i.ntf-opt-icon:first-child { background: none; color: var(--tone, var(--tx)); --is: 18px; }
+  .tone-cancel { --tone: var(--cancel); }
+  .tone-sub { --tone: var(--sub); }
+  .tone-room { --tone: var(--room); }
+  .tone-extra { --tone: var(--extra); }
+  .tone-now { --tone: var(--now); }
+  .tone-tx { --tone: var(--tx); }
+  .ntf-reminder-extra { padding-top: 10px; }
+  .ntf-reminder-extra:empty { display: none; }
+  .ntf-preview { display: flex; gap: 10px; align-items: center; margin: 0 14px 12px; padding: 10px 12px; border-radius: var(--r-card); background: var(--solid-strong); box-shadow: inset 0 0 0 1px var(--rim); --is: 18px; }
+  .ntf-preview-app { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 9px; background: var(--now); color: var(--now-ink); }
+  .ntf-preview-text { display: grid; gap: 1px; min-width: 0; font-size: var(--fs-body); }
+  .ntf-preview-text strong { font-weight: 600; }
+  .ntf-preview-text span { color: var(--tx-2); font-size: var(--fs-foot); }
+  .ntf-preview-cap { margin: 0 14px 6px; font-size: var(--fs-caption); font-weight: 600; color: var(--tx-2); }
+  .ntf-inline-note { display: flex; gap: 8px; margin: 0 14px 12px; font-size: var(--fs-foot); line-height: 1.4; color: var(--tx); --is: 16px; }
+  .ntf-inline-note > svg { color: var(--now); margin-top: 1px; }
+  .ntf-groups-hint { margin-top: 0; }
+  .ntf-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .ntf-groups-wait { margin: 0 4px; }
+  .ntf-chip[aria-pressed="true"], .ntf-chip[aria-pressed="true"]:hover { background: var(--tx); color: var(--now-ink); }
+  .ntf-chip svg { --is: 17px; }
+  .ntf-danger { width: 100%; }
+  .ntf-danger svg { color: var(--cancel); }
+  .ntf-groups-note { margin: 8px 4px 0; font-size: var(--fs-foot); color: var(--tx); line-height: 1.4; }
+  .ntf-groups-note[hidden] { display: none; }
+
+  /* přidat rozvrh: stejné hledání jako „Vybrat rozvrh“ (dropdown.js), vlastní kontejner .ntf-results:
+     .search-results z něj na počítači dělá rozbalovací nabídku postranního panelu (shell.css) */
+  .ntf-add .search-field { height: var(--tap); }
+  .ntf-add .search-input { font-size: var(--fs-body); }
+  .ntf-results { margin-top: 12px; }
+  .ntf-add .sr-list { margin: 0; border-radius: var(--r-card); background: var(--veil-strong); padding: 4px; }
+  .ntf-add .sr-list > li + li { border-top: 1px solid var(--hair); }
+  .ntf-add .sr-pick { min-height: 48px; }
+  .ntf-pick-end { display: inline-flex; align-items: center; gap: 4px; flex: none; margin-left: auto; color: var(--tx-2); font-size: var(--fs-foot); font-weight: 600; --is: 18px; }
+  .sr-kind + .ntf-pick-end { margin-left: 8px; }
+  .ntf-pick-end.is-add svg { color: var(--now); }
+  .ntf-pick-end.is-watched { color: var(--tx); }
+  .ntf-pick-end.is-watched svg { color: var(--sub); }
+
   .sheet-debug { display: grid; gap: 10px; margin-top: 22px; padding-top: 14px; border-top: 1px dashed var(--rim); }
   .sheet-debug[hidden] { display: none; }
 
@@ -250,6 +293,7 @@
   .toast-body { font-size: var(--fs-foot); font-weight: 500; color: var(--tx-2); line-height: 1.3; overflow-wrap: anywhere; }
   .toast-close { display: grid; place-items: center; flex: none; width: var(--tap); height: var(--tap); border-radius: 50%; color: var(--tx-2); --is: 18px; }
   .toast-close:hover { color: var(--tx); background: var(--chip); }
+  .toast-action { flex: none; min-height: var(--tap); }
   @media (min-width: 1080px) {
     .toast-container { left: auto; right: max(24px, env(safe-area-inset-right)); bottom: calc(24px + env(safe-area-inset-bottom)); width: min(420px, calc(100vw - 48px)); justify-items: end; }
   }
@@ -258,12 +302,15 @@
 @layer motion {
   @media (prefers-reduced-motion: no-preference) {
     .g-switch { transition: background-color var(--t) ease, background-position var(--t) var(--ease); }
-    .set-row-chev, .flat-accordion-chevron, .timetable-preference-arrow, .multiselect-arrow { transition: transform var(--t) var(--ease); }
-    .set-row, .flat-accordion-header, .timetable-preference-header, .toast-close { transition: background-color var(--t-fast) ease; }
+    .set-row-chev, .ntf-sum-chev { transition: transform var(--t) var(--ease); }
+    .set-row, .toast-close { transition: background-color var(--t-fast) ease; }
     /* zavírání panelu: bottom-sheet.js čeká na transitionend */
     dialog.g-sheet[data-closing] { opacity: 0; transform: translateY(20px); transition: opacity .2s ease, transform .2s ease; }
     dialog.g-sheet[data-closing]::backdrop { opacity: 0; transition: opacity .2s ease; }
-    #notifViews.notif-prefs-open #notifPreferencesView { animation: g-sheet-step var(--t) var(--ease-out); }
+    /* panel Upozornění: nový krok přijede zprava, právě přidaná karta krátce zazáří */
+    .notif-step.is-entering { animation: g-sheet-step var(--t) var(--ease-out); }
+    .ntf-card.is-new { animation: ntf-flash 1.6s ease-out; }
+    @keyframes ntf-flash { 0% { background: var(--solid-strong); box-shadow: inset 4px 0 0 var(--now); } 100% { box-shadow: inset 4px 0 0 transparent; } }
     .toast { animation: g-toast-in var(--t-slow) var(--ease-out); }
     .toast.toast-leaving { animation: g-toast-out .2s ease forwards; }
     @keyframes g-sheet-step { from { opacity: 0; transform: translateX(16px); } }
@@ -275,7 +322,8 @@
   }
   @media (forced-colors: active) {
     .g-switch { appearance: auto; -webkit-appearance: auto; width: 24px; height: 24px; border: 0; background: none; }
-    .set-list, .flat-accordion, .timetable-preference-item, .sheet-note, .cal-chip { border: 1px solid CanvasText; }
+    .set-list, .sheet-note, .cal-chip, .ntf-status, .ntf-preview { border: 1px solid CanvasText; }
+    .ntf-chip[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
     .set-theme[aria-pressed="true"] .set-theme-sky { outline: 3px solid Highlight; }
   }
 }

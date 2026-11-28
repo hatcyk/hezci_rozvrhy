@@ -1,17 +1,51 @@
 /**
- * Notifications Modal Module
- * Handles notification modal UI and state management
+ * Panel Upozornění (návrh G, koncept A z mock-upozorneni/NAVRH.md).
+ *
+ * Tři kroky v jednom <dialog> (#notificationModal):
+ *  - seznam: stav doručení nahoře slovem i ikonou s návodem pro daný problém,
+ *    karty sledovaných rozvrhů (jedna karta = tento i příští týden), „Přidat rozvrh“;
+ *  - přidat: stejné hledání jako „Vybrat rozvrh“ (komponenta z dropdown.js);
+ *  - detail: druhy změn, připomínka 5 minut předem, skupiny, příští týden.
+ *
+ * Fokus: krok „přidat“ dá fokus do pole, detail na svůj nadpis, Zpět i Esc
+ * vrátí fokus na kartu nebo tlačítko, ze kterého uživatel přišel; Esc na
+ * seznamu panel zavře (bottom-sheet.js) a fokus se vrátí na spouštěč.
+ *
+ * Ukládání: změna se ukáže hned a na server jde po chvíli (SAVE_DELAY), takže
+ * rychlé přepínání je jeden zápis (limit 60 zápisů za 10 min, routes/fcm.js).
+ * Když server změnu neuloží, panel se vrátí k uloženému stavu a toast řekne proč.
+ * API serveru se nemění (notifications-model.js).
  */
 
 import { state, updateState } from './state.js';
 import { dom } from './dom.js';
-import { isIOS, isStandalone, requestNotificationPermission, disableNotifications, loadNotificationPreferences, loadStartupNotificationPreferences } from './notifications-core.js';
-import { populateMultiselectOptions, updateMultiselectLabel, updateMultiselectCheckboxes } from './notifications-multiselect.js';
-import { renderSelectedTimetablesPreferences, renderTimetablePreferencesView } from './notifications-preferences.js';
+import {
+    currentDeliveryStatus, isStandalone, requestNotificationPermission, disableNotifications,
+    loadNotificationPreferences, loadStartupNotificationPreferences, saveWatchedTimetables,
+    reportUnsavedChange, ensureTokenRegistered,
+} from './notifications-core.js';
+import {
+    cardsFrom, timetableKey, addCard, removeCard, setChange, setReminder, setNextWeek, setGroups,
+    toggleGroup, summary, timetableLabel, WATCHABLE_TYPES, CHANGE_TYPES,
+} from './notifications-model.js';
+import {
+    listHtml, addHtml, pickRowHtml, detailHtml, reminderExtraHtml, groupsHtml,
+    ADD_HINT, ADD_TEXTS, BELL_WORD, MENU_WORD,
+} from './notifications-view.js';
+import { loadGroups, knownGroups } from './notifications-preferences.js';
+import { createTimetableSearch, getDropdownValue, findItem } from './dropdown.js';
 import { debug } from './debug.js';
 import { openBottomSheet, closeBottomSheet } from './bottom-sheet.js';
 import { showToast } from './toast.js';
+import { devicePlatform } from './platform.js';
 import { esc } from './utils.js';
+
+/** Odložené uložení (ms): rychlé přepínání se sloučí do jednoho zápisu. */
+const SAVE_DELAY = 400;
+
+const $ = (id) => document.getElementById(id);
+const sheet = () => dom.notificationModal || $('notificationModal');
+const isOpen = () => !!sheet()?.open;
 
 /**
  * Error/info messages used to be alert(): it blocks the page, steals focus and
@@ -19,286 +53,598 @@ import { esc } from './utils.js';
  * screen readers (role="status") and does not interrupt.
  */
 function notify(title, body = '', icon = 'triangle-alert') {
-    showToast({ title, body, icon, variant: 'info', timeout: 9000 });
+    showToast({ title, body, icon, variant: 'info', timeout: 9000, returnFocus: toastFocusBack });
 }
-
-/** Text of a button that also holds an icon (only the label changes). */
-function buttonLabel(button) {
-    return button.querySelector('.btn-label') || button;
-}
-
-// Track which view is currently shown in the notification sheet
-let currentNotifView = 'list';
 
 /**
- * Update notification bell button UI
+ * Toast panelu se zavřel s fokusem a prvek, odkud do něj fokus přišel, mezitím
+ * zmizel (překreslení): fokus na „Přidat rozvrh“, jinak na nadpis panelu.
  */
-export function updateNotificationBellUI() {
-    if (!dom.notificationBell) return;
+function toastFocusBack() {
+    return isOpen() ? $('notifAdd') || $('notifPick') || $('notifModalTitle') : null;
+}
 
-    // The crossed bell is not the only cue: the name says it too (WCAG 1.4.1)
-    if (state.notificationsEnabled) {
-        dom.notificationBell.classList.remove('disabled');
-        dom.notificationBell.setAttribute('title', 'Upozornění zapnuta');
-        dom.notificationBell.setAttribute('aria-label', 'Upozornění (zapnuta)');
+/* ── stav panelu ───────────────────────────────────────────────────────── */
+
+const view = {
+    step: 'list',     // 'list' | 'add' | 'detail'
+    key: null,        // karta v detailu
+    from: null,       // kam vrátit fokus po návratu na seznam (selektor)
+    newKey: null,     // právě přidaná karta (zvýraznění)
+};
+let busy = '';        // '' | 'enabling' | 'disabling'
+let search = null;    // komponenta hledání v kroku „přidat“
+let searchOpts = null; // její nastavení: řádky a první skupina podle toho, co se teď sleduje
+let searchKeys = '';  // sledované rozvrhy, se kterými se výsledky hledání naposledy vykreslily
+let confirmed = null; // seznam, který má (podle posledního úspěchu) uložený server
+let saveTimer = null;
+let local = null;     // poslední seznam z panelu (commit nebo vrácení po chybě)
+let edits = 0;        // počet změn od otevření panelu (načtení ze serveru je nepřepíše)
+let loadSeq = 0;
+
+const cardSel = (key) => `.ntf-card[data-key="${CSS.escape(key)}"]`;
+const cards = () => cardsFrom(state.watchedTimetables);
+const cardOf = (key) => cards().find(c => c.key === key) || null;
+
+/** Rozvrh otevřený v aplikaci, pokud ho panel umí nabídnout ke sledování. */
+function openItem() {
+    const type = state.selectedType;
+    const id = getDropdownValue();
+    if (!id || !WATCHABLE_TYPES.includes(type)) return null;
+    const item = findItem(type, id);
+    return item ? { type, id, name: item.name } : null;
+}
+
+/** Jméno rozvrhu: uložené, jinak z definic, jinak id. */
+function withName(card) {
+    if (card.name) return card;
+    const item = findItem(card.type, card.id);
+    return item ? { ...card, name: item.name } : card;
+}
+
+const allGroupsOf = (key) => {
+    const c = cardOf(key);
+    const g = c && knownGroups(c.type, c.id);
+    return g && g.state === 'ready' ? g.all : null;
+};
+
+function announce(text) {
+    const live = $('notifLive');
+    if (!live) return;
+    live.textContent = '';
+    setTimeout(() => { live.textContent = text; }, 60);
+}
+
+/* ── vykreslení ────────────────────────────────────────────────────────── */
+
+/** Selektor prvku s fokusem, aby ho šlo po překreslení vrátit. */
+function focusSelector(el) {
+    const root = sheet();
+    if (!el || !root || !root.contains(el)) return null;
+    if (el.id) return `#${CSS.escape(el.id)}`;
+    if (el.dataset.key) return cardSel(el.dataset.key);
+    if (el.dataset.group) return `.ntf-chip[data-group="${CSS.escape(el.dataset.group)}"]`;
+    if (el.classList.contains('sr-pick')) return `.sr-pick[data-type="${CSS.escape(el.dataset.type)}"][data-id="${CSS.escape(el.dataset.id)}"]`;
+    return null;
+}
+
+function placeFocus(target, { keepScroll = false, fallback = '#notifModalTitle' } = {}) {
+    const root = sheet();
+    if (!root) return;
+    const el = (target && root.querySelector(target)) || root.querySelector(fallback);
+    if (el) el.focus({ preventScroll: keepScroll });
+}
+
+/**
+ * Překreslí aktuální krok.
+ * @param {{ focus?: string|null, keepFocus?: boolean, keepScroll?: boolean, animate?: boolean }} [opts]
+ */
+function render({ focus = null, keepFocus = false, keepScroll = false, animate = false } = {}) {
+    const step = $('notifStep');
+    const body = $('notifBody');
+    if (!step || !body) return;
+    const shown = step.dataset.step;
+    const keep = keepFocus ? focusSelector(document.activeElement) : null;
+    const scroll = body.scrollTop;
+    const status = currentDeliveryStatus();
+    const list = cards().map(withName);
+
+    let card = null;
+    if (view.step === 'detail') {
+        card = list.find(c => c.key === view.key) || null;
+        if (!card) { view.step = 'list'; view.key = null; }
+    }
+
+    const title = $('notifModalTitle');
+    const back = $('notifBack');
+    if (title) title.textContent = view.step === 'add' ? 'Přidat rozvrh' : card ? timetableLabel(card) : 'Upozornění';
+    if (back) back.hidden = view.step === 'list';
+    const extras = $('notifListExtras');
+    if (extras) extras.hidden = view.step !== 'list';
+    step.dataset.step = view.step;
+    step.classList.remove('is-entering');
+    if (animate) {
+        void step.offsetWidth; // animace nového kroku znovu od začátku
+        step.classList.add('is-entering');
+    }
+
+    if (view.step === 'list') {
+        step.innerHTML = listHtml({
+            status, cards: list, openItem: openItem(), newKey: view.newKey, busy,
+            permission: typeof Notification !== 'undefined' ? Notification.permission : 'default',
+            platform: devicePlatform(), standalone: isStandalone(),
+            aggregatedOf: (c) => { const g = knownGroups(c.type, c.id); return g && g.state === 'ready' ? g.aggregated : null; },
+        });
+        search = null;
+    } else if (view.step === 'add') {
+        // Překreslení bez přechodu mezi kroky (odpověď serveru, konec zapínání, změna
+        // oprávnění) pole nepřestaví: rozepsaný dotaz, kurzor i fokus zůstanou a výsledky
+        // se obnoví, jen když se změnilo, co sledujete
+        if (shown !== 'add' || !search || !$('notifSearch')) {
+            step.innerHTML = addHtml();
+            mountSearch();
+        } else if (searchKeys !== watchedKeys()) {
+            renderSearch();
+        }
     } else {
-        dom.notificationBell.classList.add('disabled');
-        dom.notificationBell.setAttribute('title', 'Upozornění vypnuta');
-        dom.notificationBell.setAttribute('aria-label', 'Upozornění (vypnuta)');
+        const others = list.filter(o => o.key !== card.key && o.reminder);
+        step.innerHTML = detailHtml(card, { status, others, groups: knownGroups(card.type, card.id) || { state: 'loading' } });
+        search = null;
+        if (card.type === 'Class') fillGroups(card);
     }
 
+    body.scrollTop = keepScroll ? scroll : 0;
+    const target = focus || keep;
+    if (target) placeFocus(target, { keepScroll });
+    syncChrome(status);
 }
+
+/** Skupiny třídy v detailu: načtou se jednou, pak se jen překreslí čipy. */
+async function fillGroups(card) {
+    if (knownGroups(card.type, card.id)) return;
+    const result = await loadGroups(card.type, card.id);
+    if (!isOpen() || view.step !== 'detail' || view.key !== card.key) return;
+    const box = $('notifGroups');
+    if (!box) return;
+    const had = focusSelector(document.activeElement);
+    const current = cardOf(card.key);
+    if (current) box.innerHTML = groupsHtml(current, result);
+    if (had) placeFocus(had, { keepScroll: true });
+}
+
+/** Shrnutí karet tříd s vybranými skupinami: „všechny vyjmenované“ se pak nehlásí jako omezení. */
+async function loadSummaryGroups() {
+    const pending = cards().filter(c => c.type === 'Class' && c.groups.length && !knownGroups(c.type, c.id));
+    if (!pending.length) return;
+    await Promise.all(pending.map(c => loadGroups(c.type, c.id)));
+    if (isOpen() && view.step === 'list') render({ keepFocus: true, keepScroll: true });
+}
+
+/* ── hledání v kroku „přidat“ ──────────────────────────────────────────── */
+
+const watchedKeys = () => cards().map(c => c.key).join('|');
+
+function mountSearch() {
+    const input = $('notifSearch');
+    const results = $('notifResults');
+    if (!input || !results) return;
+    searchOpts = {
+        input, results, status: $('notifSearchStatus'),
+        types: WATCHABLE_TYPES,
+        idPrefix: 'notif-sr-',
+        hint: () => ADD_HINT,
+        texts: ADD_TEXTS,
+    };
+    search = createTimetableSearch(searchOpts);
+    input.addEventListener('input', renderSearch);
+    input.addEventListener('keydown', search.onInputKeydown);
+    results.addEventListener('keydown', search.onResultsKeydown);
+    renderSearch();
+}
+
+/** Výsledky hledání podle toho, co se teď sleduje („sledujete“ u řádku, otevřený rozvrh nahoře). */
+function renderSearch() {
+    if (!search) return;
+    const watched = new Set(cards().map(c => c.key));
+    const open = openItem();
+    searchKeys = [...watched].join('|');
+    // komponenta čte nastavení při každém vykreslení (searchResultsHtml)
+    searchOpts.row = (item) => pickRowHtml(item, { watched: watched.has(timetableKey(item)) });
+    searchOpts.lead = open && !watched.has(timetableKey(open)) ? [{ id: 'open', title: 'Otevřený rozvrh', items: [open] }] : [];
+    search.render();
+}
+
+/* ── přechody mezi kroky ───────────────────────────────────────────────── */
+
+function goList({ focus = null } = {}) {
+    const from = view.from;
+    view.step = 'list';
+    view.key = null;
+    view.from = null;
+    render({ focus: focus || from || '#notifModalTitle', animate: true });
+}
+
+function goAdd(from) {
+    view.step = 'add';
+    view.from = from;
+    view.newKey = null;
+    render({ focus: '#notifSearch', animate: true });
+}
+
+function goDetail(key) {
+    view.step = 'detail';
+    view.key = key;
+    view.from = cardSel(key);
+    view.newKey = null;
+    render({ focus: '#notifModalTitle', animate: true });
+}
+
+/* ── ukládání ──────────────────────────────────────────────────────────── */
 
 /**
- * Show notification settings modal
+ * Nový seznam sledovaných rozvrhů: hned do stavu a na obrazovku, na server po chvíli.
+ * @param {Array} next
+ * @param {{ delay?: number }} [opts]
  */
-export function showNotificationModal() {
-    if (!dom.notificationModal) return;
-
-    // Always start at list view
-    showNotifListView();
-
-    // Load preferences and update UI
-    initializeModal();
-
-    openBottomSheet('notificationModal', { fullHeight: true });
+function commit(next, { delay = SAVE_DELAY } = {}) {
+    if (confirmed === null) confirmed = state.watchedTimetables;
+    edits++;
+    local = next;
+    updateState('watchedTimetables', next);
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(flush, delay);
 }
 
-/**
- * Close notification settings modal (context-aware: back in prefs view, close in list view)
- */
-export function closeNotificationModal() {
-    const views = document.getElementById('notifViews');
-    if (views && views.classList.contains('notif-prefs-open')) {
-        showNotifListView();
-    } else {
-        closeBottomSheet('notificationModal');
-    }
-}
-
-/**
- * Navigate to list view
- */
-export function showNotifListView() {
-    currentNotifView = 'list';
-
-    const views = document.getElementById('notifViews');
-    const titleList = document.querySelector('.notif-title-list');
-    const titlePrefs = document.querySelector('.notif-title-prefs');
-
-    if (views) views.classList.remove('notif-prefs-open');
-    if (titleList) titleList.style.display = '';
-    if (titlePrefs) titlePrefs.style.display = 'none';
-    // The same header button closes the sheet here and goes back in the prefs view
-    if (dom.notificationModalClose) dom.notificationModalClose.setAttribute('aria-label', 'Zavřít');
-    // The hidden prefs view must not be reachable by Tab
-    const prefsView = document.getElementById('notifPreferencesView');
-    const listView = document.getElementById('notifListView');
-    if (prefsView) prefsView.inert = true;
-    if (listView) listView.inert = false;
-
-    const sheet = document.getElementById('notificationModal');
-    if (sheet) sheet.scrollTop = 0;
-}
-
-/**
- * Navigate to per-timetable preferences view
- */
-export function showNotifPreferencesView(type, id, name) {
-    currentNotifView = 'preferences';
-
-    const views = document.getElementById('notifViews');
-    const titleList = document.querySelector('.notif-title-list');
-    const titlePrefs = document.querySelector('.notif-title-prefs');
-    const prefsContainer = document.getElementById('notifPreferencesContainer');
-
-    // Render preferences before sliding in (so content is ready)
-    if (prefsContainer) {
-        renderTimetablePreferencesView(type, id, prefsContainer);
-    }
-
-    if (titleList) titleList.style.display = 'none';
-    if (titlePrefs) {
-        titlePrefs.textContent = name;
-        titlePrefs.style.display = '';
-    }
-
-    if (dom.notificationModalClose) dom.notificationModalClose.setAttribute('aria-label', 'Zpět na seznam rozvrhů');
-    const prefsView = document.getElementById('notifPreferencesView');
-    const listView = document.getElementById('notifListView');
-    if (prefsView) prefsView.inert = false;
-    if (listView) listView.inert = true;
-
-    // Slide to preferences view and scroll sheet to top
-    if (views) views.classList.add('notif-prefs-open');
-    const sheet = document.getElementById('notificationModal');
-    if (sheet) sheet.scrollTop = 0;
-}
-
-/**
- * Initialize modal - ONLY called when modal is opened
- */
-async function initializeModal() {
-    // Show/hide iOS warning
-    const isIosNotStandalone = isIOS() && !isStandalone();
-    if (dom.iosWarning) {
-        dom.iosWarning.hidden = !isIosNotStandalone;
-    }
-
-    // Populate dropdown options
-    populateMultiselectOptions();
-
-    // Check debug mode and show/hide debug section
-    updateDebugSectionVisibility();
-
-    // Load preferences from server
-    await loadNotificationPreferences();
-
-    // Update UI based on loaded state
-    updateMultiselectCheckboxes();
-    updateMultiselectLabel();
-    renderSelectedTimetablesPreferences();
-    updateNotificationUIState();
-    updateReminderWarning();
-}
-
-/** True if any watched timetable has a lesson reminder type switched on. */
-function lessonRemindersEnabled() {
-    return (state.watchedTimetables || []).some(t => {
-        const r = (t.notificationTypes && t.notificationTypes.reminders) || {};
-        return r.next_lesson_room || r.next_lesson_teacher || r.next_lesson_subject;
-    });
-}
-
-/**
- * Show a warning when lesson reminders are enabled but undeliverable — reminders
- * ON while there's no working token (notifications off) or no browser permission.
- */
-export function updateReminderWarning() {
-    const el = dom.reminderTokenWarning;
-    if (!el) return;
-
-    const permission = (typeof Notification !== 'undefined') ? Notification.permission : 'default';
-    const undeliverable = !state.notificationsEnabled || permission !== 'granted';
-    const show = lessonRemindersEnabled() && undeliverable;
-
-    el.hidden = !show;
-    updateState('remindersNeedAttention', show);
-}
-
-/**
- * Update UI state based on notification enabled/disabled
- */
-export function updateNotificationUIState() {
-    const flatList = document.getElementById('flatTimetableList');
-
-    // The watched-timetable list stays usable in both states: picking a
-    // different class is the most common reason to open this sheet, and it used
-    // to require switching notifications off first.
-    if (flatList) flatList.classList.remove('disabled');
-
-    if (state.notificationsEnabled) {
-        if (dom.notificationToggleEnable) dom.notificationToggleEnable.hidden = true;
-        if (dom.notificationToggleDisable) dom.notificationToggleDisable.hidden = false;
-    } else {
-        if (dom.notificationToggleEnable) dom.notificationToggleEnable.hidden = false;
-        if (dom.notificationToggleDisable) dom.notificationToggleDisable.hidden = true;
-
-        // Update enable button state based on selection
-        updateEnableButtonState();
-    }
-
-    // Update bell icon
-    updateNotificationBellUI();
-}
-
-/**
- * Update enable button state based on watched timetables
- */
-export function updateEnableButtonState() {
-    if (!dom.notificationToggleEnable) return;
-
-    const hasSelection = state.watchedTimetables && state.watchedTimetables.length > 0;
-
-    if (hasSelection) {
-        dom.notificationToggleEnable.disabled = false;
-    } else {
-        dom.notificationToggleEnable.disabled = true;
-    }
-}
-
-/**
- * Enable notifications handler
- */
-export async function enableNotifications() {
-    const button = dom.notificationToggleEnable;
-    if (!button) return;
-
-    // Prevent multiple simultaneous clicks
-    if (button.disabled) return;
-
-    // Check if at least one timetable is selected
-    if (!state.watchedTimetables || state.watchedTimetables.length === 0) {
-        notify('Nejdřív vyberte alespoň jeden rozvrh ke sledování.', '', 'info');
-        return;
-    }
-
-    // Disable button during processing to prevent spam clicks
-    button.disabled = true;
-    const label = buttonLabel(button);
-    const originalText = label.textContent;
-    label.textContent = 'Zpracovávám…';
-
+async function flush() {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    const sent = state.watchedTimetables;
     try {
-        await requestNotificationPermission();
+        await saveWatchedTimetables(sent);
+        confirmed = sent;
+        debug.log('Watched timetables saved:', sent.length);
     } catch (error) {
+        debug.error('Failed to save watched timetables:', error);
+        reportUnsavedChange(error);
+        // Zpět k tomu, co má server, pokud mezitím nepřišla novější změna (ta pošle celý seznam znovu)
+        if (state.watchedTimetables !== sent) return;
+        local = confirmed || [];
+        updateState('watchedTimetables', local);
+        if (isOpen()) render({ keepFocus: true, keepScroll: true });
+        syncChrome();
+    }
+}
+
+/* ── zapnutí / vypnutí ─────────────────────────────────────────────────── */
+
+/**
+ * Zapne upozornění na tomto zařízení. Volat přímo z kliknutí:
+ * requestNotificationPermission() se zeptá na oprávnění ještě před prvním
+ * await, jinak Firefox (Zen) dotaz nezobrazí (notifications-core.js).
+ * @returns {Promise<boolean>} povedlo se
+ */
+function enable() {
+    if (busy) return Promise.resolve(false);
+    busy = 'enabling';
+    const asking = requestNotificationPermission();
+    if (isOpen()) render({ keepFocus: true, keepScroll: true });
+    return asking.then(() => {
+        announce('Upozornění zapnuta. Chodí do tohoto prohlížeče.');
+        return true;
+    }, (error) => {
         if (error.message === 'IOS_NOT_STANDALONE') {
-            notify('Nejdřív přidejte aplikaci na plochu.', 'Na iPhonu a iPadu fungují upozornění jen z plochy: Sdílet → Přidat na plochu.');
+            announce('Na iPhonu fungují upozornění jen z aplikace na ploše. Návod je nahoře v panelu.');
         } else if (error.message === 'PERMISSION_BLOCKED') {
-            notify('Prohlížeč má upozornění pro tuto stránku zablokovaná.', 'Povolte je v nastavení stránky (ikona vlevo od adresy) a zkuste to znovu.');
+            announce('Prohlížeč upozornění zablokoval. Návod, jak je povolit, je nahoře v panelu.');
         } else if (error.message === 'PERMISSION_DISMISSED') {
             notify('Upozornění nebyla povolena.', 'Zkuste to prosím znovu a v dotazu prohlížeče zvolte Povolit.');
         } else {
             notify('Nepodařilo se zapnout upozornění.', error.message);
         }
-    } finally {
-        button.disabled = false;
-        label.textContent = originalText;
-        updateNotificationUIState();
-        updateReminderWarning();
-    }
+        return false;
+    }).finally(() => {
+        busy = '';
+        if (isOpen()) render({ keepFocus: true, keepScroll: true });
+        syncChrome();
+    });
 }
 
-/**
- * Disable notifications handler
- */
-export async function disableNotificationsHandler() {
-    const button = dom.notificationToggleDisable;
-    if (!button) return;
-
-    // Prevent multiple simultaneous clicks
-    if (button.disabled) return;
-
-    // Disable button during processing to prevent spam clicks
-    button.disabled = true;
-    const label = buttonLabel(button);
-    const originalText = label.textContent;
-    label.textContent = 'Zpracovávám…';
-
+async function disable() {
+    if (busy) return;
+    busy = 'disabling';
+    render({ keepFocus: true, keepScroll: true });
     try {
         await disableNotifications();
+        announce('Upozornění vypnuta. Sledované rozvrhy zůstávají.');
     } catch (error) {
-        // The switch is only reported as off when the server confirmed it;
-        // otherwise re-read the real state so the UI cannot lie.
+        // Vypnuto se ukáže, jen když to server potvrdil; jinak skutečný stav ze serveru
         notify('Nepodařilo se vypnout upozornění.', error.message);
         await loadNotificationPreferences();
     } finally {
-        button.disabled = false;
-        label.textContent = originalText;
-        updateNotificationUIState();
-        updateReminderWarning();
+        busy = '';
+        if (isOpen()) render({ keepFocus: true, keepScroll: true });
+        syncChrome();
     }
 }
+
+/** Hlášení po kontrole oprávnění („Zkontrolovat znovu“ i změna v nastavení prohlížeče). */
+const RECHECK_WORD = {
+    blocked: 'Pořád blokováno. Povolte upozornění podle návodu a zkuste to znovu.',
+    on: 'Povoleno, upozornění jsou zapnutá.',
+    off: 'Povoleno. Upozornění zapnete přepínačem Posílat upozornění.',
+    elsewhere: 'Blokování je zrušené. Upozornění povolíte tlačítkem Povolit tady.',
+};
+
+/**
+ * Povoleno a na serveru zapnuto: token tohoto prohlížeče tiše zaregistrovat.
+ * Prohlížeč při odebrání oprávnění odběr ruší, takže starý token na serveru už nedoručí.
+ * @returns {Promise<string>} stav doručení potom
+ */
+async function registerIfOn(why) {
+    if (currentDeliveryStatus() !== 'on') return currentDeliveryStatus();
+    const result = await ensureTokenRegistered();
+    if (!result.ok) debug.warn(`Token not registered after ${why}:`, result.reason);
+    return currentDeliveryStatus();
+}
+
+/** „Zkontrolovat znovu“ po povolení v nastavení prohlížeče. */
+async function recheck() {
+    const status = await registerIfOn('recheck');
+    const word = RECHECK_WORD[status] || '';
+    render({ focus: status === 'blocked' ? '#notifRecheck' : status === 'off' ? '#notifMaster' : status === 'elsewhere' ? '#notifHere' : '#notifModalTitle', keepScroll: status === 'blocked' });
+    if (word) announce(word);
+}
+
+/**
+ * Oprávnění změněné v nastavení prohlížeče, panel otevřený i zavřený (Chrome pošle
+ * „change“): stav v panelu i na zvonku hned, a po povolení totéž co „Zkontrolovat
+ * znovu“, tedy token na server a hlášení. Fokus se nepřesouvá, uživatel byl jinde.
+ */
+async function onPermissionChange() {
+    syncChrome();
+    if (isOpen()) render({ keepFocus: true, keepScroll: true });
+    // Zapínání (dotaz z panelu) token ukládá samo
+    if (busy || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    const status = await registerIfOn('permission change');
+    syncChrome();
+    if (!isOpen()) return;
+    render({ keepFocus: true, keepScroll: true });
+    if (status === 'on' || status === 'off') announce(RECHECK_WORD[status]);
+}
+
+/* ── akce na kartách ───────────────────────────────────────────────────── */
+
+/**
+ * Začít sledovat rozvrh. U prvního rozvrhu se rovnou zapnou upozornění
+ * (dotaz na oprávnění musí přijít ve stejném kliknutí).
+ */
+function addTimetable(item) {
+    const key = timetableKey(item);
+    if (cardOf(key)) { goDetail(key); return; }
+    const status = currentDeliveryStatus();
+    const first = !cards().length;
+    commit(addCard(state.watchedTimetables, item), { delay: 0 });
+    view.step = 'list';
+    view.key = null;
+    view.from = null;
+    view.newKey = key;
+    // Bez await mezi kliknutím a dotazem prohlížeče (jinak by se Firefox nezeptal)
+    if (first && (status === 'off' || status === 'elsewhere')) enable();
+    render({ focus: cardSel(key), animate: true });
+    const card = withName(cardOf(key) || { ...item, key });
+    const what = card.changes ? summary(card) : '';
+    showToast({
+        title: `Sledujete: ${timetableLabel(card)}`,
+        body: what ? `Hlídáme: ${what.charAt(0).toLocaleLowerCase('cs')}${what.slice(1)}.` : '',
+        icon: 'circle-check',
+        timeout: 8000,
+        returnFocus: toastFocusBack,
+        action: {
+            label: 'Vrátit',
+            onClick: () => {
+                commit(removeCard(state.watchedTimetables, key), { delay: 0 });
+                view.newKey = null;
+                if (isOpen() && view.step === 'list') render({ focus: '#notifAdd, #notifPick' });
+                announce(`Vráceno, ${timetableLabel(card)} nesledujete.`);
+            },
+        },
+    });
+}
+
+function removeTimetable(key) {
+    const card = cardOf(key);
+    if (!card) return;
+    const removed = card.entries;
+    const at = state.watchedTimetables.indexOf(removed[0]);
+    const label = timetableLabel(withName(card));
+    commit(removeCard(state.watchedTimetables, key), { delay: 0 });
+    view.step = 'list';
+    view.key = null;
+    view.from = null;
+    render({ focus: '#notifAdd, #notifPick', animate: true });
+    showToast({
+        title: `${label} už nesledujete.`,
+        icon: 'circle-check',
+        timeout: 8000,
+        returnFocus: toastFocusBack,
+        action: {
+            label: 'Vrátit',
+            onClick: () => {
+                if (cardOf(key)) return;
+                const list = [...state.watchedTimetables];
+                list.splice(Math.max(0, Math.min(at, list.length)), 0, ...removed);
+                commit(list, { delay: 0 });
+                if (isOpen() && view.step === 'list') render({ focus: cardSel(key) });
+                announce(`Vráceno, ${label} zase sledujete.`);
+            },
+        },
+    });
+}
+
+/** Přepínače v detailu: bez překreslení celého kroku (fokus i čtečka zůstanou na místě). */
+function onDetailSwitch(input) {
+    const key = view.key;
+    const card = cardOf(key);
+    if (!card) return;
+    const opts = { allGroups: allGroupsOf(key) };
+    if (input.id === 'notifOptReminder') {
+        const others = cards().filter(o => o.key !== key && o.reminder).map(withName);
+        commit(setReminder(state.watchedTimetables, key, input.checked, opts));
+        const extra = $('notifReminderExtra');
+        const now = cardOf(key);
+        const stillOn = cards().filter(o => o.key !== key && o.reminder).map(withName);
+        if (extra && now) extra.innerHTML = reminderExtraHtml(now, stillOn);
+        if (input.checked && others.length) announce(`Připomínky se přesunuly sem z rozvrhu ${others.map(timetableLabel).join(', ')}.`);
+    } else if (input.id === 'notifOptNext') {
+        commit(setNextWeek(state.watchedTimetables, key, input.checked, opts));
+    } else {
+        const type = CHANGE_TYPES.find(t => input.id === `notifOpt-${t.key}`);
+        if (!type) return;
+        commit(setChange(state.watchedTimetables, key, type.key, input.checked, opts));
+    }
+    $('notifMixedNote')?.remove();
+}
+
+function onChip(chip) {
+    const key = view.key;
+    const card = cardOf(key);
+    const groups = card && knownGroups(card.type, card.id);
+    if (!groups || groups.state !== 'ready') return;
+    const name = chip.dataset.group;
+    const { groups: next, refused } = toggleGroup(card.groups, groups.aggregated, name);
+    const note = $('notifGroupsNote');
+    if (refused) {
+        if (note) note.hidden = false;
+        announce(note ? note.textContent : 'Aspoň jedna skupina musí zůstat.');
+        return;
+    }
+    if (note) note.hidden = true;
+    commit(setGroups(state.watchedTimetables, key, next, groups.all));
+    const box = $('notifGroups');
+    if (box) box.innerHTML = groupsHtml(cardOf(key), groups);
+    placeFocus(`.ntf-chip[data-group="${CSS.escape(name)}"]`, { keepScroll: true });
+    $('notifMixedNote')?.remove();
+}
+
+/* ── události ──────────────────────────────────────────────────────────── */
+
+function onClick(e) {
+    const t = e.target;
+    if (!(t instanceof Element)) return;
+    if (t.closest('#notifBack')) { goList(); return; }
+    if (t.closest('#notificationModalClose')) { closeNotificationModal(); return; }
+    const quick = t.closest('#notifQuick');
+    if (quick) {
+        const item = findItem(quick.dataset.type, quick.dataset.id);
+        if (item) addTimetable({ type: quick.dataset.type, id: quick.dataset.id, name: item.name });
+        return;
+    }
+    if (t.closest('#notifAdd')) { goAdd('#notifAdd'); return; }
+    if (t.closest('#notifPick')) { goAdd('#notifPick'); return; }
+    if (t.closest('#notifHere')) { enable(); return; }
+    if (t.closest('#notifRecheck')) { recheck(); return; }
+    if (t.closest('#notifRemove')) { removeTimetable(view.key); return; }
+    const card = t.closest('.ntf-card');
+    if (card) { goDetail(card.dataset.key); return; }
+    const pick = t.closest('#notifResults .sr-pick');
+    if (pick) {
+        const item = findItem(pick.dataset.type, pick.dataset.id);
+        if (item) addTimetable({ type: pick.dataset.type, id: pick.dataset.id, name: item.name });
+        return;
+    }
+    const chip = t.closest('.ntf-chip');
+    if (chip) onChip(chip);
+}
+
+function onChange(e) {
+    const t = e.target;
+    if (t.id === 'notifMaster') {
+        if (busy) { t.checked = !t.checked; return; } // aria-disabled: výsledek ještě nepřišel
+        if (t.checked) {
+            t.checked = false; // zapnuto ukáže až výsledek
+            enable();
+        } else {
+            t.checked = true;
+            disable();
+        }
+        return;
+    }
+    if (view.step === 'detail' && t.matches('.g-switch')) onDetailSwitch(t);
+}
+
+/** Esc v kroku „přidat“ nebo v detailu = zpět na seznam (na seznamu Esc panel zavře). */
+function onKeydown(e) {
+    if (e.key !== 'Escape' || view.step === 'list' || e.defaultPrevented) return;
+    e.preventDefault();
+    e.stopPropagation();
+    goList();
+}
+
+/** Gesto Zpět (Android) bez klávesy: v kroku jde zpět, ne pryč z panelu. */
+function onCancel(e) {
+    if (view.step === 'list') return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    goList();
+}
+
+/* ── zvonek a nabídka „⋯“ ──────────────────────────────────────────────── */
+
+/** Zvonek (počítač) a položka v nabídce „⋯“: stav slovem, ne jen přeškrtnutou ikonou (WCAG 1.4.1). */
+function syncChrome(status = currentDeliveryStatus()) {
+    const bell = dom.notificationBell || $('notificationBell');
+    if (bell) {
+        const word = BELL_WORD[status] || BELL_WORD.off;
+        bell.classList.toggle('disabled', status !== 'on');
+        bell.setAttribute('title', `Upozornění ${word}`);
+        bell.setAttribute('aria-label', `Upozornění (${word})`);
+    }
+    const menu = $('notifMenuText');
+    if (menu) menu.textContent = `Upozornění · ${MENU_WORD[status] || MENU_WORD.off}`;
+}
+
+export function updateNotificationBellUI() {
+    syncChrome();
+}
+
+/* ── otevření a zavření ────────────────────────────────────────────────── */
+
+export function showNotificationModal() {
+    if (!sheet()) return;
+    view.step = 'list';
+    view.key = null;
+    view.from = null;
+    view.newKey = null;
+    edits = 0;
+    if (confirmed === null) confirmed = state.watchedTimetables;
+    updateDebugSectionVisibility();
+    render();
+    openBottomSheet('notificationModal', { fullHeight: true });
+    refreshFromServer();
+}
+
+/** Čerstvé nastavení ze serveru; změny udělané mezitím v panelu mají přednost. */
+async function refreshFromServer() {
+    const seq = ++loadSeq;
+    const editsBefore = edits;
+    const data = await loadNotificationPreferences();
+    if (seq !== loadSeq) return;
+    if (data) {
+        // Změna v panelu během načítání: platí ta (odejde na server celá), ne načtený stav
+        if (edits !== editsBefore) updateState('watchedTimetables', local);
+        else confirmed = state.watchedTimetables;
+    }
+    if (isOpen()) render({ keepFocus: true, keepScroll: true });
+    loadSummaryGroups();
+}
+
+/** Zavře panel (nevyřízené uložení odejde hned). */
+export function closeNotificationModal() {
+    if (saveTimer) flush();
+    closeBottomSheet('notificationModal');
+}
+
+/* ── ladění (jen v DEBUG režimu serveru) ───────────────────────────────── */
 
 /**
  * Populate debug timetable selector
@@ -311,60 +657,21 @@ function populateDebugTimetableSelect() {
         { value: 'Actual', label: 'Aktuální' },
         { value: 'Next', label: 'Příští' }
     ];
+    const groups = [['classes', 'Třídy', 'Class'], ['teachers', 'Učitelé', 'Teacher'], ['rooms', 'Místnosti', 'Room']];
 
     let html = '<option value="">-- Vyber rozvrh --</option>';
-
-    // Add Classes
-    if (state.definitions.classes && state.definitions.classes.length > 0) {
-        html += '<optgroup label="Třídy">';
-        state.definitions.classes.forEach(item => {
+    for (const [defs, label, type] of groups) {
+        const items = state.definitions[defs] || [];
+        if (!items.length) continue;
+        html += `<optgroup label="${label}">`;
+        items.forEach(item => {
             scheduleTypes.forEach(schedule => {
-                const value = JSON.stringify({
-                    type: 'Class',
-                    id: item.id,
-                    name: item.name,
-                    scheduleType: schedule.value
-                });
+                const value = JSON.stringify({ type, id: item.id, name: item.name, scheduleType: schedule.value });
                 html += `<option value='${esc(value)}'>${esc(item.name)} - ${schedule.label}</option>`;
             });
         });
         html += '</optgroup>';
     }
-
-    // Add Teachers
-    if (state.definitions.teachers && state.definitions.teachers.length > 0) {
-        html += '<optgroup label="Učitelé">';
-        state.definitions.teachers.forEach(item => {
-            scheduleTypes.forEach(schedule => {
-                const value = JSON.stringify({
-                    type: 'Teacher',
-                    id: item.id,
-                    name: item.name,
-                    scheduleType: schedule.value
-                });
-                html += `<option value='${esc(value)}'>${esc(item.name)} - ${schedule.label}</option>`;
-            });
-        });
-        html += '</optgroup>';
-    }
-
-    // Add Rooms
-    if (state.definitions.rooms && state.definitions.rooms.length > 0) {
-        html += '<optgroup label="Místnosti">';
-        state.definitions.rooms.forEach(item => {
-            scheduleTypes.forEach(schedule => {
-                const value = JSON.stringify({
-                    type: 'Room',
-                    id: item.id,
-                    name: item.name,
-                    scheduleType: schedule.value
-                });
-                html += `<option value='${esc(value)}'>${esc(item.name)} - ${schedule.label}</option>`;
-            });
-        });
-        html += '</optgroup>';
-    }
-
     select.innerHTML = html;
 }
 
@@ -449,32 +756,32 @@ function updateDebugSectionVisibility() {
         });
 }
 
+/* ── start ─────────────────────────────────────────────────────────────── */
+
 /**
- * Initialize event listeners and load notification state
+ * Posluchače panelu a stav zvonku. Esc a gesto Zpět jsou zaregistrované
+ * dřív než obecné zavírání panelu v bottom-sheet.js (to se přidává až při
+ * prvním otevření), takže v kroku „přidat“ a v detailu vedou zpět.
  */
 export async function initNotificationButton() {
-    if (dom.notificationBell) {
-        dom.notificationBell.addEventListener('click', showNotificationModal);
+    const modal = sheet();
+    if (dom.notificationBell) dom.notificationBell.addEventListener('click', showNotificationModal);
+    if (modal && !modal._notifWired) {
+        modal._notifWired = true;
+        modal.addEventListener('click', onClick);
+        modal.addEventListener('change', onChange);
+        modal.addEventListener('keydown', onKeydown);
+        modal.addEventListener('cancel', onCancel);
     }
+    document.getElementById('debugSimulateChange')?.addEventListener('click', simulateTimetableChange);
 
-    // Navigate to preferences view when settings gear is clicked on a flat list item
-    window.addEventListener('showNotifPreferences', (e) => {
-        const { type, id, name } = e.detail;
-        showNotifPreferencesView(type, id, name);
-    });
+    // Oprávnění změněné v nastavení prohlížeče: stav v panelu i na zvonku hned, po povolení token
+    try {
+        const permission = await navigator.permissions?.query({ name: 'notifications' });
+        if (permission) permission.addEventListener('change', onPermissionChange);
+    } catch { /* Permissions API bez „notifications“ (starší Safari) */ }
 
-    // Listen for changes in watched timetables to update button state
-    window.addEventListener('watchedTimetablesChanged', () => {
-        updateEnableButtonState();
-    });
-
-    // Initialize debug simulate button
-    const debugButton = document.getElementById('debugSimulateChange');
-    if (debugButton) {
-        debugButton.addEventListener('click', simulateTimetableChange);
-    }
-
-    // Load notification preferences and update bell UI on startup
     await loadStartupNotificationPreferences();
-    updateNotificationBellUI();
+    confirmed = state.watchedTimetables;
+    syncChrome();
 }

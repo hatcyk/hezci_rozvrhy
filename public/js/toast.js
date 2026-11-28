@@ -13,6 +13,9 @@ import { makeActivatable } from './utils.js';
 
 let container = null;
 
+/** After the pointer or focus leaves a paused toast, it stays at least this long (ms). */
+const RESUME_MIN = 2000;
+
 /** Sprite icon per variant when the caller passes an emoji or nothing usable. */
 const VARIANT_ICON = { change: 'repeat-2', reminder: 'clock', info: 'info' };
 /** Emoji used by older callers → sprite icon of the same meaning. */
@@ -57,11 +60,14 @@ function ensureContainer() {
  * @param {string} [opts.body]
  * @param {string} [opts.icon]            Sprite icon name (icons.svg), e.g. 'link'; emoji of older callers are mapped
  * @param {'change'|'reminder'|'info'} [opts.variant='info']
- * @param {number} [opts.timeout=7000]    Auto-dismiss ms (0 = sticky)
+ * @param {number} [opts.timeout=7000]    Auto-dismiss ms (0 = sticky); paused while the toast has focus or the pointer
  * @param {Function} [opts.onClick]       Called when the toast body is clicked
+ * @param {{ label: string, onClick: Function }} [opts.action]  Button next to the text, e.g. „Vrátit“; closes the toast
+ * @param {() => (HTMLElement|null)} [opts.returnFocus]  Where focus goes when the toast closes while it has focus
+ *   and the element focus came from is gone (re-rendered); default: where it came from
  * @returns {HTMLElement} the toast element
  */
-export function showToast({ title, body = '', icon = '', variant = 'info', timeout = 7000, onClick } = {}) {
+export function showToast({ title, body = '', icon = '', variant = 'info', timeout = 7000, onClick, action, returnFocus } = {}) {
     const root = ensureContainer();
 
     const toast = document.createElement('div');
@@ -76,6 +82,7 @@ export function showToast({ title, body = '', icon = '', variant = 'info', timeo
             <div class="toast-title"></div>
             ${body ? '<div class="toast-body"></div>' : ''}
         </div>
+        ${action ? '<button type="button" class="g-btn g-btn--small toast-action"></button>' : ''}
         <button type="button" class="toast-close" aria-label="Zavřít oznámení"><svg class="i" aria-hidden="true"><use href="icons.svg#x"></use></svg></button>
     `;
     // Use textContent to avoid HTML injection from notification payloads.
@@ -83,9 +90,27 @@ export function showToast({ title, body = '', icon = '', variant = 'info', timeo
     if (body) toast.querySelector('.toast-body').textContent = body;
 
     let dismissed = false;
+    let timer = null;
+    let left = timeout;
+    let started = 0;
+    let origin = null; // where focus came from into the toast
+    let hovered = false;
+
+    const hasFocus = () => toast.contains(document.activeElement);
+
+    /** Focus leaves with the toast back to where it came from, not to <body> behind a dialog (WCAG 2.4.3). */
+    const giveFocusBack = () => {
+        const byId = origin && origin.id ? document.getElementById(origin.id) : null;
+        const back = [origin, byId, typeof returnFocus === 'function' ? returnFocus() : null]
+            .find(el => el && el.isConnected && !toast.contains(el));
+        if (back) back.focus();
+    };
+
     const dismiss = () => {
         if (dismissed) return;
         dismissed = true;
+        clearTimeout(timer);
+        if (hasFocus()) giveFocusBack();
         toast.classList.add('toast-leaving');
         toast.addEventListener('animationend', () => toast.remove(), { once: true });
         // Safety net if animationend doesn't fire
@@ -96,6 +121,15 @@ export function showToast({ title, body = '', icon = '', variant = 'info', timeo
         e.stopPropagation();
         dismiss();
     });
+
+    if (action) {
+        const button = toast.querySelector('.toast-action');
+        button.textContent = action.label;
+        button.addEventListener('click', (e) => {
+            e.stopPropagation();
+            try { action.onClick(); } finally { dismiss(); }
+        });
+    }
 
     if (clickable) {
         // Keyboard users can open the deep link too (Enter / Space)
@@ -108,8 +142,34 @@ export function showToast({ title, body = '', icon = '', variant = 'info', timeo
     // Trigger enter animation on next frame
     requestAnimationFrame(() => toast.classList.add('toast-in'));
 
+    // The countdown pauses while the toast has focus or the pointer (WCAG 2.2.1):
+    // someone who tabbed to „Vrátit“ or is reading it must not lose it mid-way
+    const pause = () => {
+        if (!timer) return;
+        clearTimeout(timer);
+        timer = null;
+        left -= Date.now() - started;
+    };
+    const resume = () => {
+        if (timeout <= 0 || timer || dismissed || hasFocus() || hovered) return;
+        left = Math.max(left, RESUME_MIN);
+        started = Date.now();
+        timer = setTimeout(dismiss, left);
+    };
+    toast.addEventListener('focusin', (e) => {
+        if (!toast.contains(e.relatedTarget)) origin = e.relatedTarget;
+        pause();
+    });
+    toast.addEventListener('focusout', (e) => {
+        if (!toast.contains(e.relatedTarget)) resume();
+    });
+    // Only a hovering pointer: after a tap, :hover sticks on phones and the toast would never go
+    toast.addEventListener('pointerenter', (e) => { if (e.pointerType !== 'touch') { hovered = true; pause(); } });
+    toast.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch') { hovered = false; resume(); } });
+
     if (timeout > 0) {
-        setTimeout(dismiss, timeout);
+        started = Date.now();
+        timer = setTimeout(dismiss, timeout);
     }
 
     return toast;

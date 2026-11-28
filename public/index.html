@@ -67,7 +67,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Rozvrhy">
-    <link rel="stylesheet" href="css/app.css?v=b0adc7028d">
+    <link rel="stylesheet" href="css/app.css?v=32ba3c0cf6">
 </head>
 <body>
     <!-- Animované pozadí (Nastavení → Vzhled, sky.js, base.css): vrstvy nad oblohou, bez volby nic nekreslí -->
@@ -176,13 +176,13 @@
                         <svg class="i" aria-hidden="true"><use href="icons.svg#printer"></use></svg><span>Vytisknout</span>
                     </button>
                     <button type="button" role="menuitem" class="menu-item menu-mobile" id="notifMenuBtn" aria-haspopup="dialog">
-                        <svg class="i" aria-hidden="true"><use href="icons.svg#bell"></use></svg><span>Upozornění</span>
+                        <svg class="i" aria-hidden="true"><use href="icons.svg#bell"></use></svg><span id="notifMenuText">Upozornění</span>
                     </button>
                     <button type="button" role="menuitem" class="menu-item" id="refreshBtn">
                         <svg class="i" aria-hidden="true"><use href="icons.svg#refresh-cw"></use></svg><span>Obnovit data</span>
                     </button>
                 </div>
-                <button type="button" class="g-circle sh-ctl tb-bell disabled" id="notificationBell" aria-label="Notifikace (vypnuty)" title="Notifikace vypnuty" aria-haspopup="dialog">
+                <button type="button" class="g-circle sh-ctl tb-bell disabled" id="notificationBell" aria-label="Upozornění (vypnuta)" title="Upozornění vypnuta" aria-haspopup="dialog">
                     <svg class="i bell-icon" aria-hidden="true"><use href="icons.svg#bell"></use></svg>
                     <svg class="i bell-off-icon" aria-hidden="true"><use href="icons.svg#bell-off"></use></svg>
                 </button>
@@ -456,57 +456,23 @@
         <div class="g-sheet-body" id="searchSlotSheet"></div>
     </dialog>
 
-    <!-- Upozornění (notifications-modal.js) -->
-    <dialog class="g-sheet sheet sheet--tall" id="notificationModal" aria-labelledby="notifModalTitle">
+    <!-- Upozornění (notifications-modal.js): stav doručení, sledované rozvrhy, přidání a detail rozvrhu;
+         kroky vykresluje notifications-view.js do #notifStep -->
+    <dialog class="g-sheet sheet sheet--tall notif-sheet" id="notificationModal" aria-labelledby="notifModalTitle">
         <div class="g-sheet-handle bottom-sheet-handle" aria-hidden="true"></div>
-        <div class="g-sheet-head notif-modal-header">
-            <h2 id="notifModalTitle">
-                <span class="notif-title-list">Upozornění</span>
-                <span class="notif-title-prefs" style="display:none">Nastavení</span>
-            </h2>
-            <button type="button" class="modal-close g-circle" id="notificationModalClose" aria-label="Zavřít">
-                <svg class="i notif-ico-close" aria-hidden="true"><use href="icons.svg#x"></use></svg>
-                <svg class="i notif-ico-back" aria-hidden="true"><use href="icons.svg#chevron-left"></use></svg>
+        <div class="g-sheet-head notif-head">
+            <button type="button" class="modal-close g-circle notif-back" id="notifBack" aria-label="Zpět na Upozornění" hidden>
+                <svg class="i" aria-hidden="true"><use href="icons.svg#chevron-left"></use></svg>
+            </button>
+            <h2 id="notifModalTitle" tabindex="-1">Upozornění</h2>
+            <button type="button" class="modal-close g-circle" id="notificationModalClose" aria-label="Zavřít upozornění">
+                <svg class="i" aria-hidden="true"><use href="icons.svg#x"></use></svg>
             </button>
         </div>
-        <div class="g-sheet-body" id="notifViews">
-            <!-- View 1: watched timetables -->
-            <div id="notifListView">
-                <div id="iosWarning" class="sheet-note" hidden>
-                    <svg class="i" aria-hidden="true"><use href="icons.svg#smartphone"></use></svg>
-                    <div>
-                        <strong>Na iPhonu a iPadu nejdřív přidejte aplikaci na plochu.</strong>
-                        Upozornění fungují jen z plochy: klepněte na <span class="sheet-note-key"><svg class="i" aria-hidden="true"><use href="icons.svg#share"></use></svg>Sdílet</span> a zvolte <strong>Přidat na plochu</strong>.
-                    </div>
-                </div>
+        <div class="g-sheet-body" id="notifBody">
+            <div class="notif-step" id="notifStep" data-step="list"></div>
 
-                <div id="reminderTokenWarning" class="sheet-note sheet-note--warn" hidden>
-                    <svg class="i" aria-hidden="true"><use href="icons.svg#triangle-alert"></use></svg>
-                    <div>
-                        <strong>Připomínky hodin nefungují.</strong> Máte je zapnuté, ale tento prohlížeč nemá povolená upozornění, takže vám nic nedorazí.
-                        <button type="button" id="reminderWarningEnableBtn" class="g-btn g-btn--small reminder-warning-btn">Povolit upozornění</button>
-                    </div>
-                </div>
-
-                <p class="sheet-intro">Dostanete upozornění, když hodina odpadne, když se supluje nebo když se učí v jiné učebně.</p>
-
-                <div class="notification-section" id="notificationSection">
-                    <h3 class="sheet-group-title">Sledované rozvrhy</h3>
-                    <div class="flat-timetable-list" id="flatTimetableList">
-                        <!-- Populated dynamically -->
-                    </div>
-                </div>
-
-                <div class="sheet-actions">
-                    <button type="button" id="notificationToggleEnable" class="g-btn g-btn--primary notification-toggle-btn" disabled>
-                        <svg class="i" aria-hidden="true"><use href="icons.svg#bell-ring"></use></svg><span class="btn-label">Zapnout upozornění</span>
-                    </button>
-                    <button type="button" id="notificationToggleDisable" class="g-btn notification-toggle-btn danger" hidden>
-                        <svg class="i" aria-hidden="true"><use href="icons.svg#bell-off"></use></svg><span class="btn-label">Vypnout upozornění</span>
-                    </button>
-                </div>
-                <p class="sheet-hint notif-enable-hint">Nejdřív zapněte sledování aspoň jednoho rozvrhu.</p>
-
+            <div id="notifListExtras">
                 <!-- Debug: simulate a change (only in DEBUG mode) -->
                 <div id="debugSimulateSection" class="sheet-debug" hidden>
                     <h3 class="sheet-group-title">Ladění: simulace změny</h3>
@@ -519,14 +485,8 @@
                     <p class="sheet-hint">Vytvoří testovací změnu a pošle upozornění všem zařízením.</p>
                 </div>
             </div>
-
-            <!-- View 2: per-timetable preferences (navigated to from the list); inert while hidden -->
-            <div id="notifPreferencesView" inert>
-                <div id="notifPreferencesContainer">
-                    <!-- Populated dynamically -->
-                </div>
-            </div>
         </div>
+        <p class="vh" id="notifLive" role="status" aria-live="polite"></p>
     </dialog>
 
     <!-- Nastavení (settings.js) -->
@@ -597,7 +557,7 @@
                         <svg class="i set-row-icon" aria-hidden="true"><use href="icons.svg#bell"></use></svg>
                         <span class="set-row-text">
                             <span class="set-row-title">Upozornění na změny</span>
-                            <span class="set-row-desc">Sledované rozvrhy a typy upozornění</span>
+                            <span class="set-row-desc">Sledované rozvrhy, druhy změn a připomínka před hodinou</span>
                         </span>
                         <svg class="i set-row-chev" aria-hidden="true"><use href="icons.svg#chevron-right"></use></svg>
                     </button>
@@ -703,6 +663,6 @@
         });
     </script>
 
-    <script type="module" src="js/app.js?v=065ff330ea"></script>
+    <script type="module" src="js/app.js?v=3174f0c8fb"></script>
 </body>
 </html>

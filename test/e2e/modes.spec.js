@@ -103,3 +103,57 @@ test.describe('Režimy kontrastu', () => {
     expect(ratio(text, bg)).toBeGreaterThanOrEqual(4.5);
   });
 });
+
+test.describe('Režimy: panel Upozornění', () => {
+  const entry = (scheduleType, groupFilters) => ({ type: 'Class', id: 'C2A', name: '2.A', scheduleType, groupFilters, notificationTypes: { changes: { lesson_removed: true }, reminders: { next_lesson_room: true } } });
+
+  async function openDetail(page, app, isMobile, opts = {}) {
+    await page.route('**/api/fcm/preferences/*', (route) => route.fulfill({ json: { watchedTimetables: [entry('Actual', ['1.sk']), entry('Next', ['1.sk'])], notificationsEnabled: true, hasTokens: true } }));
+    await page.route('**/api/groups/*', (route) => route.fulfill({ json: { groups: ['1.sk', '2.sk'] } }));
+    await app.open('/', { push: { permission: 'granted' }, reducedMotion: 'reduce', ...opts });
+    await app.timetableReady();
+    if (isMobile) { await page.click('#moreBtn'); await page.click('#notifMenuBtn'); } else await page.click('#notificationBell');
+    const panel = page.locator('#notificationModal');
+    // najít a změřit v jednom kroku: panel se po načtení ze serveru překreslí a
+    // odpojený prvek by vrátil prázdný styl
+    const status = await panel.evaluate((el) => getComputedStyle(el.querySelector('.ntf-status')).borderTopStyle);
+    await panel.getByRole('button', { name: /^Třída 2\.A / }).click();
+    await expect(panel.locator('.ntf-chip').first()).toBeVisible();
+    return { panel, status };
+  }
+
+  test('vysoký kontrast Windows (forced-colors): vybraný čip skupiny Highlight, nevybraný se liší; stav a ukázka mají rámeček', async ({ page, app, isMobile }) => {
+    await page.emulateMedia({ forcedColors: 'active' });
+    const { panel, status } = await openDetail(page, app, isMobile);
+    expect(status, 'stavová karta má rámeček').toBe('solid');
+    const chip = (name) => panel.getByRole('button', { name }).evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { pressed: el.getAttribute('aria-pressed'), bg: cs.backgroundColor, color: cs.color, adjust: cs.forcedColorAdjust };
+    });
+    const highlight = await page.evaluate(() => { const i = document.createElement('i'); i.style.color = 'Highlight'; document.body.appendChild(i); const c = getComputedStyle(i).color; i.remove(); return c; });
+    const on = await chip('1. skupina');
+    const off = await chip('2. skupina');
+    expect(on.pressed).toBe('true');
+    expect(on.adjust).toBe('none');
+    expect(on.bg).toBe(highlight);
+    expect(ratio(parse(on.color), parse(on.bg))).toBeGreaterThanOrEqual(4.5);
+    expect(off.bg, 'nevybraný čip nevypadá jako vybraný').not.toBe(highlight);
+    expect(await panel.evaluate((el) => getComputedStyle(el.querySelector('.ntf-preview')).borderTopStyle)).toBe('solid');
+  });
+
+  test('omezená průhlednost: panel je plná plocha bez rozmazání, bílý text na čipu skupiny ≥ 4,5 : 1', async ({ page, app, isMobile }) => {
+    const { panel } = await openDetail(page, app, isMobile, { storage: { transparency: 'reduced' }, theme: 'light' });
+    await expect(page.locator('html')).toHaveAttribute('data-transparency', 'reduced');
+    const s = await panel.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      const chip = getComputedStyle(el.querySelector('.ntf-chip[aria-pressed="false"]'));
+      return { bg: cs.backgroundColor, blur: cs.backdropFilter || cs.webkitBackdropFilter, chipBg: chip.backgroundColor, chipColor: chip.color };
+    });
+    expect(parse(s.bg)[3], `pozadí panelu ${s.bg}`).toBe(1);
+    expect(s.blur).toBe('none');
+    const sheet = parse(s.bg);
+    const chip = parse(s.chipBg);
+    const chipOnSheet = [0, 1, 2].map(i => chip[3] * chip[i] + (1 - chip[3]) * sheet[i]);
+    expect(ratio(parse(s.chipColor), chipOnSheet)).toBeGreaterThanOrEqual(4.5);
+  });
+});

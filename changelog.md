@@ -21,6 +21,7 @@ Firestore se nemění.
 - **Rozvržení:** na mobilu den (výchozí), seznam a karty, na počítači týden a den. Uložené „agenda“ a „denní zobrazení“ se samy převedou na den.
 - Stav hodiny (suplování, jiná učebna, odpadá, akce, přidaná hodina) je všude ikona a slovo; „jiná učebna“ má stejný název v rozvrhu, Změnách i kiosku.
 - **Detail hodiny** je na mobilu spodní panel, na počítači bublina u bloku.
+- **Panel Upozornění** znovu: nahoře stav doručení slovem i ikonou s návodem přesně pro daný problém (blokováno v prohlížeči, iPhone bez plochy), sledované rozvrhy jako karty se shrnutím, „Přidat rozvrh“ přes stejné hledání jako „Vybrat rozvrh“ a „Sledovat třídu 2.A“ pro otevřený rozvrh. V detailu rozvrhu jeden přepínač na druh změny pro oba týdny, „Připomenout 5 minut předem“ s ukázkou zprávy, skupiny jako čipy (všechny = i nově přidané) a „Hlídat i příští týden“. Panel říká, že upozornění chodí jen do jednoho zařízení. Rychlé přepínání se ukládá jedním zápisem. API ani tvar uložených dat se nemění.
 - **Kiosk** má vždy noční oblohu bez skla, písmo podle výšky obrazovky (720p–4K), stránkuje bez animace a nedělí řádky; místo technické chyby Wake Lock říká, že je potřeba vypnout úsporný režim televize.
 - **Tisk:** bílý papír, černý text, stav ikonou a slovem. **Administrace** ve stejných barvách.
 - Manifest: barva motivu `#050A1A` a nové snímky obrazovky.

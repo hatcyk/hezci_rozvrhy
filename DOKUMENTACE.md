@@ -104,9 +104,9 @@ Vercelu by ho po odeslání odpovědi platforma zmrazila, proto tam bez
   kteří daný rozvrh sledují (index `watchedKeys`) → filtr podle typu změny a
   skupin → **jen datová** zpráva FCM (`fitFcmDataPayload` ji udrží pod limitem
   4 KB). Neplatné tokeny se odstraní; `messaging/invalid-argument` token nemaže.
-  Přepínače: `type_change` a `lesson_restored` patří pod „Odpadlé hodiny“;
-  `lesson_replaced` projde, je-li zapnuté „Suplování“, „Odpadlé hodiny“ nebo
-  „Změna předmětu“. Dokument se před odesláním zabere v transakci
+  Přepínače: `type_change` a `lesson_restored` patří pod „Odpadá“
+  (`lesson_removed`); `lesson_replaced` projde, je-li zapnuté „Suplování“,
+  „Odpadá“ nebo „Jiný předmět“ (`subject_change`). Dokument se před odesláním zabere v transakci
   (`sent: false → true`), po odeslání dostane `sentToUsers`/`sentToDevices`
   (0, když rozvrh nikdo nesleduje). Zprávy mají `Urgency: high` a TTL 3 dny.
 - **Upomínky před hodinou** (`backend/lesson-reminder.js`; `scripts/send-lesson-reminders.js`
@@ -117,6 +117,20 @@ Vercelu by ho po odeslání odpovědi platforma zmrazila, proto tam bez
   zapnutou připomínkou, třída má přednost. TTL zprávy končí dvě minuty po
   začátku hodiny. HTTP varianta odpoví nejpozději po
   `REMINDER_HTTP_BUDGET_MS` (25 s): 200 s výsledkem, jinak 202.
+- **Panel Upozornění** (`public/js/notifications-modal.js`, šablony
+  `notifications-view.js`, data `notifications-model.js`): nahoře stav doručení
+  slovem i ikonou (zapnuto, vypnuto, blokováno prohlížečem s návodem pro dané
+  zařízení, iPhone bez plochy, zapnuto bez oprávnění v tomto prohlížeči), pod ním
+  karta na každý sledovaný rozvrh. „Přidat rozvrh“ používá stejné hledání jako
+  „Vybrat rozvrh“ (`createTimetableSearch` v `dropdown.js`). Tvar
+  `watchedTimetables` ani API se nemění: karta je souhrn záznamů `Actual` a
+  `Next` (případně `Permanent`), každá změna na kartě se zapíše do všech jejích
+  týdnů. Připomínka je jeden přepínač, který zapíše všechny tři klíče
+  `next_lesson_*` jen do `Actual`; zapnutím u jednoho rozvrhu se u ostatních
+  vypne (za hodinu stejně přijde jen jedna). Všechny skupiny = `groupFilters: []`.
+  Starší data se převádějí až při první změně karty. Změny se na server posílají
+  po 400 ms, rychlé přepínání je jeden zápis; když server zápis odmítne, panel
+  se vrátí k uloženému stavu a toast řekne proč.
 - **Service worker** (`public/firebase-messaging-sw.js`) zobrazí notifikaci se
   značkou `change_<typ>_<id>_<týden>`; na Apple (Web Push přes `*.push.apple.com`)
   zobrazí každý push sám, jinak by WebKit odběr zrušil.
