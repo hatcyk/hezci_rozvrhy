@@ -137,6 +137,11 @@
       --solid: light-dark(#1D4A85, #18213D);
       --solid-strong: light-dark(#173E72, #1E2847);
 
+      /* aktivní položka navigace (spodní lišta, boční panel): v noci modrá pilulka s bílým písmem a ikonou,
+         ráno bílá s tmavým písmem jako dřív; segmentové přepínače zůstávají bílé (--tx) */
+      --nav-on: light-dark(#FFFFFF, #1051D2);
+      --nav-on-ink: light-dark(#1A2340, #FFFFFF);
+
       /* blok hodiny: plný, aby jím neprosvítaly čáry časové osy */
       --blk: light-dark(#44669A, #3C4766);
       /* najetí myší na blok: ráno ztmavit (světlejší podklad by tlumený text a korál stáhl pod hranici),
@@ -155,6 +160,7 @@
       --sheet: rgb(18 26 56 / .88);
       --veil: rgb(60 85 210 / .25); --veil-strong: rgb(110 130 255 / .12);
       --solid: #18213D; --solid-strong: #1E2847; --blk: #3C4766; --blk-hover: #434F70;
+      --nav-on: #1051D2; --nav-on-ink: #FFFFFF;
     }
     :root:where([data-theme="light"]:not([data-kiosk])), .set-theme-sky--light, .set-theme-sky--system::before {
       --sky-1: #14407D; --sky-2: #255A9F; --sky-3: #3769AA; --glow: rgb(255 200 120 / .22); --wave: #205EB8;
@@ -162,6 +168,7 @@
       --sheet: rgb(18 52 104 / .86);
       --veil: rgb(0 55 200 / .38); --veil-strong: rgb(0 40 150 / .38);
       --solid: #1D4A85; --solid-strong: #173E72; --blk: #44669A; --blk-hover: #3D5D8F;
+      --nav-on: #FFFFFF; --nav-on-ink: #1A2340;
     }
     /* omezená průhlednost a zvýšený kontrast v náhledu oblohy: rámeček vybraného náhledu (--sheet) jako s light-dark() */
     :root[data-transparency="reduced"] :is(.set-theme-sky--light, .set-theme-sky--dark) { --sheet: var(--solid-strong); }

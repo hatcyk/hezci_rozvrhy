@@ -120,8 +120,29 @@ for (const mode of ['light', 'dark']) {
             assert.ok(r >= 3, `${name}: ${r.toFixed(2)} : 1`);
         }
     });
+    // Aktivní položka navigace (spodní lišta na mobilu, boční panel na počítači). V tmavém motivu je to
+    // modrá pilulka #1051D2 s bílým textem a ikonou; ve světlém bílá plocha s tmavým písmem jako dřív.
+    test(`${mode}: aktivní položka navigace, text a ikona na --nav-on ≥ 4,5`, () => {
+        const r = ratio(t('nav-on-ink').c, t('nav-on').c);
+        assert.ok(r >= 4.5, `${r.toFixed(2)} : 1`);
+    });
+    // rámeček fokusu (outline-offset 2 px) leží vně položky, na skle lišty; v noci i přes modrou pilulku
+    test(`${mode}: zlatý fokus z klávesnice u aktivní položky navigace ≥ 3`, () => {
+        assert.ok(ratio(t('now').c, surfaces['plovoucí sklo nad oblohou']) >= 3);
+        if (mode === 'dark') assert.ok(ratio(t('now').c, t('nav-on').c) >= 3, `${ratio(t('now').c, t('nav-on').c).toFixed(2)} : 1`);
+    });
     test(`${mode}: zlatý fokus proti závoji i bloku ≥ 3`, () => {
         assert.ok(ratio(t('now').c, surfaces['závoj']) >= 3);
         assert.ok(ratio(t('now').c, t('blk').c) >= 3);
     });
 }
+
+// Aktivní položka navigace a segmentové přepínače používají různé plochy: navigace --nav-on, přepínače
+// (Stálý/Aktuální/Příští, Den/Týden, rychlé dny) zůstávají bílé (--tx). Hlídá to CSS, ne jen tokeny.
+test('aktivní položka navigace v shell.css čte --nav-on, segmenty zůstávají na --tx', () => {
+    const shell = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'g', 'shell.css'), 'utf8');
+    assert.match(shell, /\.view-nav a\[aria-current\] \{ background: var\(--nav-on\); color: var\(--nav-on-ink\); \}/);
+    assert.match(shell, /\.side-item\[aria-current\] \{ background: var\(--nav-on\); color: var\(--nav-on-ink\);/);
+    const base = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'g', 'base.css'), 'utf8');
+    assert.match(base, /\.g-chip\[aria-pressed="true"\] \{ background: var\(--tx\); color: var\(--now-ink\); \}/);
+});
