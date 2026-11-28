@@ -200,7 +200,7 @@
   }
   .ev-l2 .g-st { font-size: inherit; font-weight: 500; flex: none; }
   .ev-g { font-weight: 600; color: var(--tx); flex: none; }
-  .ev-w { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .ev-w { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--tx-teacher); }
   .ev-l3 { font-size: var(--fs-caption); color: var(--tx-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tl .ev-l3 { display: none; }
   .ev.is-split { padding-right: 8px; }

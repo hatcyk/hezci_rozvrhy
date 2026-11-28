@@ -50,6 +50,8 @@
     /* text */
     --tx: #FFFFFF;
     --tx-2: rgb(255 255 255 / .88);
+    /* vyučující na kartě hodiny: o stupeň tlumenější než --tx-2, jako v referenci (řádek na #304C7F ≈ (208, 221, 238)) */
+    --tx-teacher: rgb(255 255 255 / .82);
 
     /* akcenty: barevné jsou jen ikony, proužky a body, slova zůstávají bílá */
     --now: #FFD25E;      /* teď, dnešek */
@@ -175,6 +177,8 @@
          štítek „odpadá“ na fialové má světlejší odstín (4,37 : 1 by nestačilo, 5,08 : 1 ano) */
       --blk-off: light-dark(transparent, #56466E);
       --blk-off-hover: light-dark(rgb(255 255 255 / .06), #62527B);
+      /* vyučující na bloku: ráno o něco průhlednější, aby na světlejším #44669A zůstal nad 4,5 : 1 (4,51 : 1 by byl hranice) */
+      --tx-teacher: light-dark(rgb(255 255 255 / .84), rgb(255 255 255 / .82));
       --off-line: light-dark(var(--cancel-line), transparent);
       --cancel-off: light-dark(#FFA394, #FFB8AB);
       /* týdenní mřížka (počítač): hlavička je plná tmavá plocha, čáry jsou světlejší než hlavička;
@@ -211,6 +215,7 @@
       --wk-head: #091E48; --wk-line: rgb(27 50 100 / .5);
       --ctl: #15274B; --ctl-hover: #1C3265; --hour: #304C7F; --hour-hover: #3B5B92; --hour-now: #162E5C; --hour-now-ring: var(--now); --now-card: #162E5C;
       --blk-off: #56466E; --blk-off-hover: #62527B; --off-line: transparent; --cancel-off: #FFB8AB;
+      --tx-teacher: rgb(255 255 255 / .82);
     }
     :root:where([data-theme="light"]:not([data-kiosk])), .set-theme-sky--light, .set-theme-sky--system::before {
       --sky-1: #14407D; --sky-2: #255A9F; --sky-3: #3769AA; --glow: rgb(255 200 120 / .22); --sky-glow: transparent;
@@ -223,6 +228,7 @@
       --wk-head: transparent; --wk-line: rgb(255 255 255 / .16);
       --ctl: rgb(255 255 255 / .14); --ctl-hover: rgb(255 255 255 / .20); --hour: transparent; --hour-hover: rgb(255 255 255 / .06); --hour-now: rgb(255 255 255 / .14); --hour-now-ring: transparent; --now-card: rgb(255 255 255 / .14);
       --blk-off: transparent; --blk-off-hover: rgb(255 255 255 / .06); --off-line: var(--cancel-line); --cancel-off: #FFA394;
+      --tx-teacher: rgb(255 255 255 / .84);
     }
     /* omezená průhlednost a zvýšený kontrast v náhledu oblohy: rámeček vybraného náhledu (--sheet) jako s light-dark() */
     :root[data-transparency="reduced"] :is(.set-theme-sky--light, .set-theme-sky--dark) { --sheet: var(--solid-strong); }
@@ -251,7 +257,7 @@
       --glass: var(--solid); --glass-strong: var(--solid-strong); --glass-float: var(--solid); --glass-blur: none;
       --veil: var(--solid); --veil-strong: var(--solid-strong); --sheet: var(--solid-strong);
     }
-    :root { --tx-2: var(--tx); --rim: rgb(255 255 255 / .45); --hair: rgb(255 255 255 / .32); }
+    :root { --tx-2: var(--tx); --tx-teacher: var(--tx); --rim: rgb(255 255 255 / .45); --hair: rgb(255 255 255 / .32); }
   }
   @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     :root { --glass: var(--solid); --glass-strong: var(--solid-strong); --glass-float: var(--solid); --sheet: var(--solid-strong); }
