@@ -60,3 +60,22 @@ test.describe('Karta „teď“ v bočním panelu (tmavý motiv)', () => {
         expect(bg).not.toBe('rgb(22, 46, 92)');
     });
 });
+
+test.describe('Karta „teď“ v Přehledu na telefonu (ZADANI-kolo2, úkol 6)', () => {
+    test('telefon: číslo místnosti v Přehledu tučné (600–700) a asi o třetinu menší než 96 px', async ({ page, app, isMobile }) => {
+        test.skip(!isMobile, 'jen telefonní projekt');
+        await app.open('/', { theme: 'dark' });
+        await app.timetableReady();
+        const big = page.locator('#overview .ov-big').first();
+        await expect(big).toBeVisible();
+        const s = await big.evaluate((el) => {
+            const cs = getComputedStyle(el);
+            return { size: parseFloat(cs.fontSize), weight: Number(cs.fontWeight) };
+        });
+        expect(s.weight, `font-weight ${s.weight}`).toBeGreaterThanOrEqual(600);
+        expect(s.weight, `font-weight ${s.weight}`).toBeLessThanOrEqual(700);
+        // 96 px dříve (6rem), o třetinu menší = 64 px; na úzkém telefonu se vejde i při 17 vw
+        expect(s.size, `font-size ${s.size}px`).toBeGreaterThanOrEqual(56);
+        expect(s.size, `font-size ${s.size}px`).toBeLessThanOrEqual(68);
+    });
+});

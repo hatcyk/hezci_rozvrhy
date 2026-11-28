@@ -31,13 +31,14 @@
   /* velký nadpis roste s písmem, ale na úzkém telefonu jen tak, aby se slovo nezlomilo uprostřed */
   .ov-subj { margin-top: 4px; font-size: min(1.875rem, 13vw); font-weight: 400; letter-spacing: .01em; line-height: 1.15; }
   .ov-bigline { margin: 2px 0 4px; }
+  /* číslo místnosti v hrdinovi: tučné a asi o třetinu menší než dřív (jako karta „teď“ na počítači, ZADANI-kolo2 úkol 3) */
   .ov-big {
-    display: block; font-size: min(var(--fs-hero), 26vw); font-weight: 200; line-height: 1.04;
+    display: block; font-size: min(4rem, 17vw); font-weight: 600; line-height: 1.04;
     letter-spacing: -.03em;
   }
   .ov-big--split { display: flex; justify-content: center; gap: 28px; }
   .ov-big--split > span { display: grid; justify-items: center; }
-  .ov-big--split .ov-big-room { font-size: min(4.25rem, 18vw); font-weight: 200; line-height: 1.04; letter-spacing: -.02em; }
+  .ov-big--split .ov-big-room { font-size: min(2.875rem, 12vw); font-weight: 600; line-height: 1.04; letter-spacing: -.02em; }
   .ov-big--split small { font-size: var(--fs-body); font-weight: 600; letter-spacing: 0; }
   .ov-left { font-size: var(--fs-title3); font-weight: 600; }
   .ov-next { margin-top: 2px; font-size: var(--fs-em); font-weight: 500; color: var(--tx-2); max-width: 30ch; }
