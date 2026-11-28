@@ -96,3 +96,11 @@ test('týden: hlavička a čáry čtou nové tokeny (ne --hair ani --veil)', () 
     const dh = weekCss.match(/\.wg-dh\s*\{[^}]*\}/);
     assert.ok(dh && /border-left:\s*1px solid var\(--wk-line\)/.test(dh[0]), '.wg-dh bez var(--wk-line)');
 });
+
+// mobil: štítek skupiny ve Změnách (1.A, 2.B …) je tmavé sklo ovládání, ne bílý závoj (šedavá plocha na modré kartě)
+test('tmavý motiv: štítek skupiny ve Změnách čte token ovládání (#15274B), ne bílý závoj --chip', () => {
+    const viewsCss = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'g', 'views.css'), 'utf8');
+    const group = viewsCss.match(/\.chg-group\s*\{[^}]*\}/);
+    assert.ok(group && /background:\s*var\(--ctl\)/.test(group[0]), '.chg-group bez var(--ctl)');
+    near(dark('ctl').c, '15274B');
+});
