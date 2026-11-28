@@ -121,7 +121,10 @@
       --sky-1: light-dark(#14407D, #02133B);
       --sky-2: light-dark(#255A9F, #031A50);
       --sky-3: light-dark(#3769AA, #031A50);   /* ráno ztmaveno z #3A6EAF: tlumený text přímo na obloze 4,74 : 1 */
-      --glow: light-dark(rgb(255 200 120 / .22), rgb(150 165 255 / .12));
+      --glow: light-dark(rgb(255 200 120 / .22), transparent);
+      /* jemná záře nahoře uprostřed (tmavý motiv; reference reference-pocitac-tyden.png: #031846 proti levému
+         okraji #041336, vpravo nahoře tmavší #031331). Ráno nic (průhledná), test/e2e/sky-glow.spec.js */
+      --sky-glow: light-dark(transparent, rgb(150 165 255 / .05));
       /* svítivá vlna vlevo dole (ve tmavém motivu statická, base.css --arc-layers; test/g-wave.test.js):
          tělo #1161F8 a podklad #104FC4 jako na referenci; průhlednost řídí jednotlivé přechody v --arc-layers.
          Ráno je vlna průhledná. */
@@ -198,7 +201,7 @@
      omezená průhlednost a náhrada skla níže vyhrály pořadím jako v prohlížeči s light-dark(). */
   @supports not (color: light-dark(#000, #fff)) {
     :root, .set-theme-sky--dark, .set-theme-sky--system::after {
-      --sky-1: #02133B; --sky-2: #031A50; --sky-3: #031A50; --glow: rgb(150 165 255 / .12);
+      --sky-1: #02133B; --sky-2: #031A50; --sky-3: #031A50; --glow: transparent; --sky-glow: rgb(150 165 255 / .05);
       --arc: rgb(17 97 248); --arc-core: rgb(16 79 196); --arc-crest: rgb(27 120 253); --arc-tail: rgb(3 59 185); --wave: transparent; --wave-crest: transparent;
       --glass: rgb(6 43 106 / .5); --glass-strong: rgb(255 255 255 / .10); --glass-float: rgb(32 53 113 / .80);
       --sheet: rgb(4 22 66 / .9);
@@ -210,7 +213,7 @@
       --blk-off: #56466E; --blk-off-hover: #62527B; --off-line: transparent; --cancel-off: #FFB8AB;
     }
     :root:where([data-theme="light"]:not([data-kiosk])), .set-theme-sky--light, .set-theme-sky--system::before {
-      --sky-1: #14407D; --sky-2: #255A9F; --sky-3: #3769AA; --glow: rgb(255 200 120 / .22);
+      --sky-1: #14407D; --sky-2: #255A9F; --sky-3: #3769AA; --glow: rgb(255 200 120 / .22); --sky-glow: transparent;
       --arc: transparent; --arc-core: transparent; --arc-crest: transparent; --arc-tail: transparent; --wave: #205EB8; --wave-crest: #14407D;
       --glass: rgb(8 24 60 / .26); --glass-strong: rgb(8 24 60 / .36); --glass-float: rgb(18 82 172 / .88);
       --sheet: rgb(18 52 104 / .86);

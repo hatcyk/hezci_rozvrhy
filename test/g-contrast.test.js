@@ -11,6 +11,7 @@ const root = css.slice(css.indexOf(':root {'), css.indexOf('@media (prefers-redu
 
 function parseColor(s) {
     s = s.trim();
+    if (s === 'transparent') return { c: [0, 0, 0], a: 0 };
     let m = s.match(/^#([0-9a-f]{6})$/i);
     if (m) return { c: [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)), a: 1 };
     m = s.match(/^rgb\(\s*(\d+)\s+(\d+)\s+(\d+)\s*(?:\/\s*([\d.]+))?\s*\)$/);
@@ -41,7 +42,8 @@ const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) +
 for (const mode of ['light', 'dark']) {
     const t = (n) => token(n, mode);
     const sky3 = t('sky-3').c, sky2 = t('sky-2').c;
-    const glowTop = over(t('glow'), t('sky-1').c);
+    // záře nahoře: jemná záře uprostřed (--sky-glow, tmavý motiv) položená na --glow a --sky-1
+    const glowTop = over(t('sky-glow'), over(t('glow'), t('sky-1').c));
     const white = [255, 255, 255];
     const tx2 = (bg) => over(t('tx-2'), bg);
     // vlna: ve tmavém motivu jsou na sobě položené pásy (--arc-layers, 12 kusů, každý s průhledností --arc);
