@@ -218,10 +218,12 @@ test.describe('Animované pozadí nezhorší kontrast', () => {
    * největší průměrná změna jasu proti statické obloze (podíl jejího nejsvětlejšího místa): animace
    * musí oblohu opravdu měnit, jinak by test prošel i bez ní.
    */
-  async function staticAndAnimated(page, rect, step) {
+  async function staticAndAnimated(page, rect, step, brightShare = 1) {
     await page.evaluate(() => document.documentElement.removeAttribute('data-background'));
     const stillPx = (await pixels(page, rect, step)).map(lum);
     const still = Math.max(...stillPx);
+    // jen nejjasnější podíl plochy (vlna je úzký pás; průměr přes celou plochu by její pohyb přehlušil)
+    const idx = stillPx.map((l, i) => i).sort((a, b) => stillPx[b] - stillPx[a]).slice(0, Math.max(1, Math.round(stillPx.length * brightShare)));
     await page.evaluate(() => document.documentElement.setAttribute('data-background', 'animated'));
     expect((await skyAnimations(page)).map(a => a.name).sort(), 'animace oblohy běží').toEqual(['g-sky-horizon', 'g-sky-wave']);
     let moving = 0;
@@ -230,7 +232,7 @@ test.describe('Animované pozadí nezhorší kontrast', () => {
       await seek(page, f);
       const px = (await pixels(page, rect, step)).map(lum);
       moving = Math.max(moving, ...px);
-      changed = Math.max(changed, px.reduce((s, l, i) => s + Math.abs(l - stillPx[i]), 0) / px.length / still);
+      changed = Math.max(changed, idx.reduce((s, i) => s + Math.abs(px[i] - stillPx[i]), 0) / idx.length / still);
     }
     return { still, moving, changed };
   }
@@ -248,8 +250,13 @@ test.describe('Animované pozadí nezhorší kontrast', () => {
       const hideAll = await page.addStyleTag({ content: '.app-container, .toast-container { visibility: hidden !important; }' });
       const sky = await staticAndAnimated(page, { x: 0, y: 0, width: view.width, height: view.height }, 16);
       expect(sky.moving, `obloha: ${sky.moving.toFixed(4)} proti ${sky.still.toFixed(4)}`).toBeLessThanOrEqual(limit(sky.still));
-      // a přitom je pohyb vidět: průměrná změna jasu aspoň 1,5 % (naměřeno 2–10 % podle motivu a fáze)
-      expect(sky.changed, 'animace oblohu viditelně mění').toBeGreaterThanOrEqual(0.015);
+      // a přitom je pohyb vidět: průměrná změna jasu aspoň 0,15 % celé plochy (horizont; vlna je úzký pás a měří se zvlášť)
+      // a její pohyb se měří zvlášť níže; průměr přes celou plochu by ji přehlušil
+      expect(sky.changed, 'animace oblohu viditelně mění').toBeGreaterThanOrEqual(0.0015);
+      // vlna vlevo dole: v jejím pásu se barva mění výrazně (průhlednost a posun v kroku 1/16 cyklu)
+      // tmavá vlna je úzký světlý pás: měří se jen nejjasnější podíl plochy; světlá vlna je širší modrá plocha (celá)
+      const wave = await staticAndAnimated(page, { x: 0, y: view.height - 130, width: 260, height: 130 }, 4, theme === 'dark' ? 0.05 : 1);
+      expect(wave.changed, 'vlna se pohybuje').toBeGreaterThanOrEqual(0.02);
       await hideAll.evaluate(el => el.remove());
 
       // 2) sklo navigace (rozostření se sytostí 170 %) nad oblohou: obsah a vše na skle schované

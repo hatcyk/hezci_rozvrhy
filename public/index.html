@@ -15,12 +15,12 @@
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#14407D">
     <script>
         // Apply the theme before the first paint (no flash of the wrong theme).
-        // First visit follows the system setting (prefers-color-scheme).
+        // Default is dark; the system setting (prefers-color-scheme) applies only when the user chose Systém.
         (function () {
             try {
                 var saved = localStorage.getItem('theme');
                 var theme = saved === 'light' || saved === 'dark' ? saved
-                    : (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+                    : (saved === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
                 document.documentElement.setAttribute('data-theme', theme);
                 // Omezit průhlednost (nastavení): 'reduced' / 'normal' / nic = podle systému
                 var tr = localStorage.getItem('transparency');
@@ -67,7 +67,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Rozvrhy">
-    <link rel="stylesheet" href="css/app.css?v=32ba3c0cf6">
+    <link rel="stylesheet" href="css/app.css?v=577b415a9d">
 </head>
 <body>
     <!-- Animované pozadí (Nastavení → Vzhled, sky.js, base.css): vrstvy nad oblohou, bez volby nic nekreslí -->
@@ -663,6 +663,6 @@
         });
     </script>
 
-    <script type="module" src="js/app.js?v=3174f0c8fb"></script>
+    <script type="module" src="js/app.js?v=d954a3d25f"></script>
 </body>
 </html>

@@ -46,6 +46,11 @@ async function padPoint(locator) {
   const r = await locator.boundingBox();
   return [r.x + 5, r.y + r.height / 2];
 }
+/** Bod uvnitř vnitřního obrysu (2 px od kraje) aktivní položky navigace. */
+async function ringPoint(locator) {
+  const r = await locator.boundingBox();
+  return [r.x + 1, r.y + r.height / 2];
+}
 
 test.describe('Plovoucí sklo nad bílým obsahem', () => {
   test.skip(({ isMobile }) => !isMobile, 'spodní lišta a kulaté hledání jsou jen na mobilu');
@@ -90,13 +95,16 @@ test.describe('Vybraný stav je vidět (≥ 3 : 1 proti nevybranému)', () => {
       await app.openDay(isMobile);
       await page.addStyleTag({ content: HIDE_TEXT });
       await page.mouse.move(1, 1);
+      // Tmavý motiv: aktivní položka navigace je modrá pilulka #1051D2, která se od skla liší jen ~1,9 : 1.
+      // Vybranost nese bílý vnitřní obrys (--nav-on-ring), proto se u ní měří obrys, ne výplň.
+      const navOn = theme === 'dark' ? ringPoint : padPoint;
       const pairs = [
-        ['Stálý / Aktuální / Příští', '#ttControls .tt-sched > [aria-pressed="true"]', '#ttControls .tt-sched > [aria-pressed="false"]'],
-        [isMobile ? 'spodní lišta' : 'postranní panel', '#viewNav a[aria-current]', '#viewNav a:not([aria-current])'],
+        ['Stálý / Aktuální / Příští', '#ttControls .tt-sched > [aria-pressed="true"]', '#ttControls .tt-sched > [aria-pressed="false"]', padPoint],
+        [isMobile ? 'spodní lišta' : 'postranní panel', '#viewNav a[aria-current]', '#viewNav a:not([aria-current])', navOn],
       ];
-      if (!isMobile) pairs.push(['Den / Týden', '#layoutSeg > [aria-pressed="true"]', '#layoutSeg > [aria-pressed="false"]']);
-      for (const [name, on, off] of pairs) {
-        const [a, b] = await pixels(page, [await padPoint(page.locator(on).first()), await padPoint(page.locator(off).first())]);
+      if (!isMobile) pairs.push(['Den / Týden', '#layoutSeg > [aria-pressed="true"]', '#layoutSeg > [aria-pressed="false"]', padPoint]);
+      for (const [name, on, off, onPoint] of pairs) {
+        const [a, b] = await pixels(page, [await onPoint(page.locator(on).first()), await padPoint(page.locator(off).first())]);
         expect(ratio(a, b), `${name}: vybraný ${a} proti nevybranému ${b}`).toBeGreaterThanOrEqual(3);
       }
     });

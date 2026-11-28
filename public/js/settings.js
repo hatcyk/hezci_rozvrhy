@@ -1,6 +1,6 @@
 /**
  * Nastavení (#settingsModal, a g-sheet <dialog>): grouped lists like iOS.
- *  - Vzhled: Systém / Světlý / Tmavý (theme.js setThemeMode) and the
+ *  - Vzhled: Systém / Světlý / Tmavý (theme.js setThemeMode; výchozí je Tmavý) and the
  *    "Omezit průhlednost" switch (localStorage 'transparency', <html data-transparency>;
  *    index.html applies it before the first paint, tokens.css does the rest) and the
  *    "Animované pozadí" switch (sky.js: localStorage 'background', <html data-background>;

@@ -58,19 +58,20 @@ const test = base.extend({
       /**
        * Otevře aplikaci se syntetickými daty.
        * @param {string} [url]
-       * @param {{ time?: string|null, theme?: 'dark'|'light', layout?: string, selected?: string,
+       * @param {{ time?: string|null, theme?: 'dark'|'light'|null, system?: 'dark'|'light', layout?: string, selected?: string,
        *   docs?: Record<string, object|null>, storage?: Record<string,string>, offline?: boolean,
        *   reducedMotion?: 'reduce'|'no-preference', status?: object, denied?: string[], stalled?: string[],
        *   slow?: Record<string, number|'hang'>, requireSignIn?: boolean,
        *   push?: { permission?: 'default'|'granted'|'denied', answer?: 'default'|'granted'|'denied', events?: boolean } }} [opts]  (support/fake-firebase.js)
        */
       async open(url = '/', opts = {}) {
-        const { time = NOW, theme = 'dark', layout, selected = 'Class:C2A', docs = {}, storage = {}, offline = false, reducedMotion = 'no-preference', denied = [], stalled = [], slow = {}, requireSignIn = false, push = null } = opts;
+        // theme: null = nová návštěva bez uložené volby; system = barevné schéma systému (výchozí tmavé)
+        const { time = NOW, theme = 'dark', system = 'dark', layout, selected = 'Class:C2A', docs = {}, storage = {}, offline = false, reducedMotion = 'no-preference', denied = [], stalled = [], slow = {}, requireSignIn = false, push = null } = opts;
         if (opts.status) status = opts.status;
         if (time) await page.clock.setFixedTime(new Date(time));
-        await page.emulateMedia({ colorScheme: theme, reducedMotion });
+        await page.emulateMedia({ colorScheme: theme ?? system, reducedMotion });
         const [selectedType, selectedValue] = selected.split(':');
-        const seed = { selectedType, selectedValue, theme, ...(layout ? { layoutMode: layout } : {}), ...storage };
+        const seed = { selectedType, selectedValue, ...(theme ? { theme } : {}), ...(layout ? { layoutMode: layout } : {}), ...storage };
         await page.addInitScript(installFakeFirebase, { docs: { ...school.docs, ...docs }, storage: seed, offline, userId: USER_ID, denied, stalled, slow, requireSignIn, push });
         await page.goto(url, { waitUntil: 'domcontentloaded' });
       },

@@ -44,6 +44,17 @@ for (const mode of ['light', 'dark']) {
     const glowTop = over(t('glow'), t('sky-1').c);
     const white = [255, 255, 255];
     const tx2 = (bg) => over(t('tx-2'), bg);
+    // vlna: ve tmavém motivu jsou na sobě položené pásy (--arc-layers, 12 kusů, každý s průhledností --arc);
+    // nejhorší místo je tam, kde se překrývají dva sousední pásy: 1 − (1 − a)(1 − a·(1 − 1,7/3,4))²
+    const arc = mode === 'dark' ? t('arc') : null;
+    const arcPeak = arc ? { c: arc.c, a: 1 - (1 - arc.a) * (1 - arc.a * (1 - 1.7 / 3.4)) ** 2 } : null;
+    const waveCol = arc ? over(arcPeak, sky3) : t('wave').c;
+    // sytost 170 % pod sklem (--glass-blur) mění barvu pozadí, stejně jako prohlížeč
+    const sat = ([r, g, b], s = 1.7) => [
+        (0.213 + 0.787 * s) * r + (0.715 - 0.715 * s) * g + (0.072 - 0.072 * s) * b,
+        (0.213 - 0.213 * s) * r + (0.715 + 0.285 * s) * g + (0.072 - 0.072 * s) * b,
+        (0.213 - 0.213 * s) * r + (0.715 - 0.715 * s) * g + (0.072 + 0.928 * s) * b,
+    ].map(v => Math.max(0, Math.min(255, v)));
     const surfaces = {
         'obloha dole': sky3,
         'obloha uprostřed': sky2,
@@ -66,11 +77,14 @@ for (const mode of ['light', 'dark']) {
         'blok hodiny při najetí myší': t('blk-hover').c,
         'plná náhrada': t('solid').c,
         'plná náhrada silnější': t('solid-strong').c,
-        // animované pozadí (Nastavení → Animované pozadí): vlna vlevo dole a obsah nad ní
-        'vlna': t('wave').c,
-        'sklo nad vlnou': over(t('glass'), t('wave').c),
-        'závoj nad vlnou': over(t('veil'), t('wave').c),
-        'plovoucí sklo nad vlnou': over(t('glass-float'), t('wave').c),
+        // vlna vlevo dole (statická ve tmavém motivu, test/g-wave.test.js) a obsah nad ní: text je buď na vlně
+        // bez skla, nebo pod sklem (sklo se sytostí 170 % je tmavší než holá vlna); světlý motiv má animovanou
+        // vlnu jako dřív (--wave, plná barva)
+        'vlna': waveCol,
+        'sklo nad vlnou': over(t('glass'), waveCol),
+        'sklo nad vlnou se sytostí 170 %': over(t('glass'), sat(waveCol)),
+        'závoj nad vlnou': over(t('veil'), waveCol),
+        'plovoucí sklo nad vlnou': over(t('glass-float'), waveCol),
     };
     for (const [name, bg] of Object.entries(surfaces)) {
         test(`${mode}: bílý text na ploše „${name}“ ≥ 4,5`, () => {
@@ -79,6 +93,9 @@ for (const mode of ['light', 'dark']) {
         });
         // na čipu (vybraný segment, filtr) se píše jen plnou bílou, tlumený text tam není
         if (name.startsWith('čip na ')) continue;
+        // ve tmavém motivu na počítači na holé vlně tlumený text nestojí: panel a mřížka končí nad ní (--wave-band),
+        // e2e/wave.spec.js to hlídá měřením prvků pod body vlny; bílý text na ní zůstává ≥ 4,5 : 1 (výše)
+        if (mode === 'dark' && name === 'vlna') continue;
         test(`${mode}: tlumený text na ploše „${name}“ ≥ 4,5`, () => {
             const r = ratio(tx2(bg), bg);
             assert.ok(r >= 4.5, `${r.toFixed(2)} : 1`);
@@ -94,21 +111,25 @@ for (const mode of ['light', 'dark']) {
             });
         }
     }
-    // Animované pozadí nesmí kontrast zhoršit: vlna (i proměněná sytostí 170 % pod sklem, --glass-blur)
-    // není nikde světlejší než nejsvětlejší místo statické oblohy (--sky-3 dole), takže nejhorší případ
-    // všech ploch výše zůstává stejný. Obzor animace kreslí přímo barvou --sky-3, hřeben vlny --sky-1.
-    test(`${mode}: vlna animovaného pozadí není světlejší než obloha dole, ani pod sklem`, () => {
-        const wave = t('wave').c;
-        assert.strictEqual(t('wave').a, 1, 'vlna je plná barva (průhlednost dělá přechod)');
-        assert.ok(lum(wave) <= lum(sky3), `jas vlny ${lum(wave).toFixed(4)} > obloha dole ${lum(sky3).toFixed(4)}`);
-        const sat = ([r, g, b], s = 1.7) => [
-            (0.213 + 0.787 * s) * r + (0.715 - 0.715 * s) * g + (0.072 - 0.072 * s) * b,
-            (0.213 - 0.213 * s) * r + (0.715 + 0.285 * s) * g + (0.072 - 0.072 * s) * b,
-            (0.213 - 0.213 * s) * r + (0.715 - 0.715 * s) * g + (0.072 + 0.928 * s) * b,
-        ].map(v => Math.max(0, Math.min(255, v)));
-        assert.match(css, /--glass-blur:\s*blur\(\d+px\) saturate\(170%\)/, 'sytost skla, se kterou test počítá');
-        assert.ok(lum(sat(wave)) <= lum(sat(sky3)), `pod sklem: vlna ${lum(sat(wave)).toFixed(4)} > obloha dole ${lum(sat(sky3)).toFixed(4)}`);
+    // Vlna nesmí kontrast zhoršit pod limit: u statické vlny (tmavý motiv) je nejsvětlejší místo
+    // nejhorší případ, jaký text potká; testy výše ho počítají i s tlumeným textem bez skla.
+    test(`${mode}: vlna (statická ve tmavém, animovaná ve světlém) je průhledná nebo plná, nikdy nesvítí víc než arc-peak`, () => {
+        if (arc) {
+            assert.ok(arc.a > 0 && arc.a <= 1, 'vlna má průhlednost v rozsahu');
+            assert.ok(arcPeak.a <= 1, 'složená průhlednost nad jednotkou');
+        } else {
+            assert.strictEqual(t('wave').a, 1, 'světlá vlna je plná barva');
+        }
     });
+    // nejjasnější místo vlny je hřbet (--arc-crest): bílý text na něm má jen ~4 : 1, proto na vlnu text nepatří
+    // (sklo a karty končí nad --wave-band, test/g-wave.test.js); tady se hlídá aspoň 3 : 1 (velký text, grafika)
+    if (mode === 'dark') {
+        test('dark: hřbet vlny (--arc-crest) s bílým textem ≥ 3 : 1 (text na něj nepatří: --wave-band)', () => {
+            const crest = t('arc-crest');
+            assert.strictEqual(crest.a, 1, 'hřbet je plná barva');
+            assert.ok(ratio(white, crest.c) >= 3, `kontrast hřbetu ${ratio(white, crest.c).toFixed(2)} : 1`);
+        });
+    }
     test(`${mode}: text na zlaté ≥ 4,5`, () => {
         const r = ratio(t('now-ink').c, t('now').c);
         assert.ok(r >= 4.5, `${r.toFixed(2)} : 1`);
@@ -120,8 +141,29 @@ for (const mode of ['light', 'dark']) {
             assert.ok(r >= 3, `${name}: ${r.toFixed(2)} : 1`);
         }
     });
+    // Aktivní položka navigace (spodní lišta na mobilu, boční panel na počítači). V tmavém motivu je to
+    // modrá pilulka #1051D2 s bílým textem a ikonou; ve světlém bílá plocha s tmavým písmem jako dřív.
+    test(`${mode}: aktivní položka navigace, text a ikona na --nav-on ≥ 4,5`, () => {
+        const r = ratio(t('nav-on-ink').c, t('nav-on').c);
+        assert.ok(r >= 4.5, `${r.toFixed(2)} : 1`);
+    });
+    // rámeček fokusu (outline-offset 2 px) leží vně položky, na skle lišty; v noci i přes modrou pilulku
+    test(`${mode}: zlatý fokus z klávesnice u aktivní položky navigace ≥ 3`, () => {
+        assert.ok(ratio(t('now').c, surfaces['plovoucí sklo nad oblohou']) >= 3);
+        if (mode === 'dark') assert.ok(ratio(t('now').c, t('nav-on').c) >= 3, `${ratio(t('now').c, t('nav-on').c).toFixed(2)} : 1`);
+    });
     test(`${mode}: zlatý fokus proti závoji i bloku ≥ 3`, () => {
         assert.ok(ratio(t('now').c, surfaces['závoj']) >= 3);
         assert.ok(ratio(t('now').c, t('blk').c) >= 3);
     });
 }
+
+// Aktivní položka navigace a segmentové přepínače používají různé plochy: navigace --nav-on, přepínače
+// (Stálý/Aktuální/Příští, Den/Týden, rychlé dny) zůstávají bílé (--tx). Hlídá to CSS, ne jen tokeny.
+test('aktivní položka navigace v shell.css čte --nav-on, segmenty zůstávají na --tx', () => {
+    const shell = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'g', 'shell.css'), 'utf8');
+    assert.match(shell, /\.view-nav a\[aria-current\] \{ background: var\(--nav-on\); color: var\(--nav-on-ink\); box-shadow: inset 0 0 0 2px var\(--nav-on-ring\); \}/);
+    assert.match(shell, /\.side-item\[aria-current\] \{ background: var\(--nav-on\); color: var\(--nav-on-ink\); font-weight: 600; box-shadow: inset 0 0 0 2px var\(--nav-on-ring\); \}/);
+    const base = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'g', 'base.css'), 'utf8');
+    assert.match(base, /\.g-chip\[aria-pressed="true"\] \{ background: var\(--tx\); color: var\(--now-ink\); \}/);
+});

@@ -69,17 +69,21 @@
   .ov-h {
     display: grid; justify-items: center; align-content: start; gap: 6px; width: 4rem; min-height: var(--tap);
     padding: 6px 2px 6px; border-radius: 14px; text-align: center; color: var(--tx);
+    background: var(--hour);
   }
-  .ov-h:hover { background: var(--hover); }
+  .ov-h:hover { background: var(--hour-hover); }
   .ov-h:focus-visible { outline-offset: -3px; }
   .ov-h .t { font-size: var(--fs-sub); font-weight: 600; color: var(--tx-2); }
   .ov-h .a { font-size: var(--fs-title3); font-weight: 600; line-height: 1.1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ov-h .r { font-size: var(--fs-sub); font-weight: 500; }
   .ov-h .r--long { font-size: var(--fs-caption); }
   .ov-h .s { display: grid; justify-items: center; min-height: 20px; --is: 20px; }
-  .ov-h.cur { background: var(--chip); }
+  .ov-h.cur { background: var(--hour-now); box-shadow: inset 0 0 0 2px var(--hour-now-ring); }
   .ov-h.cur .t { color: var(--tx); }
   .ov-h.is-cancelled .a, .ov-h.is-cancelled .r { text-decoration: line-through; text-decoration-thickness: 2px; }
+  /* zrušená hodina: v tmavém motivu fialová plocha (--blk-off), ve světlém průhledná; štítek má --cancel-off */
+  .ov-h.is-cancelled { background: var(--blk-off); }
+  .is-cancelled .g-st--cancel svg, .chg-row--removed .g-st--cancel svg { color: var(--cancel-off); }
   .ico-sub { color: var(--sub); }
   .ico-room { color: var(--room); }
   .ico-cancel { color: var(--cancel); }
@@ -184,7 +188,7 @@
   /* najetí myší mění jen podklad: filtr brightness() zesvětlil i bílý text, který světlejší být nemůže,
      a tlumený text klesl ráno na 4,42 : 1 */
   .ev:hover { background: var(--blk-hover); }
-  .ev.is-cancelled:hover { background: var(--hover); }
+  .ev.is-cancelled:hover { background: var(--blk-off-hover); }
   .ev:focus-visible { z-index: 3; outline-offset: 2px; }
   .ev-l1 { display: flex; gap: 8px; min-width: 0; font-size: var(--fs-body); font-weight: 600; line-height: 1.2; }
   .ev-s { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -210,7 +214,7 @@
   }
   .ev.is-split .ev-w { flex: 1 1 0; }
   .ev.current-time { --bar: var(--now); }
-  .ev.is-cancelled { background: transparent; box-shadow: inset 0 0 0 1.5px var(--cancel-line); }
+  .ev.is-cancelled { background: var(--blk-off); box-shadow: inset 0 0 0 1.5px var(--off-line); }
   .ev.is-cancelled .ev-s, .ev.is-cancelled .ev-r { text-decoration: line-through; text-decoration-thickness: 2px; }
   .ev.deep-highlight, .ls-row.deep-highlight, .card-main.deep-highlight, .card-half.deep-highlight {
     box-shadow: 0 0 0 3px var(--now);
@@ -244,10 +248,10 @@
     --pad: 14px;
     display: grid; grid-template-rows: auto minmax(0, 1fr); border-radius: var(--r-panel); overflow: hidden;
   }
-  .wg-head { display: grid; grid-template-columns: 4rem repeat(5, minmax(0, 1fr)); border-bottom: 1px solid var(--hair); }
+  .wg-head { display: grid; grid-template-columns: 4rem repeat(5, minmax(0, 1fr)); background: var(--wk-head); border-bottom: 1px solid var(--wk-line); }
   .wg-dh {
     display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 58px;
-    border-left: 1px solid var(--hair); font-size: var(--fs-body); font-weight: 600; color: var(--tx-2);
+    border-left: 1px solid var(--wk-line); font-size: var(--fs-body); font-weight: 600; color: var(--tx-2);
   }
   .wg-dh:hover { background: var(--hover); }
   .wg-dh:focus-visible { outline-offset: -4px; }
@@ -259,7 +263,7 @@
   .wg-body { display: grid; grid-template-columns: 4rem repeat(5, minmax(0, 1fr)); }
   .wg-axis, .wg-col {
     position: relative; box-sizing: border-box;
-    height: max(calc(var(--range) * .06875rem + 2 * var(--pad)), calc(100dvh - 216px));
+    height: max(calc(var(--range) * .06875rem + 2 * var(--pad)), calc(100dvh - 216px - var(--wave-band)));
   }
   .wg-col { border-left: 1px solid var(--hair); container: wg-col / inline-size; }
   /* úzký sloupec (malý notebook): zkratka předmětu místo celého názvu */
@@ -296,7 +300,7 @@
   /* Den na počítači: stejná osa, výška podle okna */
   @media (min-width: 1080px) {
     .tl { grid-template-columns: 4rem minmax(0, 1fr); padding-right: 14px; border-radius: var(--r-panel); }
-    .tl-axis, .tl-body { height: max(calc(var(--range) * .071875rem + 2 * var(--pad)), calc(100dvh - 290px)); }
+    .tl-axis, .tl-body { height: max(calc(var(--range) * .071875rem + 2 * var(--pad)), calc(100dvh - 290px - var(--wave-band))); }
     .tl .ev { padding: 8px 14px 0 16px; }
     .tl .ev-l1 { font-size: var(--fs-em); }
     .tl .ev-l2 { font-size: var(--fs-body); }
@@ -325,6 +329,7 @@
   .ls-r { margin-left: auto; flex: none; }
   .ls-l2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: var(--fs-foot); color: var(--tx-2); }
   .ls-l3 { font-size: var(--fs-foot); color: var(--tx-2); }
+  .ls-row.is-cancelled { background: var(--blk-off); border-radius: var(--r-card); }
   .ls-row.is-cancelled .ls-s, .ls-row.is-cancelled .ls-r { text-decoration: line-through; text-decoration-thickness: 2px; }
   .ls-free .ls-s { font-weight: 500; color: var(--tx-2); font-size: var(--fs-body); }
   .ls-free .ls-l2 { font-size: var(--fs-caption); }
@@ -370,7 +375,7 @@
   .card-split { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .card-half .card-s { font-size: var(--fs-title3); }
   .card-half .card-r { font-size: min(2.5rem, 12.5vw); }
-  .card-main.is-cancelled, .card-half.is-cancelled { background: transparent; box-shadow: inset 0 0 0 1.5px var(--cancel-line); }
+  .card-main.is-cancelled, .card-half.is-cancelled { background: var(--blk-off); box-shadow: inset 0 0 0 1.5px var(--off-line); }
   .is-cancelled .card-s, .is-cancelled .card-r { text-decoration: line-through; text-decoration-thickness: 2px; }
   .card-main:focus-visible, .card-half:focus-visible { outline-offset: 2px; }
   .card-free { flex: 1; display: grid; place-content: center; justify-items: center; gap: 8px; font-size: var(--fs-title3); font-weight: 600; color: var(--tx-2); --is: 32px; }
@@ -387,6 +392,8 @@
   .oc-day-title { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; font-size: var(--fs-em); font-weight: 600; }
   .oc-day-title .chg-count { font-size: var(--fs-foot); font-weight: 500; color: var(--tx-2); }
   .oc-empty { border-radius: var(--r-mod); }
+  /* odpadlá hodina v tabulce změn („Jen změny“): plocha jako u bloku, v tmavém motivu fialová (--blk-off) */
+  .chg-row--removed > * { background: var(--blk-off); }
 
   /* ---------- načítání ---------- */
   .timetable-skeleton.hidden { display: none; }
