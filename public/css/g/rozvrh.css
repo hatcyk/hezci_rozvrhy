@@ -191,7 +191,8 @@
   .ev.is-cancelled:hover { background: var(--blk-off-hover); }
   .ev:focus-visible { z-index: 3; outline-offset: 2px; }
   .ev-l1 { display: flex; gap: 8px; min-width: 0; font-size: var(--fs-body); font-weight: 600; line-height: 1.2; }
-  .ev-s { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* název předmětu tučný (700); řádek s vyučujícím o stupeň menší (wg-col a tl níž), stav zůstává */
+  .ev-s { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
   .ev-r { margin-left: auto; flex: none; }
   .ev-l2 {
     display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap;
@@ -284,6 +285,7 @@
   .wg-col .ev.is-split { padding: 7px 6px 0 10px; }
   .wg-col .ev-l1 { font-size: var(--fs-sub); }
   .wg-col .ev-l2 { font-size: var(--fs-caption); }
+  .wg-col .ev-w { font-size: var(--fs-mini); }
   .wg-col .ev:not(.is-split) .ev-s { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   /* nízký blok (krátké okno, např. 1366 × 650): název na jeden řádek, aby se pod něj vešel
      řádek se stavem (2 řádky názvu + stav potřebují asi 60 px) */
@@ -304,6 +306,7 @@
     .tl .ev { padding: 8px 14px 0 16px; }
     .tl .ev-l1 { font-size: var(--fs-em); }
     .tl .ev-l2 { font-size: var(--fs-body); }
+    .tl .ev-w { font-size: var(--fs-sub); }
     .tl .ev-l3 { display: block; font-size: var(--fs-foot); }
     .tl .ev.is-split .ev-l1 { font-size: var(--fs-body); }
   }
