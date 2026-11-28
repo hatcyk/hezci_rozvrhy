@@ -66,6 +66,8 @@ const view = {
 };
 let busy = '';        // '' | 'enabling' | 'disabling'
 let search = null;    // komponenta hledání v kroku „přidat“
+let searchOpts = null; // její nastavení: řádky a první skupina podle toho, co se teď sleduje
+let searchKeys = '';  // sledované rozvrhy, se kterými se výsledky hledání naposledy vykreslily
 let confirmed = null; // seznam, který má (podle posledního úspěchu) uložený server
 let saveTimer = null;
 let local = null;     // poslední seznam z panelu (commit nebo vrácení po chybě)
@@ -133,6 +135,7 @@ function render({ focus = null, keepFocus = false, keepScroll = false, animate =
     const step = $('notifStep');
     const body = $('notifBody');
     if (!step || !body) return;
+    const shown = step.dataset.step;
     const keep = keepFocus ? focusSelector(document.activeElement) : null;
     const scroll = body.scrollTop;
     const status = currentDeliveryStatus();
@@ -166,8 +169,15 @@ function render({ focus = null, keepFocus = false, keepScroll = false, animate =
         });
         search = null;
     } else if (view.step === 'add') {
-        step.innerHTML = addHtml();
-        mountSearch();
+        // Překreslení bez přechodu mezi kroky (odpověď serveru, konec zapínání, změna
+        // oprávnění) pole nepřestaví: rozepsaný dotaz, kurzor i fokus zůstanou a výsledky
+        // se obnoví, jen když se změnilo, co sledujete
+        if (shown !== 'add' || !search || !$('notifSearch')) {
+            step.innerHTML = addHtml();
+            mountSearch();
+        } else if (searchKeys !== watchedKeys()) {
+            renderSearch();
+        }
     } else {
         const others = list.filter(o => o.key !== card.key && o.reminder);
         step.innerHTML = detailHtml(card, { status, others, groups: knownGroups(card.type, card.id) || { state: 'loading' } });
@@ -204,24 +214,35 @@ async function loadSummaryGroups() {
 
 /* ── hledání v kroku „přidat“ ──────────────────────────────────────────── */
 
+const watchedKeys = () => cards().map(c => c.key).join('|');
+
 function mountSearch() {
     const input = $('notifSearch');
     const results = $('notifResults');
     if (!input || !results) return;
-    const watched = new Set(cards().map(c => c.key));
-    const open = openItem();
-    search = createTimetableSearch({
+    searchOpts = {
         input, results, status: $('notifSearchStatus'),
         types: WATCHABLE_TYPES,
         idPrefix: 'notif-sr-',
-        row: (item) => pickRowHtml(item, { watched: watched.has(timetableKey(item)) }),
-        lead: open && !watched.has(timetableKey(open)) ? [{ id: 'open', title: 'Otevřený rozvrh', items: [open] }] : [],
         hint: () => ADD_HINT,
         texts: ADD_TEXTS,
-    });
-    input.addEventListener('input', () => search.render());
+    };
+    search = createTimetableSearch(searchOpts);
+    input.addEventListener('input', renderSearch);
     input.addEventListener('keydown', search.onInputKeydown);
     results.addEventListener('keydown', search.onResultsKeydown);
+    renderSearch();
+}
+
+/** Výsledky hledání podle toho, co se teď sleduje („sledujete“ u řádku, otevřený rozvrh nahoře). */
+function renderSearch() {
+    if (!search) return;
+    const watched = new Set(cards().map(c => c.key));
+    const open = openItem();
+    searchKeys = [...watched].join('|');
+    // komponenta čte nastavení při každém vykreslení (searchResultsHtml)
+    searchOpts.row = (item) => pickRowHtml(item, { watched: watched.has(timetableKey(item)) });
+    searchOpts.lead = open && !watched.has(timetableKey(open)) ? [{ id: 'open', title: 'Otevřený rozvrh', items: [open] }] : [];
     search.render();
 }
 

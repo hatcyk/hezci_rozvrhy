@@ -394,6 +394,57 @@ test.describe('Panel Upozornění: klávesnice a fokus', () => {
     await expect(panel.locator('#notifModalTitle')).toHaveText('Upozornění');
     await expect(panel.getByRole('button', { name: /^Třída 2\.A / })).toBeVisible();
   });
+
+  test('rozepsané hledání přežije pozdní odpověď serveru: dotaz, fokus i výsledek zůstanou, „sledujete“ se doplní', async ({ page, app, isMobile }) => {
+    // Panel se po otevření ptá serveru znovu; po studeném startu nebo na školní wifi
+    // odpověď přijde, až když uživatel v „Přidat rozvrh“ píše
+    let reads = 0;
+    let answer;
+    const late = new Promise((resolve) => { answer = resolve; });
+    await page.route('**/api/fcm/preferences/*', async (route) => {
+      const n = ++reads;
+      if (n >= 2) await late;
+      // mezitím přibyla Ukázková (z jiné karty prohlížeče)
+      const watched = n >= 2 ? [...watch(CLASS), ...watch(TEACHER)] : watch(CLASS);
+      return route.fulfill({ json: { watchedTimetables: watched, notificationsEnabled: true, hasTokens: true } });
+    });
+    const panel = await openPanel(page, app, isMobile, { push: { permission: 'granted' } });
+    await panel.getByRole('button', { name: 'Přidat rozvrh' }).click();
+    const input = panel.getByRole('searchbox', { name: 'Hledat třídu nebo vyučujícího' });
+    await expect(input).toBeFocused();
+    await page.keyboard.type('ukáz');
+    await expect(panel.getByRole('button', { name: /^Mgr\. Jana Ukázková .*přidat ke sledovaným$/ })).toBeVisible();
+    await expect.poll(() => reads).toBe(2);
+
+    answer();
+    await expect(panel.getByRole('button', { name: /^Mgr\. Jana Ukázková .*sledujete$/ })).toBeVisible();
+    await expect(input).toHaveValue('ukáz');
+    await expect(input).toBeFocused();
+    await expect(panel.locator('#notifResults .sr-pick')).toHaveCount(1);
+  });
+
+  test('rozepsané hledání přežije i dokončení zapnutí po „Sledovat třídu 2.A“', async ({ page, app, isMobile }) => {
+    await server(page);
+    // zapínání trvá (service worker, token, studený start serveru): mezitím uživatel hledá další rozvrh
+    let done;
+    const slow = new Promise((resolve) => { done = resolve; });
+    await page.route('**/api/fcm/subscribe', async (route) => { await slow; return route.fulfill({ json: { success: true } }); });
+    const panel = await openPanel(page, app, isMobile, { push: { permission: 'default', answer: 'granted' } });
+    await panel.getByRole('button', { name: 'Sledovat třídu 2.A' }).click();
+    await expect(statusText(panel)).toHaveText('Zapínám upozornění…');
+    await panel.getByRole('button', { name: 'Přidat rozvrh' }).click();
+    const input = panel.getByRole('searchbox', { name: 'Hledat třídu nebo vyučujícího' });
+    await expect(input).toBeFocused();
+    await page.keyboard.type('ukáz');
+    await expect(panel.locator('#notifResults .sr-pick')).toHaveCount(1);
+
+    done();
+    await expect(live(page)).toHaveText('Upozornění zapnuta. Chodí do tohoto prohlížeče.');
+    await expect(input).toHaveValue('ukáz');
+    await expect(input).toBeFocused();
+    await expect(panel.locator('#notifResults .sr-pick')).toHaveCount(1);
+  });
+
 });
 
 /** Ovládací prvky panelu (a toastu nad ním), které jsou vidět a jsou menší než 44 × 44 px. */
