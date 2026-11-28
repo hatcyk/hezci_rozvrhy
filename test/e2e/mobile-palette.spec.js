@@ -26,6 +26,15 @@ test.describe('Mobil, tmavý motiv: paleta', () => {
         expect(await bg(page, '#overview .ov-h.is-cancelled')).toBe(CANCELLED);
     });
 
+    test('přehled: „teď“ má žlutý obrys (zlatý akcent z referenčního snímku), ne jen tmavší plochu', async ({ page, app }) => {
+        await app.open('/', { theme: 'dark' });
+        await app.timetableReady();
+        // #FFD25E = --now; obrys je vnitřní box-shadow, takže plocha karty zůstává #162E5C
+        const shadow = await page.locator('#overview .ov-h.cur').first().evaluate((el) => getComputedStyle(el).boxShadow);
+        expect(shadow).toContain('rgb(255, 210, 94)');
+        expect(await bg(page, '#overview .ov-h.cur')).toBe(NOW_GLASS);
+    });
+
     test('den: „Jen změny“ je tmavé sklo ovládání, ne šedé', async ({ page, app }) => {
         await app.open('/', { theme: 'dark' });
         await app.timetableReady();

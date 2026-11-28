@@ -78,7 +78,7 @@
   .ov-h .r { font-size: var(--fs-sub); font-weight: 500; }
   .ov-h .r--long { font-size: var(--fs-caption); }
   .ov-h .s { display: grid; justify-items: center; min-height: 20px; --is: 20px; }
-  .ov-h.cur { background: var(--hour-now); }
+  .ov-h.cur { background: var(--hour-now); box-shadow: inset 0 0 0 2px var(--hour-now-ring); }
   .ov-h.cur .t { color: var(--tx); }
   .ov-h.is-cancelled .a, .ov-h.is-cancelled .r { text-decoration: line-through; text-decoration-thickness: 2px; }
   /* zrušená hodina: v tmavém motivu fialová plocha (--blk-off), ve světlém průhledná; štítek má --cancel-off */

@@ -162,8 +162,8 @@ for (const mode of ['light', 'dark']) {
 // (Stálý/Aktuální/Příští, Den/Týden, rychlé dny) zůstávají bílé (--tx). Hlídá to CSS, ne jen tokeny.
 test('aktivní položka navigace v shell.css čte --nav-on, segmenty zůstávají na --tx', () => {
     const shell = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'g', 'shell.css'), 'utf8');
-    assert.match(shell, /\.view-nav a\[aria-current\] \{ background: var\(--nav-on\); color: var\(--nav-on-ink\); \}/);
-    assert.match(shell, /\.side-item\[aria-current\] \{ background: var\(--nav-on\); color: var\(--nav-on-ink\);/);
+    assert.match(shell, /\.view-nav a\[aria-current\] \{ background: var\(--nav-on\); color: var\(--nav-on-ink\); box-shadow: inset 0 0 0 2px var\(--nav-on-ring\); \}/);
+    assert.match(shell, /\.side-item\[aria-current\] \{ background: var\(--nav-on\); color: var\(--nav-on-ink\); font-weight: 600; box-shadow: inset 0 0 0 2px var\(--nav-on-ring\); \}/);
     const base = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'g', 'base.css'), 'utf8');
     assert.match(base, /\.g-chip\[aria-pressed="true"\] \{ background: var\(--tx\); color: var\(--now-ink\); \}/);
 });
