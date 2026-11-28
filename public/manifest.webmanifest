@@ -13,25 +13,25 @@
   "categories": ["education", "productivity"],
   "icons": [
     {
-      "src": "/icon-192.png",
+      "src": "/icon-g-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icon-512.png",
+      "src": "/icon-g-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icon-maskable-192.png",
+      "src": "/icon-g-maskable-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "maskable"
     },
     {
-      "src": "/icon-maskable-512.png",
+      "src": "/icon-g-maskable-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
@@ -66,21 +66,21 @@
       "short_name": "Rozvrh",
       "description": "Naposledy otevřený rozvrh",
       "url": "/",
-      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+      "icons": [{ "src": "/icon-g-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
       "name": "Změny dnes",
       "short_name": "Změny",
       "description": "Suplování a zrušené hodiny celé školy",
       "url": "/?view=changes",
-      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+      "icons": [{ "src": "/icon-g-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
       "name": "Volné učebny",
       "short_name": "Učebny",
       "description": "Které učebny jsou právě volné",
       "url": "/?view=rooms",
-      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+      "icons": [{ "src": "/icon-g-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]
 }

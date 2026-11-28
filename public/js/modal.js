@@ -106,7 +106,9 @@ export function showLessonModal(lesson, { data = null, anchor = null } = {}) {
     if (dayEl) dayEl.textContent = DAY_NAMES[lesson.day] ? `${DAY_NAMES[lesson.day]}${date ? ` ${czDate(date)}` : ''}` : '';
     setRow('modalDayRow', !!DAY_NAMES[lesson.day]);
     const timeInfo = lessonTimes.find(t => t.hour === lesson.hour);
-    document.getElementById('modalHour').textContent = `${lesson.hour}.\u00a0hodina${timeInfo ? `, ${hourRange(lesson.hour)}` : ''}`;
+    // čas hodiny se nezalomí za pomlčkou („9:45–“ / „10:30“), na úzkém telefonu jde celý na další řádek
+    const time = timeInfo ? hourRange(lesson.hour).replace('–', '\u2060–\u2060') : '';
+    document.getElementById('modalHour').textContent = `${lesson.hour}.\u00a0hodina${time ? `, ${time}` : ''}`;
 
     // Teacher (link to their timetable); hidden in a teacher's own timetable
     const teacherEl = document.getElementById('modalTeacher');

@@ -66,7 +66,7 @@ function buildNotification(data = {}) {
         options: {
             // Use detailed body if available (for expandable notifications on Android)
             body: data.detailedBody || data.body || '',
-            icon: data.icon || '/icon-192.png',
+            icon: data.icon || '/icon-g-192.png',
             // Monochrome, transparent: Android draws the status-bar badge as a mask
             badge: '/badge-96.png',
             vibrate: [100, 50, 100],
@@ -197,7 +197,7 @@ self.addEventListener('notificationclick', (event) => {
  * The cache name carries the hashes of the bundles (tools/build.js), so a
  * deploy that changes them installs into a new cache.
  * ──────────────────────────────────────────────────────────────────── */
-const SHELL_CACHE = 'bakalari-shell-22be3e1654-a32c81c7c1';
+const SHELL_CACHE = 'bakalari-shell-b0adc7028d-065ff330ea';
 
 // The app shell (index.html) is kept under this single key, whatever address
 // it was opened with (deep links, /index.html).
@@ -225,12 +225,12 @@ const PRECACHE_URLS = [
     SHELL_URL,
     '/manifest.webmanifest',
     '/favicon.png',
-    '/icon-192.png',
+    '/icon-g-192.png',
     '/badge-96.png',
     '/spsd_logo_white.png',
     '/icons.svg',
-    '/css/app.css?v=22be3e1654',
-    '/js/app.js?v=a32c81c7c1',
+    '/css/app.css?v=b0adc7028d',
+    '/js/app.js?v=065ff330ea',
 ];
 
 /** The Firebase SDK as index.html asks for it: CORS without credentials. */

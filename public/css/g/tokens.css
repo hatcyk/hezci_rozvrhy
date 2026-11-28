@@ -29,6 +29,13 @@
     --hover: rgb(255 255 255 / .06);         /* najetí myší na řádek nebo blok */
     --hover-strong: rgb(255 255 255 / .08);  /* najetí myší v navigaci na skle */
     --track: rgb(255 255 255 / .22);         /* dráha pruhu průběhu */
+    --hi-soft: rgb(255 255 255 / .16);       /* horní hrana čipu: tlačítko, karta „teď“ */
+    --mark: rgb(255 255 255 / .6);           /* neutrální proužek hodiny a pruh hodin v týdnu */
+    --tint-now: rgb(255 255 255 / .06);      /* dnešní sloupec týdne, probíhající řádek seznamu */
+    --skel: rgb(255 255 255 / .10);          /* zástupný blok při načítání */
+    --handle: rgb(255 255 255 / .35);        /* úchyt spodního panelu */
+    --dot: rgb(255 255 255 / .40);           /* nevybraná tečka stránkování karet */
+    --underline: rgb(255 255 255 / .45);     /* podtržení odkazu v detailu hodiny */
     --shadow-float: 0 10px 30px rgb(0 0 0 / .14);
     --shadow-sheet: 0 -8px 40px rgb(0 0 0 / .28);
 
@@ -43,17 +50,31 @@
     --room: #D4C4FF;     /* jiná učebna */
     --cancel: #FFA394;   /* odpadá */
     --extra: #9FD8FF;    /* akce, exkurze, přidaná hodina */
+    --now-hover: #FFDC7A;                                   /* zlaté tlačítko při najetí myší */
+    --selection: rgb(255 210 94 / .45);                     /* označený text */
+    --cancel-line: color-mix(in srgb, var(--cancel) 72%, transparent);  /* obrys zrušené hodiny */
+    /* nativní seznam voleb <select>: systém ho kreslí na světlém podkladu */
+    --option-ink: #10243A;
+    --option-bg: #FFFFFF;
+    /* tisk: černá na bílém papíře bez ohledu na motiv */
+    --print-ink: #000000;
+    --print-paper: #FFFFFF;
 
     /* písmo: systémové (SF Pro na Apple, Roboto na Androidu, Segoe UI na Windows) */
     --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    --fs-caption: 12px;  /* popisek */
-    --fs-foot: 13px;     /* poznámka */
-    --fs-body: 15px;     /* text */
-    --fs-em: 17px;       /* zvýrazněný text */
-    --fs-title3: 20px;   /* nadpis modulu */
-    --fs-title: 28px;    /* nadpis obrazovky */
-    --fs-large: 34px;    /* velký nadpis (počítač) */
-    --fs-hero: 96px;     /* učebna v přehledu */
+    /* velikosti v rem: řídí se velikostí písma nastavenou v prohlížeči (WCAG 1.4.4); při výchozích
+       16 px odpovídají číslům v komentářích */
+    --fs-mini: .6875rem;    /* 11 px, popisek ve spodní liště, počet */
+    --fs-caption: .75rem;   /* 12 px, popisek */
+    --fs-foot: .8125rem;    /* 13 px, poznámka */
+    --fs-sub: .875rem;      /* 14 px, ovládání (segment, čip, malé tlačítko), hláška */
+    --fs-body: .9375rem;    /* 15 px, text */
+    --fs-em: 1.0625rem;     /* 17 px, zvýrazněný text */
+    --fs-title3: 1.25rem;   /* 20 px, nadpis modulu */
+    --fs-title: 1.75rem;    /* 28 px, nadpis obrazovky */
+    --fs-large: 2.125rem;   /* 34 px, velký nadpis (počítač) */
+    --fs-big: 2.875rem;     /* 46 px, velké číslo (dlaždice, karta „teď“) */
+    --fs-hero: 6rem;        /* 96 px, učebna v přehledu */
 
     /* tvary podle úrovně */
     --r-panel: 26px;

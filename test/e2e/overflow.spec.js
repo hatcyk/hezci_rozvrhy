@@ -79,3 +79,63 @@ test.describe('Bez vodorovného přetečení', () => {
     });
   }
 });
+
+// Přepínač týdne ve Společném volnu a rychlé dny ve Změnách: posuvník je skrytý, takže tlačítko,
+// které se nevejde, utíkalo za okraj („Stálý rozvr…“ na 320 px) a nebylo poznat, že tam je.
+// Tlačítka se místo toho zúží a popisek se zalomí.
+test.describe('Segmenty pohledů bez skrytého posouvání', () => {
+  for (const [name, url, sel] of [
+    ['společné volno: týden', '/?view=common&with=Teacher:T1,Class:C2A', '#commonWeek'],
+    ['změny: rychlé dny', '/?view=changes', '#changesQuickDays'],
+  ]) {
+    test(`${name}: celý na 320–390 px`, async ({ page, app, isMobile }) => {
+      test.skip(!isMobile, 'jen telefon');
+      const fails = [];
+      for (const [i, width] of [320, 360, 390].entries()) {
+        await page.setViewportSize({ width, height: 740 });
+        if (i === 0) await app.open(url, { reducedMotion: 'reduce' });
+        else await page.goto(url, { waitUntil: 'domcontentloaded' });
+        const seg = page.locator(sel);
+        await expect(seg.locator('button').first()).toBeVisible();
+        const m = await seg.evaluate((e) => ({ sw: e.scrollWidth, cw: e.clientWidth, labels: [...e.querySelectorAll('button')].map(b => b.textContent.trim()) }));
+        if (m.sw > m.cw + 1) fails.push(`${width} px: ${m.sw} > ${m.cw} (${m.labels.join(' | ')})`);
+      }
+      expect(fails, 'segment se nevejde a posouvá se').toEqual([]);
+    });
+  }
+});
+
+// Vybraná hodnota rozbalovacího pole: prohlížeč ji v <select> nezkrátí trojtečkou, jen ořízne. Na
+// tabletu (768 px) dostaly Třída a Vyučující ve Změnách čtvrtinu řádku a z „Všichni vyučující“
+// zbylo „Všichni vyučujíc“. Měří se šířka textu (canvas, stejné písmo) proti vnitřní šířce pole.
+test.describe('Pole s celou vybranou hodnotou', () => {
+  for (const [name, url, view] of [
+    ['změny', '/?view=changes', '#changesView'],
+    ['volné učebny', '/?view=rooms', '#roomsView'],
+    ['společné volno', '/?view=common&with=Teacher:T1,Class:C2A', '#commonView'],
+  ]) {
+    test(`${name}: výchozí hodnoty polí se vejdou`, async ({ page, app, isMobile }) => {
+      const sizes = isMobile ? PHONE : DESK;
+      const fails = [];
+      for (const [i, [width, height]] of sizes.entries()) {
+        await page.setViewportSize({ width, height });
+        if (i === 0) await app.open(url, { reducedMotion: 'reduce' });
+        else await page.goto(url, { waitUntil: 'domcontentloaded' });
+        await expect(page.locator(`${view} select`).first()).toBeVisible();
+        const cut = await page.locator(view).evaluate((root) => {
+          const ctx = document.createElement('canvas').getContext('2d');
+          return [...root.querySelectorAll('select')].filter(s => s.offsetParent).flatMap((s) => {
+            const cs = getComputedStyle(s);
+            ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+            const text = s.options[s.selectedIndex] ? s.options[s.selectedIndex].text : '';
+            const room = s.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+            const need = ctx.measureText(text).width;
+            return need > room ? [`#${s.id} „${text}“ ${Math.ceil(need)} > ${Math.floor(room)} px`] : [];
+          });
+        });
+        if (cut.length) fails.push(`${width} px: ${cut.join('; ')}`);
+      }
+      expect(fails, 'oříznutá hodnota pole').toEqual([]);
+    });
+  }
+});

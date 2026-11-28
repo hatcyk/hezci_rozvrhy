@@ -262,3 +262,33 @@ test.describe('Automatické přepnutí na příští týden (page.clock)', () =>
     await expect(page.locator('#ovWeekTitle')).toHaveText('Týden 9.–13. listopadu');
   });
 });
+
+// Detail hodiny na úzkém telefonu: „3. hodina, 9:45–10:30“ se zalomilo za pomlčkou na „9:45–“
+// a „10:30“. Čas hodiny zůstane na jednom řádku (zalomit se smí jen před ním).
+test('detail hodiny (320 px): čas hodiny se nerozdělí na dva řádky', async ({ page, app, isMobile }) => {
+  test.skip(!isMobile, 'úzký telefon');
+  await page.setViewportSize({ width: 320, height: 640 });
+  await app.open('/', { reducedMotion: 'reduce' });
+  await app.timetableReady();
+  await app.openDay(true);
+  const fails = [];
+  const lessons = page.locator('.tl .ev');
+  expect(await lessons.count()).toBeGreaterThan(3);
+  for (let i = 0; i < await lessons.count(); i++) {
+    // blok pod plovoucí lištou by klik myší netrefil
+    await lessons.nth(i).dispatchEvent('click');
+    await expect(page.locator('#lessonModal')).toHaveAttribute('open', '');
+    const lines = await page.locator('#modalHour').evaluate((dd) => {
+      const t = dd.firstChild; const at = t.textContent.search(/\d{1,2}:\d{2}/);
+      if (at < 0) return 1;
+      const r = document.createRange(); r.setStart(t, at); r.setEnd(t, t.textContent.length);
+      // obdélníky jednoho řádku se mohou o zlomek pixelu lišit (jiný běh písma u pomlčky)
+      const tops = [...r.getClientRects()].filter(x => x.width > 0).map(x => x.top).sort((a, b) => a - b);
+      return tops.filter((top, i) => i === 0 || top - tops[i - 1] > 4).length;
+    });
+    if (lines > 1) fails.push(await page.locator('#modalHour').textContent());
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#lessonModal')).not.toHaveAttribute('open', '');
+  }
+  expect(fails, 'čas hodiny na dvou řádcích').toEqual([]);
+});

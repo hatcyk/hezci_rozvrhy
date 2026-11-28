@@ -169,8 +169,14 @@ function dayEvents(slots, day, range, opts) {
     return html;
 }
 
-const gridLines = (range) => axisHours(range)
-    .map(m => `<span class="tl-gl" style="--m:${m - range.start}" aria-hidden="true"></span>`).join('');
+/** Čáry celých hodin, ale ne přes hodinu dne: zrušená hodina je průhledná a čára přes její text
+ *  vypadala jako přeškrtnutí. */
+function gridLines(range, slots) {
+    const busy = [...slots.keys()].map(h => [startMin(h), endMin(h)]).filter(([s, e]) => s !== null && e !== null);
+    return axisHours(range)
+        .filter(m => !busy.some(([s, e]) => m > s && m < e))
+        .map(m => `<span class="tl-gl" style="--m:${m - range.start}" aria-hidden="true"></span>`).join('');
+}
 
 /** Zlatá čára „teď“ (pozici drží updateNowLines). */
 const nowLine = (range, withPill) => `<span class="nowline" data-start="${range.start}" data-end="${range.end}" aria-hidden="true" hidden>${withPill ? '<span class="now-pill"></span>' : ''}</span>`;
@@ -234,7 +240,7 @@ export function renderDayLayout() {
             ${axisHours(range).map(m => `<span class="tl-hl" style="--m:${m - range.start}">${fmtMin(m)}</span>`).join('')}
         </div>
         <div class="tl-body">
-            ${gridLines(range)}
+            ${gridLines(range, slots)}
             ${dayEvents(slots, day, range)}
             ${today ? nowLine(range, true) : ''}
         </div>
@@ -287,7 +293,7 @@ export function renderWeekLayout() {
         const label = date ? `${DAY_NAMES[d]} ${czDate(date)}` : DAY_NAMES[d];
         const today = isToday(d);
         return `<section class="wg-col${today ? ' today' : ''}" aria-label="${esc(label)}">
-            ${gridLines(range)}
+            ${gridLines(range, slots)}
             ${slots.size ? dayEvents(slots, d, range, { compact: false }) : '<p class="wg-free">volno</p>'}
             ${today ? nowLine(range, false) : ''}
         </section>`;

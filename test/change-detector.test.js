@@ -394,7 +394,7 @@ test('datová zpráva FCM se vejde pod limit 4096 B i při 200 změnách', () =>
     const data = {
         type: 'timetable_change', timetableType: 'Class', timetableId: 'ZL', scheduleType: 'Actual',
         changeCount: String(many.length), day: '0', timestamp: new Date(0).toISOString(),
-        title: '4.A AKTUÁLNÍ: Změny v rozvrhu', body: createChangeSummary(many), icon: '/icon-192.png',
+        title: '4.A AKTUÁLNÍ: Změny v rozvrhu', body: createChangeSummary(many), icon: '/icon-g-192.png',
         detailedBody: createDetailedChangeSummary(many),
     };
     assert.ok(bytes(JSON.stringify(data)) <= FCM_SAFE_DATA_BYTES, 'už výchozí rozpočet podrobného textu stačí');

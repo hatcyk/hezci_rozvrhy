@@ -1,4 +1,4 @@
-// Zvláštní režimy a pohyb: čára „teď“ bez překreslování, omezený pohyb, zvýšený
+// Zvláštní režimy a pohyb: čára „teď“ bez překreslování a bez nekonečného pulzování, omezený pohyb, zvýšený
 // kontrast (iOS a macOS „Zvýšit kontrast“), vysoký kontrast Windows a najetí myší
 // na blok hodiny ve světlém režimu.
 const { test, expect } = require('./support/fixtures');
@@ -26,13 +26,28 @@ const infiniteAnimations = () => document.getAnimations()
     props: [...new Set(a.effect.getKeyframes().flatMap(k => Object.keys(k)))].filter(p => !['offset', 'computedOffset', 'easing', 'composite'].includes(p)),
   }));
 
+/** Animace čáry „teď“ (kroužek kolem bodu): vlastnosti, konec v ms a stav. */
+const nowLineAnimations = () => document.getAnimations()
+  .filter(a => a.effect && a.effect.target && a.effect.target.classList.contains('nowline'))
+  .map(a => ({
+    target: `nowline${a.effect.pseudoElement || ''}`,
+    props: [...new Set(a.effect.getKeyframes().flatMap(k => Object.keys(k)))].filter(p => !['offset', 'computedOffset', 'easing', 'composite'].includes(p)),
+    end: a.effect.getComputedTiming().endTime,
+  }));
+
 test.describe('Čára „teď“ a pohyb', () => {
-  test('bod čáry dýchá jen průhledností a měřítkem (běží v kompozitoru, bez překreslování)', async ({ page, app, isMobile }) => {
+  test('bod čáry dýchá jen průhledností a měřítkem a do 5 s se zastaví (kompozitor; WCAG 2.2.2)', async ({ page, app, isMobile }) => {
     await app.open('/', { reducedMotion: 'no-preference' });
     await openToday(page, app, isMobile);
-    const anims = await page.evaluate(infiniteAnimations);
+    const anims = await page.evaluate(nowLineAnimations);
     expect(anims.length, 'čára „teď“ má animaci').toBeGreaterThan(0);
-    for (const a of anims) expect(a.props.filter(p => p !== 'opacity' && p !== 'transform'), a.target).toEqual([]);
+    for (const a of anims) {
+      expect(a.props.filter(p => p !== 'opacity' && p !== 'transform'), a.target).toEqual([]);
+      // pulzování, které trvá déle než 5 s, by potřebovalo tlačítko pro zastavení
+      expect(a.end, `${a.target}: konec animace v ms`).toBeLessThanOrEqual(5000);
+    }
+    // na stránce s rozvrhem se pak nic nehýbe donekonečna
+    expect(await page.evaluate(infiniteAnimations)).toEqual([]);
   });
 
   test('omezený pohyb: nic se samo nepohybuje', async ({ page, app, isMobile }) => {

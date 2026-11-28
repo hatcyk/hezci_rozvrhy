@@ -40,7 +40,7 @@
   .view-seg::-webkit-scrollbar { display: none; }
   .view-seg > button { min-height: 38px; padding: 0 16px; }
   .view-seg[hidden] { display: none; }
-  .view-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 12px; flex: 1 1 380px; min-width: 0; }
+  .view-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.375rem, 1fr)); gap: 10px 12px; flex: 1 1 380px; min-width: 0; }
   .view-fields .g-field > span { padding-left: 2px; }
   .view-fields select:disabled { opacity: .55; }
   .view-now { min-height: var(--tap); padding: 0 18px; font-size: var(--fs-body); --is: 18px; }
@@ -101,18 +101,18 @@
   .chg-class-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 8px; padding: 6px 6px 4px 16px; }
   .chg-class-title { display: flex; align-items: baseline; gap: 10px; font-size: var(--fs-title3); font-weight: 600; letter-spacing: -.01em; }
   .chg-count { font-size: var(--fs-foot); font-weight: 600; color: var(--tx-2); letter-spacing: 0; }
-  .chg-open { min-height: var(--tap); padding: 0 10px 0 14px; gap: 2px; font-size: 14px; --is: 16px; }
+  .chg-open { min-height: var(--tap); padding: 0 10px 0 14px; gap: 2px; font-size: var(--fs-sub); --is: 16px; }
   .chg-skel { display: grid; gap: 8px; padding: 14px 16px 16px; }
   .chg-skel-head { height: 22px; width: 30%; }
   .chg-skel-row { height: 46px; }
 
   /* úzký modul (telefon): hodina vlevo, „nyní“ nahoře, „původně“ pod ním */
-  @container (max-width: 600px) {
+  @container (max-width: 37.5rem) {
     .chg-table thead {
       position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
     }
     .chg-table, .chg-table tbody { display: block; }
-    .chg-table tr { display: grid; grid-template-columns: 66px minmax(0, 1fr); grid-template-areas: "h after" "h before"; }
+    .chg-table tr { display: grid; grid-template-columns: 4.375rem minmax(0, 1fr); grid-template-areas: "h after" "h before"; }
     .chg-table tbody tr + tr { border-top: 1px solid var(--hair); }
     .chg-table tbody tr + tr > * { border-top: 0; }
     .chg-table tbody th { grid-area: h; width: auto; }
@@ -127,11 +127,20 @@
     .chg-h .chg-t2 { opacity: .85; }
     .chg-table tbody .chg-h { padding-left: 20px; }
   }
+  /* velmi úzký modul pro dané písmo (velké písmo na úzkém telefonu): hodina a čas nad změnou,
+     text změny na celou šířku; proužek druhu změny vede podél celého řádku */
+  @container (max-width: 16rem) {
+    .chg-table tr { position: relative; grid-template-columns: minmax(0, 1fr); grid-template-areas: "h" "after" "before"; }
+    .chg-table tbody .chg-h { position: static; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; padding: 11px 14px 0 20px; }
+    .chg-h .chg-time { display: inline; }
+    .chg-h .chg-dash { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+    .chg-table .chg-after, .chg-table .chg-before { padding-left: 20px; }
+  }
 
   /* ---------- Volné učebny ---------- */
   .rooms-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .rooms-lead { display: grid; gap: 2px; min-width: 0; }
-  .rooms-lead-num { font-size: 22px; font-weight: 600; letter-spacing: -.01em; }
+  .rooms-lead-num { font-size: 1.375rem; font-weight: 600; letter-spacing: -.01em; }
   .rooms-lead-when { font-size: var(--fs-body); font-weight: 500; color: var(--tx-2); }
   .rooms-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .rooms-grid[aria-busy="true"] { cursor: progress; }
@@ -141,12 +150,13 @@
   .rooms-when { font-size: var(--fs-em); font-weight: 700; }
   .rooms-day, .rooms-hour { font-size: var(--fs-foot); font-weight: 500; color: var(--tx-2); }
   .rooms-count { font-size: var(--fs-foot); font-weight: 600; color: var(--tx-2); }
-  .rooms-tiles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 8px; }
+  /* dlaždice v rem: se zvětšeným písmem se název učebny nezalomí uprostřed („A1 / 01“) */
+  .rooms-tiles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(6.25rem, 1fr)); gap: 8px; }
   .room-item { position: relative; border-radius: var(--r-card); background: var(--blk); box-shadow: inset 0 1px 0 var(--hi); }
   .room-link {
-    display: flex; align-items: flex-end; min-height: 88px; padding: 10px 12px 9px;
+    display: flex; align-items: flex-end; min-height: 5.5rem; padding: 10px 12px 9px;
     border-radius: inherit; color: var(--tx); text-decoration: none;
-    font-size: 28px; font-weight: 300; line-height: 1; letter-spacing: -.01em; font-variant-numeric: tabular-nums;
+    font-size: var(--fs-title); font-weight: 300; line-height: 1; letter-spacing: -.01em; font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
   }
   .room-link:hover { background: var(--solid-strong); }
@@ -157,7 +167,7 @@
   .room-hide:hover { color: var(--tx); background: var(--solid-strong); }
   .rooms-empty { padding: 18px 12px; }
   .rooms-skel-head { height: 22px; width: 45%; margin-bottom: 12px; }
-  .rooms-skel-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 8px; }
+  .rooms-skel-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.25rem, 1fr)); gap: 8px; }
   .rooms-skel-tile { height: 88px; border-radius: var(--r-card); }
 
   .rooms-hidden { border-radius: var(--r-mod); overflow: hidden; }
@@ -178,7 +188,8 @@
   /* ---------- Společné volno ---------- */
   .common-pick { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .common-add { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
-  .common-add .g-field { flex: 1 1 12em; }
+  /* základ podle textu „Vyberte ze seznamu…“: užší pole ho ořízlo (360 px), tlačítko pak jde pod pole */
+  .common-add .g-field { flex: 1 1 13rem; }
   .common-add .g-field { min-width: 0; }
   /* pole se smí zúžit pod šířku nejdelší volby (200% zvětšení, úzké telefony) */
   .view-fields .g-field, .common-add .g-field { grid-template-columns: minmax(0, 1fr); }
@@ -209,7 +220,8 @@
   .common-none { color: var(--tx-2); }
 
   .table-scroll { position: relative; overflow-x: auto; margin-inline: -6px; padding-inline: 2px; }
-  .common-grid { width: 100%; min-width: 300px; border-collapse: separate; border-spacing: 4px; table-layout: fixed; }
+  /* nejmenší šířka v rem: s velkým písmem se tabulka posune do strany ve svém rámečku, buňky se nezúží pod text */
+  .common-grid { width: 100%; min-width: 18.75rem; border-collapse: separate; border-spacing: 4px; table-layout: fixed; }
   .common-grid thead th { padding: 2px 2px 4px; font-size: var(--fs-foot); font-weight: 600; color: var(--tx-2); text-align: center; }
   .common-grid thead th:first-child { width: 6.6em; }
   .common-grid tbody th { padding: 4px 2px; text-align: left; vertical-align: middle; font-weight: 400; }
@@ -217,10 +229,10 @@
   .cg-time { display: block; font-size: var(--fs-caption); font-weight: 500; color: var(--tx-2); white-space: nowrap; }
   .cg-busy-n { display: none; align-items: center; justify-content: center; gap: 2px; font-size: var(--fs-foot); --is: 12px; }
   .common-mod { container-type: inline-size; }
-  @container (max-width: 300px) {
+  @container (max-width: 18.75rem) {
     .common-summary li { grid-template-columns: minmax(0, 1fr); }
   }
-  @container (max-width: 640px) {
+  @container (max-width: 40rem) {
     .cg-time { display: grid; }
     .cg-dash { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .cg-busy { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -239,7 +251,7 @@
   .common-legend li { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 10px; }
   .common-legend li > span:last-child { flex: 1 1 12em; min-width: 0; }
   .common-legend strong { color: var(--tx); }
-  .cg-sample { display: inline-grid; place-items: center; flex: none; width: 76px; height: 30px; padding: 0 4px; }
+  .cg-sample { display: inline-grid; place-items: center; flex: none; min-width: 4.75rem; height: auto; min-height: 1.875rem; padding: 0 6px; }
 
   /* ---------- rozložení podle šířky ---------- */
   @media (max-width: 1079px) {
@@ -248,10 +260,20 @@
     .view-act { width: var(--tap); padding: 0; border-radius: 50%; --is: 20px; }
     .view-act-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .view-fields--3 > :first-child { grid-column: 1 / -1; }
+    /* Třída a Vyučující nejvýš dvě vedle sebe: na tabletu měly čtvrtinu řádku a hodnota se ořízla
+       („Všichni vyučujíc“) */
+    .view-fields--3 { grid-template-columns: repeat(auto-fit, minmax(max(9.375rem, calc(50% - 6px)), 1fr)); }
     .view-fields--stack { grid-template-columns: 1fr; }
     .view-controls { gap: 10px; }
     .view-seg { width: 100%; }
     .view-seg > button { flex: 1; padding: 0 10px; }
+  }
+  /* úzký telefon nebo velké písmo: posuvník segmentu je skrytý, takže tlačítko, které se nevešlo,
+     utíkalo za okraj bez náznaku („Stálý rozvr…“ na 320 px). Tlačítka mají šířku podle popisku,
+     a když se ani tak nevejdou, zúží se a popisek se zalomí */
+  .view-controls { container-type: inline-size; }
+  @container (max-width: 22rem) {
+    .view-seg > button { flex: 1 1 auto; padding: 4px 8px; white-space: normal; text-align: center; line-height: 1.2; }
   }
   @media (min-width: 1080px) {
     .app-view { gap: 16px; }
@@ -261,8 +283,8 @@
     .rooms-top { justify-content: flex-start; gap: 28px; }
     .view-title { font-size: var(--fs-large); }
     .rooms-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
-    .room-link { font-size: 32px; min-height: 96px; }
-    .rooms-tiles, .rooms-skel-tiles { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); }
+    .room-link { font-size: 2rem; min-height: 6rem; }
+    .rooms-tiles, .rooms-skel-tiles { grid-template-columns: repeat(auto-fill, minmax(7.375rem, 1fr)); }
     .cg-cell { height: 54px; }
   }
   /* 1080–1300 px: užší obsah vedle panelu */

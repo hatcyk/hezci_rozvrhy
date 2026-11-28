@@ -161,9 +161,9 @@ test.describe('Service worker', () => {
     expect(await site.caches()).toEqual({ [SHELL_A]: PRECACHE_COUNT });
     const keys = await site.shellKeys(SHELL_A);
     expect(keys).toContain('/');
-    expect(keys.filter((k) => /icon-(180|512)|maskable|spsd_lo|index\.html/.test(k) && k !== '/spsd_logo_white.png')).toEqual([]);
+    expect(keys.filter((k) => /icon-(g-)?(180|512)|maskable|spsd_lo|index\.html/.test(k) && k !== '/spsd_logo_white.png')).toEqual([]);
     // Ikona v zavřeném dialogu nastavení se se stránkou nestahuje
-    expect(pageRequests).not.toContain('/icon-192.png');
+    expect(pageRequests).not.toContain('/icon-g-192.png');
 
     // Skripty Firebase prošly kontrolou otisku (atrapa má vlastní)
     expect(await site.sdkRuns()).toBe(4);

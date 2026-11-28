@@ -59,3 +59,33 @@ test.describe('Bloky hodin bez useknutého textu', () => {
     });
   }
 });
+
+// Vodorovná čára mřížky (celá hodina) vede pod bloky. Zrušená hodina je průhledná s červeným
+// obrysem, takže čára byla vidět skrz ni a přes její text vypadala jako přeškrtnutí. Čára proto
+// není tam, kde je v daném dni nebo sloupci hodina.
+test.describe('Čáry mřížky', () => {
+  for (const layout of ['week-view', 'day']) {
+    test(`${layout === 'day' ? 'Den' : 'Týden'}: čára celé hodiny nevede přes blok hodiny`, async ({ page, app, isMobile }) => {
+      test.skip(isMobile && layout === 'week-view', 'Týden je jen na počítači');
+      await app.open('/', { reducedMotion: 'reduce', layout });
+      await app.timetableReady();
+      await app.openDay(isMobile);
+      await expect(page.locator('.ev').first()).toBeVisible();
+      const crossed = await page.evaluate(() => {
+        const out = [];
+        for (const body of document.querySelectorAll('.tl-body, .wg-col')) {
+          if (!body.offsetParent) continue;
+          const blocks = [...body.querySelectorAll('.ev')].map(e => [e.getBoundingClientRect(), e]);
+          for (const gl of body.querySelectorAll('.tl-gl')) {
+            const y = gl.getBoundingClientRect().top;
+            for (const [r, e] of blocks) {
+              if (y > r.top + 1 && y < r.bottom - 1) out.push(`${e.querySelector('.ev-s')?.textContent.trim()}${e.classList.contains('is-cancelled') ? ' (odpadá)' : ''} v ${Math.round(y - r.top)} px`);
+            }
+          }
+        }
+        return out;
+      });
+      expect(crossed, 'čára mřížky přes blok hodiny').toEqual([]);
+    });
+  }
+});

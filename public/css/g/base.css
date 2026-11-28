@@ -50,7 +50,7 @@
   .g-sky { display: none; }
   h1, h2, h3, h4 { font-weight: 700; line-height: 1.15; letter-spacing: -.01em; }
   a { text-decoration-thickness: 1px; text-underline-offset: 2px; }
-  ::selection { background: rgb(255 210 94 / .45); color: var(--tx); }
+  ::selection { background: var(--selection); color: var(--tx); }
 
   /* fokus: zlatý obrys, kontrastní na ranní i noční obloze, na skle i na blocích */
   :focus-visible { outline: 3px solid var(--now); outline-offset: 2px; }
@@ -119,17 +119,17 @@
     display: inline-flex; align-items: center; justify-content: center; gap: 8px;
     min-height: var(--tap); padding: 0 18px; border-radius: var(--r-pill);
     background: var(--chip); color: var(--tx); font-size: var(--fs-body); font-weight: 600;
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / .16); text-decoration: none; white-space: nowrap;
+    box-shadow: inset 0 1px 0 var(--hi-soft); text-decoration: none; white-space: nowrap;
     --is: 18px;
   }
   .g-btn:hover { background: var(--chip-hover); }
   .g-btn:active { background: var(--chip-press); }
   .g-btn[disabled], .g-btn[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
   .g-btn--primary { background: var(--now); color: var(--now-ink); box-shadow: none; }
-  .g-btn--primary:hover { background: #FFDC7A; }
+  .g-btn--primary:hover { background: var(--now-hover); }
   .g-btn--quiet { background: transparent; box-shadow: none; }
   .g-btn--quiet:hover { background: var(--chip); }
-  .g-btn--small { min-height: 36px; padding: 0 14px; font-size: 14px; --is: 16px; }
+  .g-btn--small { min-height: 36px; padding: 0 14px; font-size: var(--fs-sub); --is: 16px; }
 
   /* kulaté tlačítko (ikona) */
   .g-circle {
@@ -144,7 +144,7 @@
   .g-seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--r-card); }
   .g-seg > button, .g-seg > a {
     min-height: 36px; padding: 0 14px; border-radius: 11px;
-    font-size: 14px; font-weight: 500; color: var(--tx-2); text-decoration: none;
+    font-size: var(--fs-sub); font-weight: 500; color: var(--tx-2); text-decoration: none;
     display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
   }
   /* vybraný segment: bílá plocha s tmavým písmem jako vybraný čip; světlejší čip se od nevybraných
@@ -158,15 +158,15 @@
   .g-chip {
     display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px;
     border-radius: var(--r-pill); background: var(--chip); color: var(--tx);
-    font-size: 14px; font-weight: 600; --is: 16px; white-space: nowrap;
+    font-size: var(--fs-sub); font-weight: 600; --is: 16px; white-space: nowrap;
   }
   .g-chip:hover { background: var(--chip-hover); }
   .g-chip[aria-pressed="true"] { background: var(--tx); color: var(--now-ink); }
 
   /* počet (zlatá kapka) */
   .g-count {
-    display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px;
-    border-radius: 9px; background: var(--now); color: var(--now-ink); font-size: 11px; font-weight: 700; line-height: 1;
+    display: inline-grid; place-items: center; min-width: 1.125rem; height: 1.125rem; padding: 0 5px;
+    border-radius: var(--r-pill); background: var(--now); color: var(--now-ink); font-size: var(--fs-mini); font-weight: 700; line-height: 1;
   }
 
   /* pole formuláře */
@@ -181,7 +181,7 @@
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     background-repeat: no-repeat; background-position: right 12px center;
   }
-  .g-field select option { color: #10243A; background: #fff; }
+  .g-field select option { color: var(--option-ink); background: var(--option-bg); }
   .g-input::placeholder { color: var(--tx-2); opacity: 1; }
 
   /* seskupený seznam (iOS) */
@@ -204,7 +204,7 @@
 
   /* proužek stavu na bloku/řádku: nastav --bar */
   .g-bar { position: relative; }
-  .g-bar::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--bar, rgb(255 255 255 / .55)); border-radius: 4px 0 0 4px; }
+  .g-bar::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--bar, var(--mark)); border-radius: 4px 0 0 4px; }
   .g-bar--now { --bar: var(--now); }
   .g-bar--sub { --bar: var(--sub); }
   .g-bar--room { --bar: var(--room); }
@@ -218,14 +218,14 @@
   /* hláška (kapsle) */
   .g-banner {
     display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 14px; border-radius: var(--r-card);
-    font-size: 14px; font-weight: 500; --is: 18px;
+    font-size: var(--fs-sub); font-weight: 500; --is: 18px;
   }
   .g-banner .g-btn { margin-left: auto; }
   .g-banner--warn svg:first-child { color: var(--now); }
   .g-banner--error svg:first-child { color: var(--cancel); }
 
   /* zástupné bloky při načítání (bez blikání) */
-  .g-skel { border-radius: var(--r-block); background: rgb(255 255 255 / .10); }
+  .g-skel { border-radius: var(--r-block); background: var(--skel); }
 
   /* spodní panel / dialog: <dialog class="g-sheet"> */
   .g-sheet {
@@ -235,7 +235,7 @@
     max-width: min(560px, calc(100vw - 24px)); max-height: min(86dvh, 820px); overflow: auto;
   }
   .g-sheet::backdrop { background: var(--backdrop); }
-  .g-sheet-handle { width: 40px; height: 5px; border-radius: 3px; background: rgb(255 255 255 / .35); margin: 8px auto 0; }
+  .g-sheet-handle { width: 40px; height: 5px; border-radius: 3px; background: var(--handle); margin: 8px auto 0; }
   .g-sheet-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px 8px; }
   .g-sheet-head h2 { font-size: var(--fs-title3); font-weight: 700; }
   .g-sheet-head .g-circle { margin-left: auto; width: 36px; height: 36px; --is: 18px; }
@@ -252,7 +252,7 @@
   /* toast nad spodní lištou */
   .g-toast {
     display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-radius: var(--r-pill);
-    font-size: 14px; font-weight: 600; --is: 18px;
+    font-size: var(--fs-sub); font-weight: 600; --is: 18px;
   }
 }
 
