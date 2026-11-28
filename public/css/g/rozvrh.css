@@ -186,6 +186,13 @@
      se celý (dřív ho flexbox stlačil a byl vidět jen horní půlkou); přednost má 1. řádek, pak 2., pak 3. */
   .ev-l1, .ev-l2, .ev-l3 { flex: none; width: 100%; }
   .ev.g-bar::before { border-radius: var(--r-block) 0 0 var(--r-block); }
+  /* běžná hodina bez stavu nemá světlý proužek vlevo (v noci --hour-rule je průhledný, ráno zůstává);
+     proužek nesou jen změněné hodiny (g-bar--…) a „teď“ (current-time, žlutý) */
+  .lesson.g-bar:not([class*="g-bar--"]):not(.current-time)::before { background: var(--hour-rule); }
+  /* běžná hodina (karta): odlesk skla na horní hraně, tmavý okraj uvnitř i vně (reference); odpadlá má vlastní obrys */
+  .ev:not(.is-cancelled), .card-main:not(.is-cancelled), .card-half:not(.is-cancelled) {
+    box-shadow: inset 0 2px 0 var(--blk-gloss), inset 0 0 0 1px var(--blk-rim), 0 0 0 1px var(--blk-edge);
+  }
   /* najetí myší mění jen podklad: filtr brightness() zesvětlil i bílý text, který světlejší být nemůže,
      a tlumený text klesl ráno na 4,42 : 1 */
   .ev:hover { background: var(--blk-hover); }

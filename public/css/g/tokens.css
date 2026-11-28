@@ -177,6 +177,13 @@
          štítek „odpadá“ na fialové má světlejší odstín (4,37 : 1 by nestačilo, 5,08 : 1 ano) */
       --blk-off: light-dark(transparent, #56466E);
       --blk-off-hover: light-dark(rgb(255 255 255 / .06), #62527B);
+      /* běžná hodina bez stavu: levý proužek jen ráno (--mark); v noci průhledný, jak na referenci */
+      --hour-rule: light-dark(var(--mark), transparent);
+      /* odlesk skla na horní hraně běžné hodiny (noc, reference #36538B–#3B578F); ráno žádný */
+      --blk-gloss: light-dark(transparent, #3B578F);
+      /* tmavý okraj běžné hodiny: uvnitř 1 px (reference #1E3662), vně 1 px (#051A40); ráno žádný */
+      --blk-rim: light-dark(transparent, #1E3662);
+      --blk-edge: light-dark(transparent, #051A40);
       /* vyučující na bloku: ráno o něco průhlednější, aby na světlejším #44669A zůstal nad 4,5 : 1 (4,51 : 1 by byl hranice) */
       --tx-teacher: light-dark(rgb(255 255 255 / .84), rgb(255 255 255 / .82));
       --off-line: light-dark(var(--cancel-line), transparent);
@@ -222,6 +229,7 @@
       --ctl: #15274B; --ctl-hover: #1C3265; --hour: #304C7F; --hour-hover: #3B5B92; --hour-now: #162E5C; --hour-now-ring: var(--now); --now-card: #162E5C;
       --side-rule: #192E53; --side-face: transparent; --side-rim: transparent;
       --blk-off: #56466E; --blk-off-hover: #62527B; --off-line: transparent; --cancel-off: #FFB8AB;
+      --hour-rule: transparent; --blk-gloss: #3B578F; --blk-rim: #1E3662; --blk-edge: #051A40;
       --tx-teacher: rgb(255 255 255 / .82);
     }
     :root:where([data-theme="light"]:not([data-kiosk])), .set-theme-sky--light, .set-theme-sky--system::before {
@@ -236,6 +244,7 @@
       --ctl: rgb(255 255 255 / .14); --ctl-hover: rgb(255 255 255 / .20); --hour: transparent; --hour-hover: rgb(255 255 255 / .06); --hour-now: rgb(255 255 255 / .14); --hour-now-ring: transparent; --now-card: rgb(255 255 255 / .14);
       --side-rule: transparent; --side-face: var(--glass); --side-rim: var(--rim);
       --blk-off: transparent; --blk-off-hover: rgb(255 255 255 / .06); --off-line: var(--cancel-line); --cancel-off: #FFA394;
+      --hour-rule: var(--mark); --blk-gloss: transparent; --blk-rim: transparent; --blk-edge: transparent;
       --tx-teacher: rgb(255 255 255 / .84);
     }
     /* omezená průhlednost a zvýšený kontrast v náhledu oblohy: rámeček vybraného náhledu (--sheet) jako s light-dark() */
