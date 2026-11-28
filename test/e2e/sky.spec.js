@@ -248,8 +248,12 @@ test.describe('Animované pozadí nezhorší kontrast', () => {
       const hideAll = await page.addStyleTag({ content: '.app-container, .toast-container { visibility: hidden !important; }' });
       const sky = await staticAndAnimated(page, { x: 0, y: 0, width: view.width, height: view.height }, 16);
       expect(sky.moving, `obloha: ${sky.moving.toFixed(4)} proti ${sky.still.toFixed(4)}`).toBeLessThanOrEqual(limit(sky.still));
-      // a přitom je pohyb vidět: průměrná změna jasu aspoň 1,5 % (naměřeno 2–10 % podle motivu a fáze)
-      expect(sky.changed, 'animace oblohu viditelně mění').toBeGreaterThanOrEqual(0.015);
+      // a přitom je pohyb vidět: průměrná změna jasu aspoň 0,2 % celé plochy (horizont), vlna je úzký pás
+      // a její pohyb se měří zvlášť níže; průměr přes celou plochu by ji přehlušil
+      expect(sky.changed, 'animace oblohu viditelně mění').toBeGreaterThanOrEqual(0.002);
+      // vlna vlevo dole: v jejím pásu se barva mění výrazně (průhlednost a posun v kroku 1/16 cyklu)
+      const wave = await staticAndAnimated(page, { x: 0, y: view.height - 130, width: 260, height: 130 }, 4);
+      expect(wave.changed, 'vlna se pohybuje').toBeGreaterThanOrEqual(0.02);
       await hideAll.evaluate(el => el.remove());
 
       // 2) sklo navigace (rozostření se sytostí 170 %) nad oblohou: obsah a vše na skle schované

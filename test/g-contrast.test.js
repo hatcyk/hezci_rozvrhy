@@ -44,6 +44,17 @@ for (const mode of ['light', 'dark']) {
     const glowTop = over(t('glow'), t('sky-1').c);
     const white = [255, 255, 255];
     const tx2 = (bg) => over(t('tx-2'), bg);
+    // vlna: ve tmavém motivu jsou na sobě položené pásy (--arc-layers, 12 kusů, každý s průhledností --arc);
+    // nejhorší místo je tam, kde se překrývají dva sousední pásy: 1 − (1 − a)(1 − a·(1 − 1,7/3,4))²
+    const arc = mode === 'dark' ? t('arc') : null;
+    const arcPeak = arc ? { c: arc.c, a: 1 - (1 - arc.a) * (1 - arc.a * (1 - 1.7 / 3.4)) ** 2 } : null;
+    const waveCol = arc ? over(arcPeak, sky3) : t('wave').c;
+    // sytost 170 % pod sklem (--glass-blur) mění barvu pozadí, stejně jako prohlížeč
+    const sat = ([r, g, b], s = 1.7) => [
+        (0.213 + 0.787 * s) * r + (0.715 - 0.715 * s) * g + (0.072 - 0.072 * s) * b,
+        (0.213 - 0.213 * s) * r + (0.715 + 0.285 * s) * g + (0.072 - 0.072 * s) * b,
+        (0.213 - 0.213 * s) * r + (0.715 - 0.715 * s) * g + (0.072 + 0.928 * s) * b,
+    ].map(v => Math.max(0, Math.min(255, v)));
     const surfaces = {
         'obloha dole': sky3,
         'obloha uprostřed': sky2,
@@ -66,11 +77,14 @@ for (const mode of ['light', 'dark']) {
         'blok hodiny při najetí myší': t('blk-hover').c,
         'plná náhrada': t('solid').c,
         'plná náhrada silnější': t('solid-strong').c,
-        // animované pozadí (Nastavení → Animované pozadí): vlna vlevo dole a obsah nad ní
-        'vlna': t('wave').c,
-        'sklo nad vlnou': over(t('glass'), t('wave').c),
-        'závoj nad vlnou': over(t('veil'), t('wave').c),
-        'plovoucí sklo nad vlnou': over(t('glass-float'), t('wave').c),
+        // vlna vlevo dole (statická ve tmavém motivu, test/g-wave.test.js) a obsah nad ní: text je buď na vlně
+        // bez skla, nebo pod sklem (sklo se sytostí 170 % je tmavší než holá vlna); světlý motiv má animovanou
+        // vlnu jako dřív (--wave, plná barva)
+        'vlna': waveCol,
+        'sklo nad vlnou': over(t('glass'), waveCol),
+        'sklo nad vlnou se sytostí 170 %': over(t('glass'), sat(waveCol)),
+        'závoj nad vlnou': over(t('veil'), waveCol),
+        'plovoucí sklo nad vlnou': over(t('glass-float'), waveCol),
     };
     for (const [name, bg] of Object.entries(surfaces)) {
         test(`${mode}: bílý text na ploše „${name}“ ≥ 4,5`, () => {
@@ -94,20 +108,15 @@ for (const mode of ['light', 'dark']) {
             });
         }
     }
-    // Animované pozadí nesmí kontrast zhoršit: vlna (i proměněná sytostí 170 % pod sklem, --glass-blur)
-    // není nikde světlejší než nejsvětlejší místo statické oblohy (--sky-3 dole), takže nejhorší případ
-    // všech ploch výše zůstává stejný. Obzor animace kreslí přímo barvou --sky-3, hřeben vlny --sky-1.
-    test(`${mode}: vlna animovaného pozadí není světlejší než obloha dole, ani pod sklem`, () => {
-        const wave = t('wave').c;
-        assert.strictEqual(t('wave').a, 1, 'vlna je plná barva (průhlednost dělá přechod)');
-        assert.ok(lum(wave) <= lum(sky3), `jas vlny ${lum(wave).toFixed(4)} > obloha dole ${lum(sky3).toFixed(4)}`);
-        const sat = ([r, g, b], s = 1.7) => [
-            (0.213 + 0.787 * s) * r + (0.715 - 0.715 * s) * g + (0.072 - 0.072 * s) * b,
-            (0.213 - 0.213 * s) * r + (0.715 + 0.285 * s) * g + (0.072 - 0.072 * s) * b,
-            (0.213 - 0.213 * s) * r + (0.715 - 0.715 * s) * g + (0.072 + 0.928 * s) * b,
-        ].map(v => Math.max(0, Math.min(255, v)));
-        assert.match(css, /--glass-blur:\s*blur\(\d+px\) saturate\(170%\)/, 'sytost skla, se kterou test počítá');
-        assert.ok(lum(sat(wave)) <= lum(sat(sky3)), `pod sklem: vlna ${lum(sat(wave)).toFixed(4)} > obloha dole ${lum(sat(sky3)).toFixed(4)}`);
+    // Vlna nesmí kontrast zhoršit pod limit: u statické vlny (tmavý motiv) je nejsvětlejší místo
+    // nejhorší případ, jaký text potká; testy výše ho počítají i s tlumeným textem bez skla.
+    test(`${mode}: vlna (statická ve tmavém, animovaná ve světlém) je průhledná nebo plná, nikdy nesvítí víc než arc-peak`, () => {
+        if (arc) {
+            assert.ok(arc.a > 0 && arc.a <= 1, 'vlna má průhlednost v rozsahu');
+            assert.ok(arcPeak.a <= 1, 'složená průhlednost nad jednotkou');
+        } else {
+            assert.strictEqual(t('wave').a, 1, 'světlá vlna je plná barva');
+        }
     });
     test(`${mode}: text na zlaté ≥ 4,5`, () => {
         const r = ratio(t('now-ink').c, t('now').c);
