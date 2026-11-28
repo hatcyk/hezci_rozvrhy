@@ -148,6 +148,14 @@ for (const mode of ['light', 'dark']) {
         assert.ok(r >= 4.5, `${r.toFixed(2)} : 1`);
     });
     // rámeček fokusu (outline-offset 2 px) leží vně položky, na skle lišty; v noci i přes modrou pilulku
+    // vybranost bez bílého obrysu: 1px okraj v odlesku skla (#5B8CFF) musí být vidět proti skle panelu/lišty
+    if (mode === 'dark') {
+        test('tmavý: 1px okraj aktivní položky navigace není bílý a je vidět ≥ 3 : 1 proti skle', () => {
+            assert.notDeepStrictEqual(t('nav-on-ring').c, white);
+            const r = ratio(t('nav-on-ring').c, surfaces['sklo']);
+            assert.ok(r >= 3, `${r.toFixed(2)} : 1`);
+        });
+    }
     test(`${mode}: zlatý fokus z klávesnice u aktivní položky navigace ≥ 3`, () => {
         assert.ok(ratio(t('now').c, surfaces['plovoucí sklo nad oblohou']) >= 3);
         if (mode === 'dark') assert.ok(ratio(t('now').c, t('nav-on').c) >= 3, `${ratio(t('now').c, t('nav-on').c).toFixed(2)} : 1`);
@@ -162,8 +170,8 @@ for (const mode of ['light', 'dark']) {
 // (Stálý/Aktuální/Příští, Den/Týden, rychlé dny) zůstávají bílé (--tx). Hlídá to CSS, ne jen tokeny.
 test('aktivní položka navigace v shell.css čte --nav-on, segmenty zůstávají na --tx', () => {
     const shell = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'g', 'shell.css'), 'utf8');
-    assert.match(shell, /\.view-nav a\[aria-current\] \{ background: var\(--nav-on\); color: var\(--nav-on-ink\); box-shadow: inset 0 0 0 2px var\(--nav-on-ring\); \}/);
-    assert.match(shell, /\.side-item\[aria-current\] \{ background: var\(--nav-on\); color: var\(--nav-on-ink\); font-weight: 600; box-shadow: inset 0 0 0 2px var\(--nav-on-ring\); \}/);
+    assert.match(shell, /\.view-nav a\[aria-current\] \{ background: var\(--nav-on\); color: var\(--nav-on-ink\); box-shadow: inset 0 0 0 1px var\(--nav-on-ring\); \}/);
+    assert.match(shell, /\.side-item\[aria-current\] \{ background: var\(--nav-on\); color: var\(--nav-on-ink\); font-weight: 600; box-shadow: inset 0 0 0 1px var\(--nav-on-ring\); \}/);
     const base = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'g', 'base.css'), 'utf8');
     assert.match(base, /\.g-chip\[aria-pressed="true"\] \{ background: var\(--tx\); color: var\(--now-ink\); \}/);
 });
