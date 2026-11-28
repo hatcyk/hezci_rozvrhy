@@ -300,6 +300,43 @@ test.describe('Panel Upozornění: stav doručení', () => {
     await expect.poll(() => calls.subscribe.length, 'token tohoto prohlížeče se znovu uloží').toBe(1);
   });
 
+  test('5b. povolení v nastavení webu při otevřeném panelu (událost „change“): stejně jako „Zkontrolovat znovu“ uloží token a ohlásí to', async ({ page, app, isMobile }) => {
+    const calls = await server(page, { watched: watch(CLASS), enabled: true });
+    const panel = await openPanel(page, app, isMobile, { push: { permission: 'denied', events: true } });
+    await expect(statusText(panel)).toHaveText('Blokováno prohlížečem · nic vám nepřijde');
+    // uživatel povolí oznámení u ikony vlevo od adresy, prohlížeč pošle „change“
+    await page.evaluate(() => window.__setPermission('granted'));
+    await expect(statusText(panel)).toHaveText('Zapnuto · hlídáme 1 rozvrh');
+    await expect.poll(() => calls.subscribe.length, 'token tohoto prohlížeče se znovu uloží').toBe(1);
+    expect(calls.subscribe[0].token).toBe('e2e-fcm-token');
+    await expect(live(page)).toHaveText('Povoleno, upozornění jsou zapnutá.');
+    expect(calls.writes, 'sledované rozvrhy se nemění').toEqual([]);
+  });
+
+  test('5c. povolení v nastavení webu se zavřeným panelem: token jde na server, zvonek i nabídka řeknou „zapnuto“', async ({ page, app, isMobile }) => {
+    const calls = await server(page, { watched: watch(CLASS), enabled: true });
+    await app.open('/', { push: { permission: 'denied', events: true } });
+    await app.timetableReady();
+    if (isMobile) await expect(page.locator('#notifMenuText')).toHaveText('Upozornění · blokováno');
+    else await expect(page.locator('#notificationBell')).toHaveAttribute('aria-label', 'Upozornění (blokována prohlížečem)');
+    await page.evaluate(() => window.__setPermission('granted'));
+    await expect.poll(() => calls.subscribe.length).toBe(1);
+    if (isMobile) await expect(page.locator('#notifMenuText')).toHaveText('Upozornění · zapnuto');
+    else await expect(page.locator('#notificationBell')).toHaveAttribute('aria-label', 'Upozornění (zapnuta)');
+  });
+
+  test('5d. „Povolit tady“ s událostí „change“ od prohlížeče: token jde na server jen jednou', async ({ page, app, isMobile }) => {
+    // odpověď na dotaz pošle „change“ ještě během zapínání; to token ukládá samo
+    const calls = await server(page, { watched: watch(CLASS), enabled: true });
+    const panel = await openPanel(page, app, isMobile, { push: { permission: 'default', answer: 'granted', events: true } });
+    await expect(statusText(panel)).toHaveText('Zapnuto, ale sem nepřijdou');
+    await panel.getByRole('button', { name: 'Povolit tady' }).click();
+    await expect(statusText(panel)).toHaveText('Zapnuto · hlídáme 1 rozvrh');
+    await page.waitForTimeout(800); // případné druhé uložení tokenu by mezitím odešlo
+    expect(calls.subscribe).toHaveLength(1);
+    expect((await page.evaluate(() => window.__pushLog)).filter(x => x === 'token')).toHaveLength(1);
+  });
+
   test('detail rozvrhu při zamítnutém oprávnění říká, že nic nepřijde', async ({ page, app, isMobile }) => {
     await server(page, { watched: watch(CLASS), enabled: true });
     const panel = await openPanel(page, app, isMobile, { push: { permission: 'denied' } });

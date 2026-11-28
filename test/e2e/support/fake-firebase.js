@@ -15,6 +15,10 @@
  *   oprávnění prohlížeče a odpověď na dotaz; service worker a Firebase Messaging (token
  *   'e2e-fcm-token') jsou atrapy. Pořadí volání zapisuje do window.__pushLog ('permission', 'sw',
  *   'token', 'deleteToken'), oprávnění jde změnit přes window.__setPermission(p).
+ *   S push.events: true vrací navigator.permissions.query({ name: 'notifications' }) atrapu,
+ *   které __setPermission i odpověď na dotaz pošlou událost „change“ (Chrome, když uživatel
+ *   oprávnění změní v nastavení webu nebo v dotazu). Bez něj se změna neohlásí, jako
+ *   v prohlížečích bez té události.
  */
 function installFakeFirebase({ docs, storage, offline, userId, denied = [], stalled = [], slow = {}, requireSignIn = false, push = null }) {
   const store = docs;
@@ -61,12 +65,25 @@ function installFakeFirebase({ docs, storage, offline, userId, denied = [], stal
     let permission = push.permission || 'default';
     const N = window.Notification;
     Object.defineProperty(N, 'permission', { configurable: true, get: () => permission });
+    const permissionStatus = new EventTarget();
     N.requestPermission = () => {
       log.push('permission');
+      const before = permission;
       if (permission === 'default') permission = push.answer || 'default';
+      // odpověď na dotaz ohlásí Chrome taky událostí „change“
+      if (push.events && permission !== before) setTimeout(() => permissionStatus.dispatchEvent(new Event('change')), 0);
       return Promise.resolve(permission);
     };
-    window.__setPermission = (p) => { permission = p; };
+    Object.defineProperty(permissionStatus, 'state', { get: () => (permission === 'default' ? 'prompt' : permission) });
+    window.__setPermission = (p) => {
+      permission = p;
+      if (push.events) permissionStatus.dispatchEvent(new Event('change'));
+    };
+    if (push.events) {
+      const real = navigator.permissions;
+      const permissions = { query: (d) => (d && d.name === 'notifications' ? Promise.resolve(permissionStatus) : real.query(d)) };
+      Object.defineProperty(Navigator.prototype, 'permissions', { configurable: true, get: () => permissions });
+    }
     const reg = { scope: `${location.origin}/`, active: null, pushManager: { getSubscription: async () => null } };
     const sw = {
       register: async () => { log.push('sw'); return reg; },

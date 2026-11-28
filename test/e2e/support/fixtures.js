@@ -62,7 +62,7 @@ const test = base.extend({
        *   docs?: Record<string, object|null>, storage?: Record<string,string>, offline?: boolean,
        *   reducedMotion?: 'reduce'|'no-preference', status?: object, denied?: string[], stalled?: string[],
        *   slow?: Record<string, number|'hang'>, requireSignIn?: boolean,
-       *   push?: { permission?: 'default'|'granted'|'denied', answer?: 'default'|'granted'|'denied' } }} [opts]  (support/fake-firebase.js)
+       *   push?: { permission?: 'default'|'granted'|'denied', answer?: 'default'|'granted'|'denied', events?: boolean } }} [opts]  (support/fake-firebase.js)
        */
       async open(url = '/', opts = {}) {
         const { time = NOW, theme = 'dark', layout, selected = 'Class:C2A', docs = {}, storage = {}, offline = false, reducedMotion = 'no-preference', denied = [], stalled = [], slow = {}, requireSignIn = false, push = null } = opts;

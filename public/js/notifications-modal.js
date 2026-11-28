@@ -367,23 +367,49 @@ async function disable() {
     }
 }
 
+/** Hlášení po kontrole oprávnění („Zkontrolovat znovu“ i změna v nastavení prohlížeče). */
+const RECHECK_WORD = {
+    blocked: 'Pořád blokováno. Povolte upozornění podle návodu a zkuste to znovu.',
+    on: 'Povoleno, upozornění jsou zapnutá.',
+    off: 'Povoleno. Upozornění zapnete přepínačem Posílat upozornění.',
+    elsewhere: 'Blokování je zrušené. Upozornění povolíte tlačítkem Povolit tady.',
+};
+
+/**
+ * Povoleno a na serveru zapnuto: token tohoto prohlížeče tiše zaregistrovat.
+ * Prohlížeč při odebrání oprávnění odběr ruší, takže starý token na serveru už nedoručí.
+ * @returns {Promise<string>} stav doručení potom
+ */
+async function registerIfOn(why) {
+    if (currentDeliveryStatus() !== 'on') return currentDeliveryStatus();
+    const result = await ensureTokenRegistered();
+    if (!result.ok) debug.warn(`Token not registered after ${why}:`, result.reason);
+    return currentDeliveryStatus();
+}
+
 /** „Zkontrolovat znovu“ po povolení v nastavení prohlížeče. */
 async function recheck() {
-    let status = currentDeliveryStatus();
-    if (status === 'on') {
-        // Povoleno a na serveru zapnuto: token tohoto prohlížeče tiše zaregistrovat
-        const result = await ensureTokenRegistered();
-        if (!result.ok) debug.warn('Token not registered after recheck:', result.reason);
-        status = currentDeliveryStatus();
-    }
-    const word = {
-        blocked: 'Pořád blokováno. Povolte upozornění podle návodu a zkuste to znovu.',
-        on: 'Povoleno, upozornění jsou zapnutá.',
-        off: 'Povoleno. Upozornění zapnete přepínačem Posílat upozornění.',
-        elsewhere: 'Blokování je zrušené. Upozornění povolíte tlačítkem Povolit tady.',
-    }[status] || '';
+    const status = await registerIfOn('recheck');
+    const word = RECHECK_WORD[status] || '';
     render({ focus: status === 'blocked' ? '#notifRecheck' : status === 'off' ? '#notifMaster' : status === 'elsewhere' ? '#notifHere' : '#notifModalTitle', keepScroll: status === 'blocked' });
     if (word) announce(word);
+}
+
+/**
+ * Oprávnění změněné v nastavení prohlížeče, panel otevřený i zavřený (Chrome pošle
+ * „change“): stav v panelu i na zvonku hned, a po povolení totéž co „Zkontrolovat
+ * znovu“, tedy token na server a hlášení. Fokus se nepřesouvá, uživatel byl jinde.
+ */
+async function onPermissionChange() {
+    syncChrome();
+    if (isOpen()) render({ keepFocus: true, keepScroll: true });
+    // Zapínání (dotaz z panelu) token ukládá samo
+    if (busy || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    const status = await registerIfOn('permission change');
+    syncChrome();
+    if (!isOpen()) return;
+    render({ keepFocus: true, keepScroll: true });
+    if (status === 'on' || status === 'off') announce(RECHECK_WORD[status]);
 }
 
 /* ── akce na kartách ───────────────────────────────────────────────────── */
@@ -749,15 +775,10 @@ export async function initNotificationButton() {
     }
     document.getElementById('debugSimulateChange')?.addEventListener('click', simulateTimetableChange);
 
-    // Oprávnění změněné v nastavení prohlížeče: stav v panelu i na zvonku hned
+    // Oprávnění změněné v nastavení prohlížeče: stav v panelu i na zvonku hned, po povolení token
     try {
         const permission = await navigator.permissions?.query({ name: 'notifications' });
-        if (permission) {
-            permission.addEventListener('change', () => {
-                syncChrome();
-                if (isOpen()) render({ keepFocus: true, keepScroll: true });
-            });
-        }
+        if (permission) permission.addEventListener('change', onPermissionChange);
     } catch { /* Permissions API bez „notifications“ (starší Safari) */ }
 
     await loadStartupNotificationPreferences();
