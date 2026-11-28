@@ -315,10 +315,10 @@
     .side-item[aria-current] small { color: inherit; }
     .side-empty { padding: 4px 10px; font-size: var(--fs-foot); color: var(--tx-2); line-height: 1.35; }
 
-    /* karta „teď“: text na čipu je plně bílý */
+    /* karta „teď“: modré sklo (--now-card), text je plně bílý */
     .now-card {
       display: block; margin-top: auto; padding: 14px; border-radius: var(--r-mod);
-      background: var(--chip); box-shadow: inset 0 1px 0 var(--hi-soft); color: var(--tx);
+      background: var(--now-card); box-shadow: inset 0 1px 0 var(--hi-soft); color: var(--tx);
     }
     .now-card[hidden] { display: none; }
     .side-favs + .now-card { margin-top: auto; }
@@ -327,6 +327,8 @@
     .now-s { margin-top: 6px; font-size: 1.1875rem; font-weight: 600; overflow-wrap: anywhere; }
     .now-big { font-size: var(--fs-big); font-weight: 200; line-height: 1.05; letter-spacing: -.02em; margin-top: 2px; overflow-wrap: anywhere; }
     .now-big--word { margin-top: 8px; }
+    /* karta „teď“ v bočním panelu: číslo místnosti tučné a asi o třetinu menší (reference, úkol 3) */
+    .now-card .now-big { font-size: 1.875rem; font-weight: 600; }
     .now-prog { height: 5px; margin: 12px 0 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
     .now-prog i { display: block; height: 100%; border-radius: 3px; background: var(--now); }
     .now-left { font-size: var(--fs-sub); font-weight: 600; }
