@@ -42,7 +42,12 @@ async function transition(update, from = null) {
         await update();
         if (source && title) title.style.viewTransitionName = 'day-title';
     });
-    try { await vt.finished; } catch { /* přeskočený přechod */ }
+    // přeskočený přechod (rychlý další přechod) hází AbortError i v ready a updateCallbackDone; bez obsluhy
+    // by to bylo nezachycené odmítnutí. Jiné chyby (chyba v update) zůstanou vidět.
+    const skipped = (e) => { if (e?.name !== 'AbortError') throw e; };
+    vt.ready.catch(skipped);
+    vt.updateCallbackDone.catch(skipped);
+    try { await vt.finished; } catch { /* chyba v update je vidět přes updateCallbackDone */ }
     if (title) title.style.viewTransitionName = '';
     if (source) source.style.viewTransitionName = '';
 }

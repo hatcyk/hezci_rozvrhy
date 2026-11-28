@@ -31,7 +31,10 @@ test.describe('Hledání s klávesnicí na telefonu', () => {
   test('panel vyplní viditelnou oblast nad klávesnicí, stránka pod ním stojí a lišta zmizí', async ({ page, app }) => {
     await app.open('/');
     await app.timetableReady();
+    // posun o 400 px, a když je stránka kratší (Přehled na telefonu), o co nejvíc; měří se skutečná poloha
     await page.evaluate(() => window.scrollTo(0, 400));
+    const startY = await page.evaluate(() => Math.round(scrollY));
+    expect(startY).toBeGreaterThan(300);
     const pageTop = await box(page, '#overview');
     await page.click('#searchFab');
     const sheet = page.locator('#searchSheet');
@@ -67,7 +70,7 @@ test.describe('Hledání s klávesnicí na telefonu', () => {
     expect(Math.round((await box(sheet, ':scope')).bottom)).toBe(844);
     await page.keyboard.press('Escape');
     await expect(sheet).not.toHaveAttribute('open', '');
-    expect(await page.evaluate(() => Math.round(scrollY))).toBe(400);
+    expect(await page.evaluate(() => Math.round(scrollY))).toBe(startY);
     expect(await box(page, '#overview')).toEqual(pageTop);
     await expect(page.locator('#viewNav')).toBeVisible();
     await expect(page.locator('#searchFab')).toBeVisible();
