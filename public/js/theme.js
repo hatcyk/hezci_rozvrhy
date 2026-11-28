@@ -5,14 +5,15 @@ import { isNightTime } from './suntime.js';
 export const THEME_COLORS = { dark: '#050A1A', light: '#14407D' };
 
 /**
- * Theme for this visit: the user's saved choice, otherwise the system setting
- * (prefers-color-scheme). It used to fall back to dark for everybody.
- * @param {string|null} saved - localStorage 'theme'
+ * Theme for this visit. Default (nothing saved) is dark for everybody; the system
+ * setting (prefers-color-scheme) applies only when the user chose Systém ('system').
+ * @param {string|null} saved - localStorage 'theme': 'light' | 'dark' | 'system' | null
  * @param {boolean} systemPrefersLight
  */
 export function resolveInitialTheme(saved, systemPrefersLight) {
     if (saved === 'light' || saved === 'dark') return saved;
-    return systemPrefersLight ? 'light' : 'dark';
+    if (saved === 'system') return systemPrefersLight ? 'light' : 'dark';
+    return 'dark';
 }
 
 function systemPrefersLight() {
@@ -24,7 +25,7 @@ function systemPrefersLight() {
 export function initTheme() {
     let saved = null;
     try { saved = localStorage.getItem('theme'); } catch { /* storage blocked */ }
-    // Not persisted here: until the user picks one, the system setting keeps applying
+    // Not persisted here: the default (dark) or the saved choice applies as it is
     setTheme(resolveInitialTheme(saved, systemPrefersLight()), { persist: false });
 }
 
@@ -144,22 +145,22 @@ export function initThemeToggle() {
 
 // Režim vzhledu v Nastavení (Systém / Světlý / Tmavý), používá settings.js
 
-/** Appearance mode: the saved 'light' / 'dark', or 'system' when nothing is saved. */
+/** Appearance mode: the saved 'light' / 'dark' / 'system', or 'dark' (the default) when nothing is saved. */
 export function getThemeMode() {
     let saved = null;
     try { saved = localStorage.getItem('theme'); } catch { /* storage blocked */ }
-    return saved === 'light' || saved === 'dark' ? saved : 'system';
+    return saved === 'light' || saved === 'dark' || saved === 'system' ? saved : 'dark';
 }
 
 /**
- * Set the appearance mode. 'system' forgets the saved choice and follows
- * prefers-color-scheme again; switching to light at night asks first (the same
+ * Set the appearance mode. 'system' is saved as a choice and follows
+ * prefers-color-scheme; switching to light at night asks first (the same
  * warning as the old header toggle) and changes nothing when cancelled.
  * @param {'system'|'light'|'dark'} mode
  */
 export function setThemeMode(mode) {
     if (mode === 'system') {
-        try { localStorage.removeItem('theme'); } catch { /* storage blocked */ }
+        try { localStorage.setItem('theme', 'system'); } catch { /* storage blocked */ }
         setTheme(systemPrefersLight() ? 'light' : 'dark', { persist: false });
         return;
     }

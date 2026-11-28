@@ -83,13 +83,36 @@ test('notification switches: "Odpadá" says it also covers a restored and a repl
         ['lesson_added', 'lesson_removed', 'room_change', 'subject_change', 'substitution']);
 });
 
-test('first visit follows prefers-color-scheme, a saved choice wins', async () => {
-    const { resolveInitialTheme } = await import('../public/js/theme.js');
-    assert.equal(resolveInitialTheme(null, true), 'light');
+test('first visit is dark; the system setting applies only when the user chose Systém', async () => {
+    const { resolveInitialTheme, getThemeMode } = await import('../public/js/theme.js');
+    // nová návštěva bez uložené volby: tmavý motiv bez ohledu na systém (i ve dne, i se světlým systémem)
+    assert.equal(resolveInitialTheme(null, true), 'dark');
     assert.equal(resolveInitialTheme(null, false), 'dark');
+    assert.equal(resolveInitialTheme('garbage', true), 'dark');
+    // uložená volba uživatele vyhrává; „system“ je výslovná volba Systém
     assert.equal(resolveInitialTheme('dark', true), 'dark');
     assert.equal(resolveInitialTheme('light', false), 'light');
-    assert.equal(resolveInitialTheme('garbage', true), 'light');
+    assert.equal(resolveInitialTheme('light', true), 'light');
+    assert.equal(resolveInitialTheme('system', true), 'light');
+    assert.equal(resolveInitialTheme('system', false), 'dark');
+
+    // Nastavení: bez uložené volby ukazuje Tmavý (to je vidět), Systém jen když je uložený
+    const store = new Map();
+    const had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+        getItem: k => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: k => store.delete(k),
+    } });
+    try {
+        assert.equal(getThemeMode(), 'dark');
+        store.set('theme', 'system');
+        assert.equal(getThemeMode(), 'system');
+        store.set('theme', 'light');
+        assert.equal(getThemeMode(), 'light');
+    } finally {
+        if (had) Object.defineProperty(globalThis, 'localStorage', had); else delete globalThis.localStorage;
+    }
 });
 
 /** Element stand-in for the a11y helpers. */
