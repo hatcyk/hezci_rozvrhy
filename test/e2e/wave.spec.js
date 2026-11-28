@@ -5,7 +5,8 @@
 const { test, expect } = require('./support/fixtures');
 
 /** Vlna je v pozadí body::before jen tehdy, když jde o modrou barvu #1161F8 (světlý motiv má průhlednou). */
-const arcPainted = (page) => page.evaluate(() => getComputedStyle(document.body, '::before').backgroundImage.includes('17, 97, 248'));
+// hřbet (--arc-crest, 27 120 253) je v gradientu jako color(srgb …); ve světlém motivu je průhledný (0 0 0 / 0)
+const arcPainted = (page) => page.evaluate(() => getComputedStyle(document.body, '::before').backgroundImage.includes('0.105882 0.470588 0.992157'));
 
 /** Barvy [r, g, b] na bodech snímku obrazovky (dekódováno v prohlížeči přes canvas). */
 async function pixels(page, points) {
@@ -49,12 +50,10 @@ test.describe('Statická vlna (tmavý motiv)', () => {
         expect(sideBottom, 'spodek bočního panelu nad vlnou').toBeLessThan(940);
         const ref = [[60, 991, [11, 94, 250]], [130, 973, [27, 120, 253]], [200, 948, [3, 59, 185]]];
         const got = await pixels(page, ref.map(([x, y]) => [x, y]));
-        // výjimka: na (130, 973) má referenční hřbet světlejší jádro (≈ 97, 226, 255) než barva #1161F8 (max. zelená 97),
-        // průhlednost ho nedotáhne; zelená tam má tolerance 24 (rozhodnutí o barvě hřbetu je u uživatele)
-        const tol = (i, c) => (i === 1 && c === 1 ? 24 : 12);
+        // hřbet má vlastní světlejší barvu (--arc-crest), takže i (130, 973) je v toleranci 12 na každou složku
         ref.forEach(([x, y, want], i) => {
             for (let c = 0; c < 3; c++) {
-                expect(Math.abs(got[i][c] - want[c]), `bod (${x}, ${y}) kanál ${c}: ${got[i]} proti referenci ${want}`).toBeLessThanOrEqual(tol(i, c));
+                expect(Math.abs(got[i][c] - want[c]), `bod (${x}, ${y}) kanál ${c}: ${got[i]} proti referenci ${want}`).toBeLessThanOrEqual(12);
             }
         });
         // nic s textem nestojí na vlně: prvky pod body měření jsou jen plocha (tělo, obal), ne panel ani mřížka
@@ -76,7 +75,7 @@ test.describe('Statická vlna (tmavý motiv)', () => {
         await expect.poll(() => arcPainted(page)).toBe(false);
         // vrstva se nejdřív vyjasní (g-sky-in, 1,6 s), pak se pohyb zastaví v nule a snímek se srovná se statickým
         await page.waitForTimeout(2000);
-        await page.evaluate(() => document.getAnimations().forEach((a) => { if (/^g-sky-/.test(a.animationName || '')) { a.pause(); a.currentTime = 0; } }));
+        await page.evaluate(() => document.getAnimations().forEach((a) => { if (/^g-sky-(horizon|wave)$/.test(a.animationName || '')) { a.pause(); a.currentTime = 0; } }));
         const [moving] = await pixels(page, [[60, 991]]);
         for (let i = 0; i < 3; i++) expect(Math.abs(still[i] - moving[i]), `kanál ${i}: ${still} proti ${moving}`).toBeLessThanOrEqual(40);
     });

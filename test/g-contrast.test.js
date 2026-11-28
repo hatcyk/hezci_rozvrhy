@@ -121,6 +121,15 @@ for (const mode of ['light', 'dark']) {
             assert.strictEqual(t('wave').a, 1, 'světlá vlna je plná barva');
         }
     });
+    // nejjasnější místo vlny je hřbet (--arc-crest): bílý text na něm má jen ~4 : 1, proto na vlnu text nepatří
+    // (sklo a karty končí nad --wave-band, test/g-wave.test.js); tady se hlídá aspoň 3 : 1 (velký text, grafika)
+    if (mode === 'dark') {
+        test('dark: hřbet vlny (--arc-crest) s bílým textem ≥ 3 : 1 (text na něj nepatří: --wave-band)', () => {
+            const crest = t('arc-crest');
+            assert.strictEqual(crest.a, 1, 'hřbet je plná barva');
+            assert.ok(ratio(white, crest.c) >= 3, `kontrast hřbetu ${ratio(white, crest.c).toFixed(2)} : 1`);
+        });
+    }
     test(`${mode}: text na zlaté ≥ 4,5`, () => {
         const r = ratio(t('now-ink').c, t('now').c);
         assert.ok(r >= 4.5, `${r.toFixed(2)} : 1`);

@@ -61,21 +61,24 @@ const RGBA = /^rgb\(\s*(\d+)\s+(\d+)\s+(\d+)\s*(?:\/\s*([\d.]+))?\s*\)$/;
 const hex = (h) => [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
 
 for (const mode of ['dark', 'light']) {
-    test(`${mode}: barvy vlny jsou --arc #1161F8 a --arc-core #104FC4 (světlý motiv průhledný)`, () => {
-        const arc = tokenValue('arc', mode), core = tokenValue('arc-core', mode);
+    test(`${mode}: barvy vlny jsou --arc #1161F8, --arc-core #104FC4 a hřbet --arc-crest #1B78FD (světlý motiv průhledný)`, () => {
+        const arc = tokenValue('arc', mode), core = tokenValue('arc-core', mode), crest = tokenValue('arc-crest', mode);
         if (mode === 'light') {
             assert.strictEqual(arc, 'transparent');
             assert.strictEqual(core, 'transparent');
+            assert.strictEqual(crest, 'transparent');
             return;
         }
         assert.match(arc, /^rgb\(17 97 248(?: \/ [\d.]+)?\)$/, arc);
         assert.match(core, /^rgb\(16 79 196(?: \/ [\d.]+)?\)$/, core);
+        // světlejší hřbet (reference na (130, 973): 27, 120, 253); bez něj zelená složka vypadá o 23 níž
+        assert.match(crest, /^rgb\(27 120 253(?: \/ [\d.]+)?\)$/, crest);
     });
 }
 
 test('náhrada bez light-dark(): vlna stejná jako ve větvích light-dark()', () => {
     for (const mode of ['dark', 'light']) {
-        for (const name of ['arc', 'arc-core']) {
+        for (const name of ['arc', 'arc-core', 'arc-crest']) {
             assert.strictEqual(tokenValue(name, mode, true).replace(/\s+/g, ' '), tokenValue(name, mode).replace(/\s+/g, ' '), `--${name} ${mode}`);
         }
     }
@@ -88,22 +91,27 @@ test('vlna je v base.css jedna sdílená vrstva --arc-layers na body::before i .
     assert.match(base, /\.g-sky::after\s*\{[^}]*background-image:\s*var\(--arc-layers\)/, '.g-sky::after kreslí tutéž vrstvu');
 });
 
-test('vlna začíná u levého okraje ~97 % výšky (pás u x = 0 je 2,6 vmin od spodku)', () => {
+test('vlna začíná u levého okraje ~97 % výšky a v 250 px dohasíná (podle referenčního snímku)', () => {
     const layers = declIn(base, 'body::before, .g-sky::after', '--arc-layers') || base;
     const pts = [...layers.matchAll(/radial-gradient\(\s*[\d.]+vmin\s+[\d.]+vmin\s+at\s+(-?[\d.]+)vmin\s+calc\(100%\s*-\s*([\d.]+)vmin\)/g)]
         .map((m) => ({ x: +m[1], y: +m[2] }));
-    assert.ok(pts.length >= 10, 'pásy vlny');
-    // 1 vmin = 10,1 px na 1010 px výšky: 2,6 vmin od spodku = 97,4 % výšky; pás u levého okraje
-    const edge = pts.find((p) => Math.abs(p.x) <= 0.05);
-    assert.ok(edge, 'pás u levého okraje (x = 0)');
-    assert.ok(Math.abs(edge.y - 2.6) <= 0.3, `výška začátku ${edge.y}vmin od spodku`);
-    // nejdál vpravo dohasíná u ~24 vmin (240 px)
-    assert.ok(Math.max(...pts.map((p) => p.x)) <= 24.5, 'vlna dohasíná kolem 240 px');
+    assert.ok(pts.length >= 30, 'pásy vlny');
+    // 1 vmin = 10,1 px na 1010 px výšky: hřbet u x = 0 je 1,98 vmin od spodku (98 % výšky, reference 985 až 990 px);
+    // hřbet je pás s barvou --arc-crest; tělo a podklad jsou kolem něj
+    const crestEdge = layers.match(/at\s+0(?:\.0+)?vmin\s+calc\(100%\s*-\s*([\d.]+)vmin\),\s*color-mix\(in srgb, var\(--arc-crest\)/);
+    assert.ok(crestEdge, 'hřbet u levého okraje (x = 0)');
+    const crest = +crestEdge[1];
+    assert.ok(crest >= 1.8 && crest <= 2.3, `výška hřbetu u levého okraje ${crest} vmin od spodku`);
+    // dohasíná kolem 250 px (26 vmin): nic za 26,5 vmin
+    assert.ok(Math.max(...pts.map((p) => p.x)) <= 26.5, 'vlna dohasíná kolem 250 px');
 });
 
 test('vlna se nekreslí na telefonu, při omezené průhlednosti, v animovaném režimu bez vlastní vlny a v tisku', () => {
     // telefon: pod spodní lištou a přes karty by vlna rušila čtení, proto se vypíná
     assert.match(base, /@media \(max-width: 699px\)\s*\{[^}]*(body::before|--arc:\s*transparent)/s, 'telefon vypíná vlnu');
+    // vypnutá vlna nesmí jen zprůhlednit barvy: 85 gradientů by se dál kreslilo (na telefonu se to projevilo
+    // jako zpoždění přechodů), proto se vypíná celý seznam
+    assert.ok((base.match(/--arc-layers:\s*none/g) || []).length >= 4, 'všechna vypnutí vlny vyřadí --arc-layers');
     // omezená průhlednost (přepínač i systém)
     assert.match(base, /\:root\[data-transparency="reduced"\][^{]*body::before\s*\{[^}]*--arc:\s*transparent/s, 'přepínač omezené průhlednosti');
     assert.match(base, /prefers-reduced-transparency: reduce\)\s*\{\s*:root:not\(\[data-transparency="normal"\]\)\s+body::before\s*\{[^}]*--arc:\s*transparent/s, 'systémová omezená průhlednost');
