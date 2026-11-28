@@ -48,6 +48,10 @@ function timing(value) {
 const INFINITE_OK = {
     '.g-skel': 'zástupné bloky při načítání',
     '.menu-item.refreshing svg': 'ikona obnovování, dokud obnovování běží',
+    // Animované pozadí není samo spuštěné: zapíná ho uživatel v Nastavení (výchozí vypnuto)
+    // a stejný přepínač ho zastaví, což je mechanismus, který WCAG 2.2.2 žádá. Hlídá to test níže.
+    '.g-sky::before': 'animované pozadí, jen po zapnutí v Nastavení',
+    '.g-sky::after': 'animované pozadí, jen po zapnutí v Nastavení',
 };
 
 test('animace v CSS návrhu G se najdou', () => {
@@ -79,4 +83,19 @@ test('animace jen bez omezeného pohybu, nebo ji omezený pohyb vypne', () => {
         .filter((a) => !a.at.some((s) => /prefers-reduced-motion:\s*no-preference/.test(s)))
         .filter((a) => !a.selector.split(',').every((s) => offWhenReduced.has(s.trim())));
     assert.deepStrictEqual(bad.map((a) => `${a.file}: ${a.selector} { animation: ${a.value} }`), []);
+});
+
+test('animované pozadí se hýbe jen po zapnutí v Nastavení a omezený pohyb ho vypne', () => {
+    const css = fs.readFileSync(path.join(DIR, 'base.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    assert.match(css, /\.g-sky\s*\{\s*display:\s*none;?\s*\}/, 'vrstvy oblohy jsou ve výchozím stavu skryté');
+    const shown = /([^{}]*)\{[^{}]*\bdisplay:\s*(?!none)[a-z-]+[^{}]*\}/g;
+    const selectors = [];
+    for (const m of css.matchAll(shown)) if (/\.g-sky(?![\w-])(?!::)/.test(m[1])) selectors.push(m[1].trim());
+    assert.ok(selectors.length > 0, 'pravidlo, které oblohu zobrazí');
+    for (const s of selectors) assert.match(s, /:root\[data-background="animated"\]/, s);
+    for (const sel of ['.g-sky::before', '.g-sky::after']) {
+        const a = ALL.find((x) => x.selector === sel);
+        assert.ok(a, sel);
+        assert.ok(a.at.some((at) => /prefers-reduced-motion:\s*no-preference/.test(at)), `${sel} jen bez omezeného pohybu`);
+    }
 });
