@@ -445,6 +445,64 @@ test.describe('Panel Upozornění: klávesnice a fokus', () => {
     await expect(panel.locator('#notifResults .sr-pick')).toHaveCount(1);
   });
 
+  test('toast s „Vrátit“ nezmizí, dokud je v něm fokus; po zavření se fokus vrátí tam, odkud do toastu přišel', async ({ page, app, isMobile }) => {
+    // „Vrátit“ je jediná cesta zpět po „Přestat sledovat“ (s kartou zmizí skupiny, připomínka i příští týden)
+    await page.clock.install({ time: new Date('2026-11-04T08:20:00+01:00') });
+    await server(page, { watched: [...watch(CLASS), ...watch(TEACHER)], enabled: true });
+    const panel = await openPanel(page, app, isMobile, { push: { permission: 'granted' } });
+    await panel.getByRole('button', { name: /^Mgr\. Jana Ukázková / }).click();
+    await panel.getByRole('button', { name: 'Přestat sledovat' }).click();
+    // myš pryč: na mobilu se toast objeví přímo pod „Přestat sledovat“ a najetí ho taky drží
+    await page.mouse.move(1, 1);
+    const add = panel.getByRole('button', { name: 'Přidat rozvrh' });
+    await expect(add).toBeFocused();
+    const toast = page.locator('.toast').filter({ hasText: 'Mgr. Jana Ukázková už nesledujete.' });
+    await page.keyboard.press('Tab');
+    await expect(toast.getByRole('button', { name: 'Vrátit' })).toBeFocused();
+    await page.clock.runFor(20_000);
+    await expect(toast).toBeVisible();
+    await expect(toast.getByRole('button', { name: 'Vrátit' })).toBeFocused();
+
+    // fokus odejde: časovač běží dál a toast zmizí, fokus zůstane v panelu
+    await page.keyboard.press('Shift+Tab');
+    await expect(add).toBeFocused();
+    await page.clock.runFor(9_000);
+    await expect(toast).toHaveCount(0);
+    await expect(add).toBeFocused();
+
+    // zavření toastu klávesnicí: fokus nespadne na <body> za panelem
+    await panel.getByRole('button', { name: /^Třída 2\.A / }).click();
+    await panel.getByRole('button', { name: 'Přestat sledovat' }).click();
+    await page.mouse.move(1, 1);
+    const from = await page.evaluate(() => document.activeElement.id);
+    expect(['notifAdd', 'notifPick']).toContain(from);
+    const second = page.locator('.toast').filter({ hasText: 'Třída 2.A už nesledujete.' });
+    await page.keyboard.press('Tab');
+    await expect(second.getByRole('button', { name: 'Vrátit' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(second.getByRole('button', { name: 'Zavřít oznámení' })).toBeFocused();
+    await page.clock.runFor(20_000);
+    await expect(second).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(second).toHaveCount(0);
+    await expect(panel.locator(`#${from}`)).toBeFocused();
+  });
+
+  test('toast s „Vrátit“ nezmizí, dokud je nad ním myš', async ({ page, app, isMobile }) => {
+    test.skip(isMobile, 'najetí myší jen na počítači');
+    await page.clock.install({ time: new Date('2026-11-04T08:20:00+01:00') });
+    await server(page, { watched: [...watch(CLASS), ...watch(TEACHER)], enabled: true });
+    const panel = await openPanel(page, app, isMobile, { push: { permission: 'granted' } });
+    await panel.getByRole('button', { name: /^Mgr\. Jana Ukázková / }).click();
+    await panel.getByRole('button', { name: 'Přestat sledovat' }).click();
+    const toast = page.locator('.toast').filter({ hasText: 'Mgr. Jana Ukázková už nesledujete.' });
+    await toast.locator('.toast-title').hover();
+    await page.clock.runFor(20_000);
+    await expect(toast).toBeVisible();
+    await page.mouse.move(5, 5);
+    await page.clock.runFor(9_000);
+    await expect(toast).toHaveCount(0);
+  });
 });
 
 /** Ovládací prvky panelu (a toastu nad ním), které jsou vidět a jsou menší než 44 × 44 px. */

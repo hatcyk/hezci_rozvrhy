@@ -53,7 +53,15 @@ const isOpen = () => !!sheet()?.open;
  * screen readers (role="status") and does not interrupt.
  */
 function notify(title, body = '', icon = 'triangle-alert') {
-    showToast({ title, body, icon, variant: 'info', timeout: 9000 });
+    showToast({ title, body, icon, variant: 'info', timeout: 9000, returnFocus: toastFocusBack });
+}
+
+/**
+ * Toast panelu se zavřel s fokusem a prvek, odkud do něj fokus přišel, mezitím
+ * zmizel (překreslení): fokus na „Přidat rozvrh“, jinak na nadpis panelu.
+ */
+function toastFocusBack() {
+    return isOpen() ? $('notifAdd') || $('notifPick') || $('notifModalTitle') : null;
 }
 
 /* ── stav panelu ───────────────────────────────────────────────────────── */
@@ -404,6 +412,7 @@ function addTimetable(item) {
         body: what ? `Hlídáme: ${what.charAt(0).toLocaleLowerCase('cs')}${what.slice(1)}.` : '',
         icon: 'circle-check',
         timeout: 8000,
+        returnFocus: toastFocusBack,
         action: {
             label: 'Vrátit',
             onClick: () => {
@@ -431,6 +440,7 @@ function removeTimetable(key) {
         title: `${label} už nesledujete.`,
         icon: 'circle-check',
         timeout: 8000,
+        returnFocus: toastFocusBack,
         action: {
             label: 'Vrátit',
             onClick: () => {
