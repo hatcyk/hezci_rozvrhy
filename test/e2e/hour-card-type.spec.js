@@ -7,7 +7,9 @@ const { test, expect } = require('./support/fixtures');
 async function typeOf(page, sel) {
     return page.locator(`.ev:not(.is-split):not(.is-cancelled) ${sel}`).first().evaluate((el) => {
         const s = getComputedStyle(el);
-        return { size: parseFloat(s.fontSize), weight: Number(s.fontWeight) };
+        // barva v rgba(r, g, b, a): u vyučujícího hlídáme průhlednost (tlumenější než --tx-2 = .88)
+        const alpha = s.color.startsWith('rgba') ? parseFloat(s.color.split(',')[3]) : 1;
+        return { size: parseFloat(s.fontSize), weight: Number(s.fontWeight), alpha };
     });
 }
 
@@ -25,6 +27,7 @@ test.describe('Typografie karet hodin (tmavý motiv, počítač)', () => {
         expect(subj.weight, `tloušťka předmětu ${subj.weight}`).toBe(700);
         expect(who.size, `velikost vyučujícího ${who.size}px`).toBe(11);
         expect(who.size, `vyučující ${who.size}px proti předmětu ${subj.size}px`).toBeLessThan(subj.size);
+        expect(who.alpha, `průhlednost vyučujícího ${who.alpha}`).toBeLessThan(0.88);
     });
 
     test('den: předmět tučný 600–700, vyučující 14 px (o stupeň menší než 15 px)', async ({ page, app }) => {
@@ -38,5 +41,6 @@ test.describe('Typografie karet hodin (tmavý motiv, počítač)', () => {
         expect(subj.weight, `tloušťka předmětu ${subj.weight}`).toBe(700);
         expect(who.size, `velikost vyučujícího ${who.size}px`).toBe(14);
         expect(who.size, `vyučující ${who.size}px proti předmětu ${subj.size}px`).toBeLessThan(subj.size);
+        expect(who.alpha, `průhlednost vyučujícího ${who.alpha}`).toBeLessThan(0.88);
     });
 });

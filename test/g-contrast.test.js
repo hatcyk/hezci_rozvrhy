@@ -177,3 +177,27 @@ test('aktivní položka navigace v shell.css čte --nav-on, segmenty zůstávaj�
     const base = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'g', 'base.css'), 'utf8');
     assert.match(base, /\.g-chip\[aria-pressed="true"\] \{ background: var\(--tx\); color: var\(--now-ink\); \}/);
 });
+
+// Vyučující na kartě hodiny (.ev-w) je tlumenější než --tx-2 jako v referenci (ZADANI-kolo2, úkol 5).
+// Reference: řádek vyučujícího na modrém skle #304C7F je (208, 221, 238), shoda ±12 na každé složce.
+const teacherRef = [208, 221, 238];
+test('dark: vyučující na kartě hodiny (--tx-teacher přes #304C7F) je shodný s referencí ±12', () => {
+    const shown = over(token('tx-teacher', 'dark'), token('blk', 'dark').c);
+    shown.forEach((v, i) => assert.ok(Math.abs(v - teacherRef[i]) <= 12, `složka ${i}: ${v} proti ${teacherRef[i]}`));
+});
+test('vyučující na kartě hodiny čte --tx-teacher (.ev-w), ne --tx-2', () => {
+    const rozvrh = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'g', 'rozvrh.css'), 'utf8');
+    assert.match(rozvrh, /\.ev-w \{[^}]*color: var\(--tx-teacher\)/);
+});
+for (const mode of ['light', 'dark']) {
+    test(`${mode}: vyučující (--tx-teacher) je tlumenější než --tx-2`, () => {
+        assert.ok(token('tx-teacher', mode).a < token('tx-2', mode).a, 'průhlednost vyučujícího musí být menší');
+    });
+    for (const [name, tokenName] of [['blok hodiny', 'blk'], ['blok hodiny při najetí myší', 'blk-hover']]) {
+        test(`${mode}: vyučující na ploše „${name}“ (--tx-teacher) ≥ 4,5`, () => {
+            const bg = token(tokenName, mode).c;
+            const r = ratio(over(token('tx-teacher', mode), bg), bg);
+            assert.ok(r >= 4.5, `${r.toFixed(2)} : 1`);
+        });
+    }
+}
