@@ -50,12 +50,12 @@ test.describe('Animované pozadí', () => {
     await expect(sw).toBeChecked();
     await expect(page.locator('html')).toHaveAttribute('data-background', 'animated');
     await expect.poll(async () => (await skyAnimations(page)).map(a => `${a.name}:${a.state}`).sort())
-      .toEqual(['g-sky-horizon:running', 'g-sky-wave:running']);
+      .toEqual(['g-sky-horizon:running', 'g-sky-wave:running', 'g-sky-wave:running']);
     expect(await page.evaluate(() => localStorage.getItem('background'))).toBe('animated');
 
     await page.reload({ waitUntil: 'domcontentloaded' });
     await app.timetableReady();
-    expect((await skyAnimations(page)).length).toBe(2);
+    expect((await skyAnimations(page)).length).toBe(3);
     await openSettings(page);
     await expect(sw).toBeChecked();
 
@@ -72,7 +72,8 @@ test.describe('Animované pozadí', () => {
       await app.open('/', { theme, storage: ANIMATED });
       await app.timetableReady();
       const anims = await skyAnimations(page);
-      expect(anims.map(a => a.name).sort()).toEqual(['g-sky-horizon', 'g-sky-wave']);
+      // vlnu nesou dvě vrstvy: světlý pás (.g-sky::after) a tvar tmavé vlny (.g-wave); obě se posouvají stejně
+      expect(anims.map(a => a.name).sort()).toEqual(['g-sky-horizon', 'g-sky-wave', 'g-sky-wave']);
       for (const a of anims) {
         expect(a.state).toBe('running');
         expect(a.iterations).toBe(Infinity);
@@ -127,7 +128,7 @@ test.describe('Animované pozadí', () => {
     await expect(sw).toBeEnabled();
     await expect(sw).toBeChecked();
     await expect(sw).not.toHaveAccessibleDescription(/omezení pohybu/);
-    await expect.poll(async () => (await skyAnimations(page)).length).toBe(2);
+    await expect.poll(async () => (await skyAnimations(page)).length).toBe(3);
   });
 
   test('kiosk: bez animace, i když ji má prohlížeč zapnutou', async ({ page, app, isMobile }) => {
@@ -225,7 +226,7 @@ test.describe('Animované pozadí nezhorší kontrast', () => {
     // jen nejjasnější podíl plochy (vlna je úzký pás; průměr přes celou plochu by její pohyb přehlušil)
     const idx = stillPx.map((l, i) => i).sort((a, b) => stillPx[b] - stillPx[a]).slice(0, Math.max(1, Math.round(stillPx.length * brightShare)));
     await page.evaluate(() => document.documentElement.setAttribute('data-background', 'animated'));
-    expect((await skyAnimations(page)).map(a => a.name).sort(), 'animace oblohy běží').toEqual(['g-sky-horizon', 'g-sky-wave']);
+    expect((await skyAnimations(page)).map(a => a.name).sort(), 'animace oblohy běží').toEqual(['g-sky-horizon', 'g-sky-wave', 'g-sky-wave']);
     let moving = 0;
     let changed = 0;
     for (const f of PHASES) {
@@ -282,7 +283,7 @@ test.describe('Přístupnost se zapnutým animovaným pozadím (axe)', () => {
       test(`${name} – ${theme === 'dark' ? 'tmavý' : 'světlý'} motiv: 0 porušení`, async ({ page, app }) => {
         await app.open(url, { theme, storage: ANIMATED });
         await prepare(page, app);
-        expect((await skyAnimations(page)).length).toBe(2);
+        expect((await skyAnimations(page)).length).toBe(3);
         // vrchol cyklu: obzor nejvýš a vlna nejsytější (ne začátek náběhu, kdy vrstvy ještě nejsou vidět)
         await seek(page, 0.5);
         expect(await axeViolations(page)).toEqual([]);

@@ -13,7 +13,7 @@
     @page { size: A4 landscape; margin: 8mm; }
 
     html, body { height: auto; min-height: 0; overflow: visible; background: var(--print-paper); color: var(--print-ink); }
-    body::before, body::after, .g-sky { display: none; }
+    body::before, body::after, .g-sky, .g-wave { display: none; }
     *, *::before, *::after {
       box-shadow: none; text-shadow: none; animation: none; transition: none;
       -webkit-backdrop-filter: none; backdrop-filter: none;

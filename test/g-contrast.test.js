@@ -46,7 +46,7 @@ for (const mode of ['light', 'dark']) {
     const glowTop = over(t('sky-glow'), over(t('glow'), t('sky-1').c));
     const white = [255, 255, 255];
     const tx2 = (bg) => over(t('tx-2'), bg);
-    // vlna: ve tmavém motivu jsou na sobě položené pásy (--arc-layers, 12 kusů, každý s průhledností --arc);
+    // vlna: ve tmavém motivu jsou na sobě položené pásy (SVG .g-wave, každý pás s průhledností --arc);
     // nejhorší místo je tam, kde se překrývají dva sousední pásy: 1 − (1 − a)(1 − a·(1 − 1,7/3,4))²
     const arc = mode === 'dark' ? t('arc') : null;
     const arcPeak = arc ? { c: arc.c, a: 1 - (1 - arc.a) * (1 - arc.a * (1 - 1.7 / 3.4)) ** 2 } : null;

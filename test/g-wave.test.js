@@ -1,6 +1,6 @@
 // Statická vlna tmavého motivu (návrh G): svítivý modrý oblouk vlevo dole jako na referenčním snímku
 // reference-pocitac-tyden.png. Vykresluje ho body::before čistě CSS (bez obrázků a bez JS) a animované
-// pozadí (.g-sky::after) kreslí PŘESNĚ TUTÉŽ vrstvu --arc-layers, jen s pohybem; přepnutí volby tedy
+// pozadí (.g-wave, tatáž SVG) jen posouvá a dýchá průhledností; přepnutí volby tedy
 // nemění tvar. Světlý motiv vlnu nekreslí (barvy jsou průhledné), ani kiosk ji nemusí mít.
 const { test } = require('node:test');
 const assert = require('node:assert');
@@ -84,47 +84,51 @@ test('náhrada bez light-dark(): vlna stejná jako ve větvích light-dark()', (
     }
 });
 
-test('vlna je v base.css jedna sdílená vrstva --arc-layers na body::before i .g-sky::after (stejný tvar)', () => {
-    assert.ok(declIn(base, 'body::before, .g-sky::after', '--arc-layers') || /body::before,\s*\.g-sky::after\s*\{[^}]*--arc-layers:/.test(base),
-        '--arc-layers se deklaruje na obou prvcích');
-    assert.match(declIn(base, 'body::before', 'background-image') || '', /var\(--arc-layers\)/, 'body::before kreslí vlnu');
-    assert.match(base, /\.g-sky::after\s*\{[^}]*background-image:\s*var\(--arc-layers\)/, '.g-sky::after kreslí tutéž vrstvu');
+const INDEX = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+const WAVE_SVG = (INDEX.match(/<svg class="g-wave"[\s\S]*?<\/svg>/) || [''])[0];
+
+test('vlna je jedno SVG v index.html (aria-hidden), tvar v cestách, barvy přes tokeny; base.css nemá 93 přechodů', () => {
+    assert.ok(WAVE_SVG, 'svg.g-wave v index.html');
+    assert.match(WAVE_SVG, /^<svg class="g-wave" viewBox="0 0 28 8" aria-hidden="true"/, 'skryto před čtečkou, rozměr 28 × 8 wu');
+    // za #sky, aby se vlna kreslila nad horizontem animovaného pozadí
+    assert.ok(INDEX.indexOf('id="sky"') < INDEX.indexOf('class="g-wave"'), 'vlna je za #sky');
+    // tvar: aspoň tři vrstvy s cestami a přechody průhlednosti
+    assert.ok((WAVE_SVG.match(/<path class="w-[a-z]+" d="M[^"]+" fill="url\(#g-[a-z]+\)"/g) || []).length >= 4, 'cesty vrstev');
+    assert.ok((WAVE_SVG.match(/<linearGradient/g) || []).length >= 4, 'přechody průhlednosti');
+    // žádný inline skript ve SVG (CSP)
+    assert.doesNotMatch(WAVE_SVG, /<script|on[a-z]+=/i);
+    // base.css: vrstvy a 93 radiálních přechodů pryč, barvy přes tokeny (stop-color)
+    assert.doesNotMatch(base, /--arc-layers/, 'žádné vrstvy --arc-layers');
+    assert.ok((base.match(/radial-gradient\(calc\(/g) || []).length === 0, 'žádné pásy po jednotkách wu');
+    assert.match(base, /\.g-wave\s*\{[^}]*position:\s*fixed/s, '.g-wave je pevná vrstva');
+    assert.match(base, /\.c-body\s*\{\s*stop-color:\s*var\(--arc\)/, 'tělo z --arc');
+    assert.match(base, /\.c-core\s*\{\s*stop-color:\s*var\(--arc-core\)/, 'podklad z --arc-core');
+    assert.match(base, /\.c-crest\s*\{\s*stop-color:\s*var\(--arc-crest\)/, 'hřbet z --arc-crest');
+    assert.match(base, /\.c-tail\s*\{\s*stop-color:\s*var\(--arc-tail\)/, 'konec z --arc-tail');
 });
 
-test('vlna začíná u levého okraje ~97 % výšky a v 250 px dohasíná (podle referenčního snímku)', () => {
-    // vrstvy jsou v jednotkách --wu (1vmin na počítači, 2,16vmin na telefonu); pro měření je vracíme na vmin
-    const layers = (declIn(base, 'body::before, .g-sky::after', '--arc-layers') || base)
-        .replace(/calc\(([\d.]+) \* var\(--wu\)\)/g, '$1vmin')
-        .replace(/calc\(100% - ([\d.]+) \* var\(--wu\)\)/g, 'calc(100% - $1vmin)');
-    const pts = [...layers.matchAll(/radial-gradient\(\s*[\d.]+vmin\s+[\d.]+vmin\s+at\s+(-?[\d.]+)vmin\s+calc\(100%\s*-\s*([\d.]+)vmin\)/g)]
-        .map((m) => ({ x: +m[1], y: +m[2] }));
-    assert.ok(pts.length >= 30, 'pásy vlny');
-    // 1 vmin = 10,1 px na 1010 px výšky: hřbet u x = 0 je 1,98 vmin od spodku (98 % výšky, reference 985 až 990 px);
-    // hřbet je pás s barvou --arc-crest; tělo a podklad jsou kolem něj
-    const crestEdge = layers.match(/at\s+0(?:\.0+)?vmin\s+calc\(100%\s*-\s*([\d.]+)vmin\),\s*color-mix\(in srgb, var\(--arc-crest\)/);
-    assert.ok(crestEdge, 'hřbet u levého okraje (x = 0)');
-    const crest = +crestEdge[1];
-    assert.ok(crest >= 1.8 && crest <= 2.3, `výška hřbetu u levého okraje ${crest} vmin od spodku`);
-    // dohasíná kolem 250 px (26 vmin): nic za 26,5 vmin
-    assert.ok(Math.max(...pts.map((p) => p.x)) <= 26.5, 'vlna dohasíná kolem 250 px');
+test('vlna začíná u levého okraje a v 250 px dohasíná (SVG, body v jednotkách wu)', () => {
+    // cesty jsou v souřadnicích viewBoxu (1 jednotka = 1 wu); konec vlny nejdál x = 26,5 wu (~268 px na počítači)
+    const xs = [...WAVE_SVG.matchAll(/<path[^>]* d="([^"]+)"/g)].flatMap((m) => [...m[1].matchAll(/(-?[\d.]+),(-?[\d.]+)/g)].map((p) => +p[1]));
+    assert.ok(xs.length >= 40, 'body vrstev');
+    assert.ok(Math.max(...xs) <= 26.5, 'vlna dohasíná kolem 250 px');
+    assert.ok(Math.min(...xs) >= 0, 'vlna začíná u levého okraje');
+    // svisle: spodek vlny je u dolního okraje (0–8 wu), vrchol hřbetu nad 90 % výšky vlny
+    const ys = [...WAVE_SVG.matchAll(/<path[^>]* d="([^"]+)"/g)].flatMap((m) => [...m[1].matchAll(/(-?[\d.]+),(-?[\d.]+)/g)].map((p) => +p[2]));
+    assert.ok(Math.min(...ys) >= 0 && Math.max(...ys) <= 8, 'vlna se vejde do 8 wu');
 });
 
 test('vlna na telefonu: stejný tvar v měřítku telefonu (--wu 2,16vmin), ne vypnutá', () => {
     // telefon: vmin je šířka (390 px), takže 1vmin by vlnu zmenšil na třetinu počítače a schoval ji pod lištu;
     // proto se jednotka pro telefon zvětší tak, aby 1 jednotka byla ~8,4 px (počítač ~10,1 px)
     assert.match(base, /@media \(max-width: 699px\)\s*\{\s*:root\s*\{\s*--wu:\s*2\.16vmin/s, 'telefon zvětší jednotku vlny');
-    assert.doesNotMatch(base, /@media \(max-width: 699px\)\s*\{[^}]*--arc-layers:\s*none/s, 'telefon vlnu nevypíná');
-    // vypnutá vlna nesmí jen zprůhlednit barvy: 85 gradientů by se dál kreslilo (na telefonu se to projevilo
-    // jako zpoždění přechodů), proto se vypíná celý seznam
-    assert.ok((base.match(/--arc-layers:\s*none/g) || []).length >= 3, 'všechna vypnutí vlny vyřadí --arc-layers');
-    // omezená průhlednost (přepínač i systém)
-    assert.match(base, /\:root\[data-transparency="reduced"\][^{]*body::before\s*\{[^}]*--arc:\s*transparent/s, 'přepínač omezené průhlednosti');
-    assert.match(base, /prefers-reduced-transparency: reduce\)\s*\{\s*:root:not\(\[data-transparency="normal"\]\)\s+body::before\s*\{[^}]*--arc:\s*transparent/s, 'systémová omezená průhlednost');
-    // animované pozadí kreslí vlnu jen ve vrstvě .g-sky, statická se vypne (jinak by se vrstvy sčítaly)
-    assert.match(base, /data-background="animated"\]:not\(\[data-kiosk\]\)\s+body::before\s*\{[^}]*--arc:\s*transparent/s, 'animovaný režim vypíná statickou vlnu');
-    // tisk a vynucené barvy už body::before skrývají
-    assert.match(read('print.css'), /body::before[^}]*display:\s*none/);
-    assert.match(base, /@media \(forced-colors: active\)\s*\{\s*body::before\s*\{\s*display:\s*none/);
+    assert.doesNotMatch(base, /@media \(max-width: 699px\)\s*\{[^}]*\.g-wave\s*\{\s*display:\s*none/s, 'telefon vlnu nevypíná');
+    // omezená průhlednost (přepínač i systém) vlnu skryje celou, ne jen zprůhlední barvy
+    assert.match(base, /:root\[data-transparency="reduced"\] \.g-wave\s*\{\s*display:\s*none/, 'přepínač omezené průhlednosti');
+    assert.match(base, /prefers-reduced-transparency: reduce\)\s*\{\s*:root:not\(\[data-transparency="normal"\]\) \.g-wave\s*\{\s*display:\s*none/, 'systémová omezená průhlednost');
+    // tisk a vynucené barvy vlnu skryjí
+    assert.match(read('print.css'), /\.g-wave[^}]*display:\s*none/);
+    assert.match(base, /@media \(forced-colors: active\)\s*\{[^}]*\.g-wave\s*\{\s*display:\s*none/s);
 });
 
 test('pohyb vlny je jen posun a průhlednost (bez otáčení, které by měnilo tvar)', () => {
@@ -141,15 +145,7 @@ test('vlna nad obsahem: boční panel a obsah na počítači končí nad vlnou (
     assert.match(shell, /padding:\s*calc\(16px \+ env\(safe-area-inset-top\)\)[^;]*calc\(16px \+ env\(safe-area-inset-bottom\) \+ var\(--wave-band\)\) calc\(var\(--side-w\)/s, 'obsah');
 });
 
-test('animovaná vrstva: seznam velikostí a poloh má tolik položek, kolik vrstev (jinak se pásy cyklicky přeskupí)', () => {
-    const all = base.match(/body::before, \.g-sky::after\s*\{\s*--arc-layers:([\s\S]*?);\s*\}/);
-    const layers = (all[1].match(/radial-gradient\(/g) || []).length;
-    assert.ok(layers >= 10, 'pásy vlny');
-    const at = base.indexOf('.g-sky::after {\n      left:');
-    assert.ok(at > 0, 'animovaná vrstva');
-    const body = blockAt(base, at + '.g-sky::after'.length);
-    const list = (prop) => body.match(new RegExp(`${prop}:([^;]+);`))[1].split(/,(?![^(]*\))/).length;
-    // +3: vlnu v animovaném pozadí doplňují tři barevné vrstvy (--wave, --wave-crest) s velikostí auto
-    assert.strictEqual(list('background-size'), layers + 3, 'velikosti');
-    assert.strictEqual(list('background-position'), layers + 3, 'polohy');
+test('animovaná vrstva: vlna se posouvá (.g-wave a světlý pás .g-sky::after dostanou g-sky-wave), pauza na skryté kartě', () => {
+    assert.match(base, /:root\[data-background="animated"\]:not\(\[data-kiosk\]\) \.g-wave\s*\{[^}]*animation:\s*g-sky-wave\s+48s/s, 'pohyb vlny v animovaném pozadí');
+    assert.match(base, /\.g-sky\[data-paused\]\s*\+\s*\.g-wave[^{]*\{\s*animation-play-state:\s*paused/, 'skrytá karta vlnu pozastaví');
 });

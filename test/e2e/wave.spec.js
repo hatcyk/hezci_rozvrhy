@@ -6,7 +6,13 @@ const { test, expect } = require('./support/fixtures');
 
 /** Vlna je v pozadí body::before jen tehdy, když jde o modrou barvu #1161F8 (světlý motiv má průhlednou). */
 // hřbet (--arc-crest, 27 120 253) je v gradientu jako color(srgb …); ve světlém motivu je průhledný (0 0 0 / 0)
-const arcPainted = (page) => page.evaluate(() => getComputedStyle(document.body, '::before').backgroundImage.includes('0.105882 0.470588 0.992157'));
+// Vlna je jedno SVG (.g-wave, index.html): kreslí se, když není skryté a její tělo (.c-body) má barvu --arc #1161F8;
+// světlý motiv má --arc průhledné, omezená průhlednost a tisk ji skryjí (display: none)
+const arcPainted = (page) => page.evaluate(() => {
+    const w = document.querySelector('.g-wave');
+    if (!w || getComputedStyle(w).display === 'none') return false;
+    return getComputedStyle(w.querySelector('stop.c-body')).stopColor === 'rgb(17, 97, 248)';
+});
 
 /** Barvy [r, g, b] na bodech snímku obrazovky (dekódováno v prohlížeči přes canvas). */
 async function pixels(page, points) {
@@ -27,8 +33,8 @@ async function pixels(page, points) {
 }
 
 const bodyBlue = (rgb) => rgb[2] - rgb[0];
-// kolo 2 (ZADANI-kolo2, úkol 1): kolik ze 10 bodů smí vlna minout o více než 12 na kanál (vrcholy na 3–4 místech)
-const KOLO2_MAX_MISS = 4;
+// kolo 2 (úkol 1): kolik ze 10 bodů smí vlna minout o více než 12 na kanál; kolo 3 (úkol 6, SVG) snížilo na 1
+const KOLO2_MAX_MISS = 1;
 
 test.describe('Statická vlna (tmavý motiv)', () => {
     test('počítač: modrá vlna vlevo dole, barva #1161F8 (průhledná 0,8), mimo ni tmavá obloha', async ({ page, app }) => {
@@ -96,7 +102,9 @@ test.describe('Statická vlna (tmavý motiv)', () => {
         // přepnutí volby = atribut na <html>; statická vlna se v animovaném režimu vypíná (nekreslí se dvakrát),
         // vlnu nese .g-sky::after se stejným seznamem pásů
         await page.evaluate(() => document.documentElement.setAttribute('data-background', 'animated'));
-        await expect.poll(() => arcPainted(page)).toBe(false);
+        // vlna zůstává (je to tatáž SVG, jen se posouvá); statická barva se nemění
+        await expect.poll(() => arcPainted(page)).toBe(true);
+        expect(await page.evaluate(() => getComputedStyle(document.querySelector('.g-wave')).animationName)).toBe('g-sky-wave');
         // vrstva se nejdřív vyjasní (g-sky-in, 1,6 s), pak se pohyb zastaví v nule a snímek se srovná se statickým
         await page.waitForTimeout(2000);
         await page.evaluate(() => document.getAnimations().forEach((a) => { if (/^g-sky-(horizon|wave)$/.test(a.animationName || '')) { a.pause(); a.currentTime = 0; } }));

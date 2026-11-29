@@ -51,7 +51,8 @@ const INFINITE_OK = {
     // Animované pozadí není samo spuštěné: zapíná ho uživatel v Nastavení (výchozí vypnuto)
     // a stejný přepínač ho zastaví, což je mechanismus, který WCAG 2.2.2 žádá. Hlídá to test níže.
     '.g-sky::before': 'animované pozadí, jen po zapnutí v Nastavení',
-    '.g-sky::after': 'animované pozadí, jen po zapnutí v Nastavení',
+    '.g-sky::after': 'animované pozadí (světlá vlna), jen po zapnutí v Nastavení',
+    ':root[data-background="animated"]:not([data-kiosk]) .g-wave': 'animované pozadí (tatáž SVG vlna se posouvá), jen po zapnutí v Nastavení',
 };
 
 test('animace v CSS návrhu G se najdou', () => {
@@ -93,7 +94,7 @@ test('animované pozadí se hýbe jen po zapnutí v Nastavení a omezený pohyb 
     for (const m of css.matchAll(shown)) if (/\.g-sky(?![\w-])(?!::)/.test(m[1])) selectors.push(m[1].trim());
     assert.ok(selectors.length > 0, 'pravidlo, které oblohu zobrazí');
     for (const s of selectors) assert.match(s, /:root\[data-background="animated"\]/, s);
-    for (const sel of ['.g-sky::before', '.g-sky::after']) {
+    for (const sel of ['.g-sky::before', ':root[data-background="animated"]:not([data-kiosk]) .g-wave']) {
         const a = ALL.find((x) => x.selector === sel);
         assert.ok(a, sel);
         assert.ok(a.at.some((at) => /prefers-reduced-motion:\s*no-preference/.test(at)), `${sel} jen bez omezeného pohybu`);

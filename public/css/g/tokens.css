@@ -129,8 +129,8 @@
       /* jemná záře nahoře uprostřed (tmavý motiv; reference reference-pocitac-tyden.png: #031846 proti levému
          okraji #041336, vpravo nahoře tmavší #031331). Ráno nic (průhledná), test/e2e/sky-glow.spec.js */
       --sky-glow: light-dark(transparent, rgb(150 165 255 / .05));
-      /* svítivá vlna vlevo dole (ve tmavém motivu statická, base.css --arc-layers; test/g-wave.test.js):
-         tělo #1161F8 a podklad #104FC4 jako na referenci; průhlednost řídí jednotlivé přechody v --arc-layers.
+      /* svítivá vlna vlevo dole (ve tmavém motivu statická, SVG .g-wave v index.html; test/g-wave.test.js):
+         tělo #1161F8 a podklad #104FC4 jako na referenci; průhlednost řídí jednotlivé přechody (stop-opacity) ve SVG.
          Ráno je vlna průhledná. */
       --arc: light-dark(transparent, rgb(17 97 248));
       --arc-core: light-dark(transparent, rgb(16 79 196));
@@ -139,7 +139,7 @@
       /* konec vlny (nad 180 px): sytě modrá bez zelené, jak ji ukazuje reference */
       --arc-tail: light-dark(transparent, rgb(3 59 185));
       /* vlna animovaného pozadí ve světlém motivu (Nastavení → Animované pozadí): modrý pás a tmavší hřbet;
-         ve tmavém motivu je průhledná, protože tvar nese --arc-layers */
+         ve tmavém motivu je průhledná, protože tvar nese SVG .g-wave */
       --wave: light-dark(#205EB8, transparent);
       --wave-crest: light-dark(#14407D, transparent);
 
