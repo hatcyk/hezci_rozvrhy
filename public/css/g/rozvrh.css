@@ -267,6 +267,7 @@
   .wg {
     --pad: 14px;
     display: grid; grid-template-rows: auto minmax(0, 1fr); border-radius: var(--r-panel); overflow: hidden;
+    border-color: var(--wk-rim);
   }
   .wg-head { display: grid; grid-template-columns: 4rem repeat(5, minmax(0, 1fr)); background: var(--wk-head); border-bottom: 1px solid var(--wk-line); }
   .wg-dh {

@@ -104,3 +104,15 @@ test('tmavý motiv: štítek skupiny ve Změnách čte token ovládání (#15274
     assert.ok(group && /background:\s*var\(--ctl\)/.test(group[0]), '.chg-group bez var(--ctl)');
     near(dark('ctl').c, '15274B');
 });
+
+// okraj plochy týdne (kolo 3, úkol 5): referenční snímek #193A76 (x=263 při y=600) místo šedobílého --rim;
+// světlý motiv zůstává na --rim (stejný vzhled jako dřív)
+test('tmavý motiv: okraj plochy týdne #193A76 (reference), světlý motiv zůstává --rim', () => {
+    near(dark('wk-rim').c, '193A76');
+    assert.strictEqual(raw('wk-rim').light, 'var(--rim)');
+});
+
+test('týden: plocha mřížky (.wg) čte okraj z tokenu --wk-rim, ne z --rim', () => {
+    const wg = weekCss.match(/\n\s*\.wg\s*\{[^}]*\}/);
+    assert.ok(wg && /border-color:\s*var\(--wk-rim\)/.test(wg[0]), '.wg bez border-color: var(--wk-rim)');
+});
