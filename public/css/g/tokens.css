@@ -18,6 +18,9 @@
     :root:not([data-theme="light"]) { --wave-band: 7vh; }
   }
   :root[data-theme="dark"] { color-scheme: dark; }
+  /* plocha zrušené hodiny: svislý přechod z --blk-off-top (nahoře) do --blk-off-bottom (dole); barvy jsou tokeny
+     s light-dark(), přechod sám light-dark() obsahovat nesmí (není barva) */
+  :root { --blk-off-fill: linear-gradient(180deg, var(--blk-off-top), var(--blk-off-bottom)); }
 
   /* záře za bočním panelem (kolo 4 úkol 2; reference reference-pocitac-tyden.png: y 600 x 125 #02236F, x 245 #031339,
      x 258 #021235): na počítači v tmavém motivu eliptická záře u levého sloupce a ztmavení k mezeře u mřížky,
@@ -207,6 +210,10 @@
       /* zrušená (odpadlá) hodina: v noci plná fialová podle reference, ráno průhledná s obrysem jako dřív;
          štítek „odpadá“ na fialové má světlejší odstín (4,37 : 1 by nestačilo, 5,08 : 1 ano) */
       --blk-off: light-dark(transparent, #56466E);
+      /* plocha zrušené hodiny v noci: svislý přechod, nahoře světlejší (#675882), dole tmavší (#42385F) podle referenčního snímku
+         (střed ±2 od --blk-off); ráno průhledná jako dřív */
+      --blk-off-top: light-dark(transparent, #675882);
+      --blk-off-bottom: light-dark(transparent, #42385F);
       --blk-off-hover: light-dark(rgb(255 255 255 / .06), #62527B);
       /* běžná hodina bez stavu: levý proužek jen ráno (--mark); v noci průhledný, jak na referenci */
       --hour-rule: light-dark(var(--mark), transparent);
@@ -247,7 +254,7 @@
          ráno tmavší navy na modrém bloku, aby bílé písmo mělo ≥ 4,5 : 1 */
       --room-tag: light-dark(#173E72, #446197);
       /* odpadlá hodina: štítek ve fialovém odstínu karty, o odstín světlejší než #56466E; ráno stejný navy */
-      --room-tag-off: light-dark(#173E72, #66547F);
+      --room-tag-off: light-dark(#173E72, #74597E);
       /* horní lišta (Třída, Stálý / Aktuální / Příští, Den / Týden, Dnes, šipky, kulatá tlačítka): v noci tmavá výplň
          #192A4F a tmavá hrana #010F2B bez světlého obrysu (reference reference-pocitac-tyden.png: #182A4F – #1A2B50);
          odlesk nahoře nejvýš +8 jasu; ráno sklo a bílý rámeček jako dřív. Hover o stupeň světlejší. */
@@ -274,9 +281,9 @@
       --wk-head: #091E48; --wk-line: rgb(27 50 100 / .5); --wk-rim: #193A76;
       --ctl: #15274B; --ctl-hover: #1C3265; --hour: #304C7F; --hour-hover: #3B5B92; --hour-now: #162E5C; --hour-now-ring: var(--now); --now-card: #162E5C;
       --side-rule: #192E53; --side-face: transparent; --side-rim: transparent;
-      --room-tag: #446197; --room-tag-off: #66547F;
+      --room-tag: #446197; --room-tag-off: #74597E;
       --bar-fill: #192A4F; --bar-fill-hover: #1F3358; --bar-rim: #010F2B; --bar-gloss: rgb(255 255 255 / .03);
-      --blk-off: #56466E; --blk-off-hover: #62527B; --off-line: transparent; --cancel-off: #FFB8AB;
+      --blk-off: #56466E; --blk-off-top: #675882; --blk-off-bottom: #42385F; --blk-off-hover: #62527B; --off-line: transparent; --cancel-off: #FFB8AB;
       --hour-rule: transparent; --blk-gloss: #3B578F; --blk-rim: #1E3662; --blk-edge: #051A40;
       --tx-teacher: rgb(255 255 255 / .82);
     }
@@ -292,7 +299,7 @@
       --wk-head: transparent; --wk-line: rgb(255 255 255 / .16); --wk-rim: var(--rim);
       --ctl: rgb(255 255 255 / .14); --ctl-hover: rgb(255 255 255 / .20); --hour: transparent; --hour-hover: rgb(255 255 255 / .06); --hour-now: rgb(255 255 255 / .14); --hour-now-ring: transparent; --now-card: rgb(255 255 255 / .14);
       --side-rule: transparent; --side-face: var(--glass); --side-rim: var(--rim);
-      --blk-off: transparent; --blk-off-hover: rgb(255 255 255 / .06); --off-line: var(--cancel-line); --cancel-off: #FFA394;
+      --blk-off: transparent; --blk-off-top: transparent; --blk-off-bottom: transparent; --blk-off-hover: rgb(255 255 255 / .06); --off-line: var(--cancel-line); --cancel-off: #FFA394;
       --hour-rule: var(--mark); --blk-gloss: transparent; --blk-rim: transparent; --blk-edge: transparent;
       --tx-teacher: rgb(255 255 255 / .84);
       --room-tag: #173E72; --room-tag-off: #173E72;

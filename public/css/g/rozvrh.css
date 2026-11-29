@@ -82,8 +82,8 @@
   .ov-h.cur { background: var(--hour-now); box-shadow: inset 0 0 0 2px var(--hour-now-ring); }
   .ov-h.cur .t { color: var(--tx); }
   .ov-h.is-cancelled .a, .ov-h.is-cancelled .r { text-decoration: line-through; text-decoration-thickness: 2px; }
-  /* zrušená hodina: v tmavém motivu fialová plocha (--blk-off), ve světlém průhledná; štítek má --cancel-off */
-  .ov-h.is-cancelled { background: var(--blk-off); }
+  /* zrušená hodina: v tmavém motivu fialová plocha přechodem (--blk-off-fill), ve světlém průhledná; štítek má --cancel-off */
+  .ov-h.is-cancelled { background: var(--blk-off-fill); }
   .is-cancelled .g-st--cancel svg, .chg-row--removed .g-st--cancel svg { color: var(--cancel-off); }
   .ico-sub { color: var(--sub); }
   .ico-room { color: var(--room); }
@@ -234,7 +234,7 @@
   }
   .ev.is-split .ev-w { flex: 1 1 0; }
   .ev.current-time { --bar: var(--now); }
-  .ev.is-cancelled { background: var(--blk-off); box-shadow: inset 0 0 0 1.5px var(--off-line); }
+  .ev.is-cancelled { background: var(--blk-off-fill); box-shadow: inset 0 0 0 1.5px var(--off-line); }
   .ev.is-cancelled .ev-s, .ev.is-cancelled .ev-r { text-decoration: line-through; text-decoration-thickness: 2px; }
   .ev.deep-highlight, .ls-row.deep-highlight, .card-main.deep-highlight, .card-half.deep-highlight {
     box-shadow: 0 0 0 3px var(--now);
@@ -352,7 +352,7 @@
   .ls-r { margin-left: auto; flex: none; }
   .ls-l2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: var(--fs-foot); color: var(--tx-2); }
   .ls-l3 { font-size: var(--fs-foot); color: var(--tx-2); }
-  .ls-row.is-cancelled { background: var(--blk-off); border-radius: var(--r-card); }
+  .ls-row.is-cancelled { background: var(--blk-off-fill); border-radius: var(--r-card); }
   .ls-row.is-cancelled .ls-s, .ls-row.is-cancelled .ls-r { text-decoration: line-through; text-decoration-thickness: 2px; }
   .ls-free .ls-s { font-weight: 500; color: var(--tx-2); font-size: var(--fs-body); }
   .ls-free .ls-l2 { font-size: var(--fs-caption); }
@@ -398,7 +398,7 @@
   .card-split { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .card-half .card-s { font-size: var(--fs-title3); }
   .card-half .card-r { font-size: min(2.5rem, 12.5vw); }
-  .card-main.is-cancelled, .card-half.is-cancelled { background: var(--blk-off); box-shadow: inset 0 0 0 1.5px var(--off-line); }
+  .card-main.is-cancelled, .card-half.is-cancelled { background: var(--blk-off-fill); box-shadow: inset 0 0 0 1.5px var(--off-line); }
   .is-cancelled .card-s, .is-cancelled .card-r { text-decoration: line-through; text-decoration-thickness: 2px; }
   .card-main:focus-visible, .card-half:focus-visible { outline-offset: 2px; }
   .card-free { flex: 1; display: grid; place-content: center; justify-items: center; gap: 8px; font-size: var(--fs-title3); font-weight: 600; color: var(--tx-2); --is: 32px; }
@@ -416,7 +416,7 @@
   .oc-day-title .chg-count { font-size: var(--fs-foot); font-weight: 500; color: var(--tx-2); }
   .oc-empty { border-radius: var(--r-mod); }
   /* odpadlá hodina v tabulce změn („Jen změny“): plocha jako u bloku, v tmavém motivu fialová (--blk-off) */
-  .chg-row--removed > * { background: var(--blk-off); }
+  .chg-row--removed > * { background: var(--blk-off-fill); }
 
   /* ---------- načítání ---------- */
   .timetable-skeleton.hidden { display: none; }
