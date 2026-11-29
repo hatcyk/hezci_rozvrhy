@@ -219,7 +219,11 @@ test.describe('Animované pozadí nezhorší kontrast', () => {
    * největší průměrná změna jasu proti statické obloze (podíl jejího nejsvětlejšího místa): animace
    * musí oblohu opravdu měnit, jinak by test prošel i bez ní.
    */
-  async function staticAndAnimated(page, rect, step, brightShare = 1) {
+  async function staticAndAnimated(page, rect, step, brightShare = 1, { hideWave = false } = {}) {
+    // vlna (.g-wave, návrh G) je tmavý úzký pás s nejjasnějším místem; kolik oblohy v procentech změní horizont,
+    // se měří bez ní (jinak by se jas vlny stal jmenovatelem a pohyb oblohy by vypadal menší, ačkoli se nezměnil).
+    // Průhlednost 0 (ne display: none) nechá animace běžet, takže počet animací oblohy zůstane stejný
+    if (hideWave) await page.addStyleTag({ content: '.g-wave { opacity: 0 !important; }' });
     await page.evaluate(() => document.documentElement.removeAttribute('data-background'));
     const stillPx = (await pixels(page, rect, step)).map(lum);
     const still = Math.max(...stillPx);
@@ -235,6 +239,7 @@ test.describe('Animované pozadí nezhorší kontrast', () => {
       moving = Math.max(moving, ...px);
       changed = Math.max(changed, idx.reduce((s, i) => s + Math.abs(px[i] - stillPx[i]), 0) / idx.length / still);
     }
+    if (hideWave) await page.evaluate(() => document.querySelectorAll('style').forEach((el) => { if (el.textContent.includes('.g-wave { opacity: 0 !important; }')) el.remove(); }));
     return { still, moving, changed };
   }
   for (const theme of ['dark', 'light']) {
@@ -249,7 +254,7 @@ test.describe('Animované pozadí nezhorší kontrast', () => {
 
       // 1) samotná obloha, obsah schovaný
       const hideAll = await page.addStyleTag({ content: '.app-container, .toast-container { visibility: hidden !important; }' });
-      const sky = await staticAndAnimated(page, { x: 0, y: 0, width: view.width, height: view.height }, 16);
+      const sky = await staticAndAnimated(page, { x: 0, y: 0, width: view.width, height: view.height }, 16, 1, { hideWave: true });
       expect(sky.moving, `obloha: ${sky.moving.toFixed(4)} proti ${sky.still.toFixed(4)}`).toBeLessThanOrEqual(limit(sky.still));
       // a přitom je pohyb vidět: průměrná změna jasu aspoň 0,15 % celé plochy (horizont; vlna je úzký pás a měří se zvlášť)
       // a její pohyb se měří zvlášť níže; průměr přes celou plochu by ji přehlušil
@@ -258,6 +263,8 @@ test.describe('Animované pozadí nezhorší kontrast', () => {
       // tmavá vlna je úzký světlý pás: měří se jen nejjasnější podíl plochy; světlá vlna je širší modrá plocha (celá)
       const wave = await staticAndAnimated(page, { x: 0, y: view.height - 130, width: 260, height: 130 }, 4, theme === 'dark' ? 0.05 : 1);
       expect(wave.changed, 'vlna se pohybuje').toBeGreaterThanOrEqual(0.02);
+      // a vlna sama se v žádné fázi nerozjasní nad svou statickou nejjasnější hodnotu (kontrast jejího okolí)
+      expect(wave.moving, `vlna: ${wave.moving.toFixed(4)} proti ${wave.still.toFixed(4)}`).toBeLessThanOrEqual(limit(wave.still));
       await hideAll.evaluate(el => el.remove());
 
       // 2) sklo navigace (rozostření se sytostí 170 %) nad oblohou: obsah a vše na skle schované
