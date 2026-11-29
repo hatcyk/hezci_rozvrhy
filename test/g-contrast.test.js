@@ -156,13 +156,35 @@ for (const mode of ['light', 'dark']) {
         const r = ratio(t('nav-on-ink').c, t('nav-on').c);
         assert.ok(r >= 4.5, `${r.toFixed(2)} : 1`);
     });
+    // výplň aktivní položky je svislý přechod (--nav-on-edge → --nav-on-low): horní hrana je nejsvětlejší
+    // místo, bílé písmo na ní musí mít ≥ 4,5 : 1 (nejhorší místo výplně, ne jen střed)
+    test(`${mode}: bílý text na každé stopě přechodu aktivní položky navigace ≥ 4,5`, () => {
+        for (const name of ['nav-on-edge', 'nav-on-hi', 'nav-on-mid', 'nav-on-low']) {
+            const r = ratio(t('nav-on-ink').c, t(name).c);
+            assert.ok(r >= 4.5, `${name}: ${r.toFixed(2)} : 1`);
+        }
+    });
     // rámeček fokusu (outline-offset 2 px) leží vně položky, na skle lišty; v noci i přes modrou pilulku
-    // vybranost bez bílého obrysu: 1px okraj v odlesku skla (#5B8CFF) musí být vidět proti skle panelu/lišty
+    // Po obvodu pilulky žádný světlý okraj: vybranost nese jen horní hrana (1 px, --nav-on-edge). Ta musí být
+    // vidět ≥ 3 : 1 proti ploše pod pilulkou (sklo panelu, obloha lišty), protože WCAG 1.4.11 měří výraznost
+    // stavu proti okolí, a nesmí být bílá (bílý obrys by se vrátil).
     if (mode === 'dark') {
-        test('tmavý: 1px okraj aktivní položky navigace není bílý a je vidět ≥ 3 : 1 proti skle', () => {
+        test('tmavý: horní hrana aktivní položky navigace (počítač) není bílá a je vidět ≥ 3 : 1 proti obloze', () => {
+            assert.notDeepStrictEqual(t('nav-on-edge').c, white);
+            // pod pilulkou na počítači je obloha (panel je bez skla): tam hranice splňuje ≥ 3 : 1 (#02133B → 3,4 : 1)
+            for (const name of ['obloha dole']) {
+                const r = ratio(t('nav-on-edge').c, surfaces[name]);
+                assert.ok(r >= 3, `${name}: ${r.toFixed(2)} : 1`);
+            }
+        });
+        test('tmavý: mobilní okraj --nav-on-ring (spodní lišta) není bílý a je vidět ≥ 3 : 1 proti skle', () => {
             assert.notDeepStrictEqual(t('nav-on-ring').c, white);
             const r = ratio(t('nav-on-ring').c, surfaces['sklo']);
             assert.ok(r >= 3, `${r.toFixed(2)} : 1`);
+        });
+        test('tmavý: spodek přechodu je tmavší než horní hrana (lesk shora, ne rámeček)', () => {
+            assert.ok(lum(t('nav-on-low').c) < lum(t('nav-on-edge').c));
+            assert.ok(lum(t('nav-on-mid').c) < lum(t('nav-on-hi').c));
         });
     }
     test(`${mode}: zlatý fokus z klávesnice u aktivní položky navigace ≥ 3`, () => {
@@ -177,10 +199,16 @@ for (const mode of ['light', 'dark']) {
 
 // Aktivní položka navigace a segmentové přepínače používají různé plochy: navigace --nav-on, přepínače
 // (Stálý/Aktuální/Příští, Den/Týden, rychlé dny) zůstávají bílé (--tx). Hlídá to CSS, ne jen tokeny.
-test('aktivní položka navigace v shell.css čte --nav-on, segmenty zůstávají na --tx', () => {
-    const shell = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'g', 'shell.css'), 'utf8');
-    assert.match(shell, /\.view-nav a\[aria-current\] \{ background: var\(--nav-on\); color: var\(--nav-on-ink\); box-shadow: inset 0 0 0 1px var\(--nav-on-ring\); \}/);
-    assert.match(shell, /\.side-item\[aria-current\] \{ background: var\(--nav-on\); color: var\(--nav-on-ink\); font-weight: 600; box-shadow: inset 0 0 0 1px var\(--nav-on-ring\); \}/);
+test('aktivní položka navigace v shell.css čte --nav-on a přechod horní hrany, segmenty zůstávají na --tx', () => {
+    const shell = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'g', 'shell.css'), 'utf8').replace(/\s+/g, ' ');
+    const grad = 'linear-gradient\\(var\\(--nav-on-edge\\) 0 1px, var\\(--nav-on-hi\\) 1px, var\\(--nav-on-mid\\) 50%, var\\(--nav-on-low\\)\\)';
+    assert.match(shell, new RegExp('\\.view-nav a\\[aria-current\\] \\{ background-color: var\\(--nav-on\\); background-image: ' + grad + '; color: var\\(--nav-on-ink\\); \\}'));
+    assert.match(shell, new RegExp('\\.side-item\\[aria-current\\] \\{ background-color: var\\(--nav-on\\); background-image: ' + grad + '; color: var\\(--nav-on-ink\\); font-weight: 600; \\}'));
+    // na počítači žádný rámeček kolem dokola; na mobilu (spodní lišta) zůstává 1px okraj --nav-on-ring
+    assert.match(shell, /@media \(max-width: 1079px\) \{ \.view-nav a\[aria-current\] \{ background-image: none; box-shadow: inset 0 0 0 1px var\(--nav-on-ring\); \} \}/);
+    // vysoký kontrast: gradient se nevykreslí, proto je vybranost obrysem systémové barvy
+    const forced = shell.slice(shell.indexOf('@media (forced-colors: active)'));
+    assert.match(forced, /\.view-nav a\[aria-current\][^{]*\{[^}]*outline: 2px solid CanvasText/);
     const base = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'g', 'base.css'), 'utf8');
     assert.match(base, /\.g-chip\[aria-pressed="true"\] \{ background: var\(--tx\); color: var\(--now-ink\); \}/);
 });

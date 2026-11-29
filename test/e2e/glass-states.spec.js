@@ -47,9 +47,10 @@ async function padPoint(locator) {
   return [r.x + 5, r.y + r.height / 2];
 }
 /** Bod v 1px vnitřním okraji aktivní položky navigace (světlejší modrý odlesk, ne bílý obrys). */
-async function ringPoint(locator) {
+// horní hrana pilulky: první celá řada pixelů uvnitř horního okraje, uprostřed šířky
+async function topEdgePoint(locator) {
   const r = await locator.boundingBox();
-  return [Math.floor(r.x), r.y + r.height / 2];
+  return [Math.floor(r.x + r.width / 2), Math.round(r.y)];
 }
 
 test.describe('Plovoucí sklo nad bílým obsahem', () => {
@@ -95,9 +96,10 @@ test.describe('Vybraný stav je vidět (≥ 3 : 1 proti nevybranému)', () => {
       await app.openDay(isMobile);
       await page.addStyleTag({ content: HIDE_TEXT });
       await page.mouse.move(1, 1);
-      // Tmavý motiv: aktivní položka navigace je modrá pilulka #1051D2 bez bílého obrysu, která se od skla liší
-      // jen ~1,9 : 1. Vybranost nese 1px světlejší modrý okraj (--nav-on-ring), proto se u ní měří okraj, ne výplň.
-      const navOn = theme === 'dark' ? ringPoint : padPoint;
+      // Tmavý motiv: aktivní položka navigace je na počítači modrý přechod bez rámečku. Vybranost nese jen horní hrana
+      // (1 px, --nav-on-edge #0F62EC, nejjasnější místo pilulky), proto se u ní měří horní hrana, ne střed výplně.
+      // Na mobilu (spodní lišta) je to 1px světlejší okraj --nav-on-ring, který leží také nahoře.
+      const navOn = theme === 'dark' ? topEdgePoint : padPoint;
       const pairs = [
         ['Stálý / Aktuální / Příští', '#ttControls .tt-sched > [aria-pressed="true"]', '#ttControls .tt-sched > [aria-pressed="false"]', padPoint],
         [isMobile ? 'spodní lišta' : 'postranní panel', '#viewNav a[aria-current]', '#viewNav a:not([aria-current])', navOn],
