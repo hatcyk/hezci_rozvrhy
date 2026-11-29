@@ -248,6 +248,13 @@
       --room-tag: light-dark(#173E72, #446197);
       /* odpadlá hodina: štítek ve fialovém odstínu karty, o odstín světlejší než #56466E; ráno stejný navy */
       --room-tag-off: light-dark(#173E72, #66547F);
+      /* horní lišta (Třída, Stálý / Aktuální / Příští, Den / Týden, Dnes, šipky, kulatá tlačítka): v noci tmavá výplň
+         #192A4F a tmavá hrana #010F2B bez světlého obrysu (reference reference-pocitac-tyden.png: #182A4F – #1A2B50);
+         odlesk nahoře nejvýš +8 jasu; ráno sklo a bílý rámeček jako dřív. Hover o stupeň světlejší. */
+      --bar-fill: light-dark(var(--glass), #192A4F);
+      --bar-fill-hover: light-dark(var(--glass-strong), #1F3358);
+      --bar-rim: light-dark(var(--rim), #010F2B);
+      --bar-gloss: light-dark(var(--hi), rgb(255 255 255 / .03));
     }
   }
   /* náhrada bez light-dark() (iOS 16.4–17.4, starší prohlížeče): stejné hodnoty napevno, shodu s větvemi
@@ -268,6 +275,7 @@
       --ctl: #15274B; --ctl-hover: #1C3265; --hour: #304C7F; --hour-hover: #3B5B92; --hour-now: #162E5C; --hour-now-ring: var(--now); --now-card: #162E5C;
       --side-rule: #192E53; --side-face: transparent; --side-rim: transparent;
       --room-tag: #446197; --room-tag-off: #66547F;
+      --bar-fill: #192A4F; --bar-fill-hover: #1F3358; --bar-rim: #010F2B; --bar-gloss: rgb(255 255 255 / .03);
       --blk-off: #56466E; --blk-off-hover: #62527B; --off-line: transparent; --cancel-off: #FFB8AB;
       --hour-rule: transparent; --blk-gloss: #3B578F; --blk-rim: #1E3662; --blk-edge: #051A40;
       --tx-teacher: rgb(255 255 255 / .82);
@@ -288,6 +296,7 @@
       --hour-rule: var(--mark); --blk-gloss: transparent; --blk-rim: transparent; --blk-edge: transparent;
       --tx-teacher: rgb(255 255 255 / .84);
       --room-tag: #173E72; --room-tag-off: #173E72;
+      --bar-fill: var(--glass); --bar-fill-hover: var(--glass-strong); --bar-rim: var(--rim); --bar-gloss: var(--hi);
     }
     /* omezená průhlednost a zvýšený kontrast v náhledu oblohy: rámeček vybraného náhledu (--sheet) jako s light-dark() */
     :root[data-transparency="reduced"] :is(.set-theme-sky--light, .set-theme-sky--dark) { --sheet: var(--solid-strong); }
@@ -319,7 +328,7 @@
       --veil: var(--solid); --veil-strong: var(--solid-strong); --sheet: var(--solid-strong);
       --side-face: var(--glass); --side-rim: var(--rim);
     }
-    :root { --tx-2: var(--tx); --tx-teacher: var(--tx); --rim: rgb(255 255 255 / .45); --hair: rgb(255 255 255 / .32); }
+    :root { --tx-2: var(--tx); --tx-teacher: var(--tx); --rim: rgb(255 255 255 / .45); --hair: rgb(255 255 255 / .32); --bar-rim: var(--rim); }
   }
   @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     :root { --glass: var(--solid); --glass-strong: var(--solid-strong); --glass-float: var(--solid); --sheet: var(--solid-strong); --side-face: var(--glass); --side-rim: var(--rim); }

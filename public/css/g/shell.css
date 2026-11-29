@@ -111,6 +111,13 @@
     font-size: var(--fs-em); font-weight: 600; color: var(--tx); --is: 18px;
   }
   .who:hover { background: var(--glass-strong); }
+  /* horní lišta bez světlých obrysů (kolo 4 úkol 3): v noci tmavá výplň a tmavá hrana z tokenů --bar-*
+     (reference #182A4F – #1A2B50, hrana #010F2B), ráno stejné hodnoty jako dřív. Týká se jen lišty pohledu. */
+  .topbar :is(.who, .sh-ctl) {
+    background: var(--bar-fill); border-color: var(--bar-rim);
+    box-shadow: inset 0 1px 0 var(--bar-gloss), var(--shadow-float);
+  }
+  .topbar :is(.who, .sh-ctl):hover { background: var(--bar-fill-hover); }
   /* málo místa (úzký telefon, velké písmo): nejdřív se zkrátí druh („Třída“), jméno rozvrhu až potom */
   .who-kind { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .who-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
