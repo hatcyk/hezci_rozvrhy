@@ -31,6 +31,7 @@
   /* obloha: pevná vrstva pod vším (ne background-attachment: fixed, které na iOS nefunguje) */
   body::before, body::after {
     background:
+      var(--sky-side-layers),
       radial-gradient(36% 50% at 62% -6%, var(--sky-glow), transparent),
       radial-gradient(120% 60% at 85% -8%, var(--glow), transparent 60%),
       linear-gradient(180deg, var(--sky-1) 0%, var(--sky-2) 48%, var(--sky-3) 100%);
@@ -62,6 +63,7 @@
   body::before {
     content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
     background-image:
+      var(--sky-side-layers),
       radial-gradient(36% 50% at 62% -6%, var(--sky-glow), transparent),
       radial-gradient(120% 60% at 85% -8%, var(--glow), transparent 60%),
       linear-gradient(180deg, var(--sky-1) 0%, var(--sky-2) 48%, var(--sky-3) 100%);

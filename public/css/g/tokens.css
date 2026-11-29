@@ -19,6 +19,16 @@
   }
   :root[data-theme="dark"] { color-scheme: dark; }
 
+  /* záře za bočním panelem (kolo 4 úkol 2; reference reference-pocitac-tyden.png: y 600 x 125 #02236F, x 245 #031339,
+     x 258 #021235): na počítači v tmavém motivu eliptická záře u levého sloupce a ztmavení k mezeře u mřížky,
+     navrch ztmavení. Mimo počítač a v kiosku none (světlý motiv má průhledné barvy --sky-side). */
+  :root { --sky-side-layers: none; }
+  @media (min-width: 1080px) {
+    :root:not([data-kiosk]) {
+      --sky-side-layers: radial-gradient(90px 440px at 258px 50%, var(--sky-side-dark), transparent), radial-gradient(115px 300px at 120px 52%, var(--sky-side), transparent);
+    }
+  }
+
   /* barvy podle motivu (obloha, sklo, závoj, plné plochy, blok hodiny) jsou níže v @supports */
   :root {
     --glass-blur: blur(26px) saturate(170%);
@@ -129,6 +139,8 @@
       /* jemná záře nahoře uprostřed (tmavý motiv; reference reference-pocitac-tyden.png: #031846 proti levému
          okraji #041336, vpravo nahoře tmavší #031331). Ráno nic (průhledná), test/e2e/sky-glow.spec.js */
       --sky-glow: light-dark(transparent, rgb(150 165 255 / .05));
+      --sky-side: light-dark(transparent, rgb(29 77 167 / .35));
+      --sky-side-dark: light-dark(transparent, rgb(2 18 52 / .8));
       /* svítivá vlna vlevo dole (ve tmavém motivu statická, SVG .g-wave v index.html, návrh vlna-navrh.svg):
          barvy stopů; průhlednost řídí stop-opacity ve SVG. Ráno je vlna průhledná (test/g-wave.test.js). */
       --wv-u1: light-dark(transparent, #0B52E0);
@@ -245,6 +257,7 @@
   @supports not (color: light-dark(#000, #fff)) {
     :root, .set-theme-sky--dark, .set-theme-sky--system::after {
       --sky-1: #02133B; --sky-2: #031A50; --sky-3: #031A50; --glow: transparent; --sky-glow: rgb(150 165 255 / .05);
+      --sky-side: rgb(29 77 167 / .35); --sky-side-dark: rgb(2 18 52 / .8);
       --wave: transparent; --wave-crest: transparent; --wv-u1: #0B52E0; --wv-u2: #0C4CCB; --wv-u3: #0A3A9C; --wv-u4: #062A80; --wv-d1: #0A47B5; --wv-d2: #0942AB; --wv-d3: #05317F; --wv-c1: #0A3EB8; --wv-c2: #0956F5; --wv-c3: #1180F8; --wv-c4: #22A8FC; --wv-c5: #58E3FE; --wv-c6: #77DFFE; --wv-c7: #46B9FE; --wv-c8: #1A6FF0; --wv-c9: #0A44BA; --wv-c10: #06359F; --wv-c11: #032264;
       --glass: rgb(6 43 106 / .5); --glass-strong: rgb(255 255 255 / .10); --glass-float: rgb(32 53 113 / .80);
       --sheet: rgb(4 22 66 / .9);
@@ -261,6 +274,7 @@
     }
     :root:where([data-theme="light"]:not([data-kiosk])), .set-theme-sky--light, .set-theme-sky--system::before {
       --sky-1: #14407D; --sky-2: #255A9F; --sky-3: #3769AA; --glow: rgb(255 200 120 / .22); --sky-glow: transparent;
+      --sky-side: transparent; --sky-side-dark: transparent;
       --wave: #205EB8; --wave-crest: #14407D; --wv-u1: transparent; --wv-u2: transparent; --wv-u3: transparent; --wv-u4: transparent; --wv-d1: transparent; --wv-d2: transparent; --wv-d3: transparent; --wv-c1: transparent; --wv-c2: transparent; --wv-c3: transparent; --wv-c4: transparent; --wv-c5: transparent; --wv-c6: transparent; --wv-c7: transparent; --wv-c8: transparent; --wv-c9: transparent; --wv-c10: transparent; --wv-c11: transparent;
       --glass: rgb(8 24 60 / .26); --glass-strong: rgb(8 24 60 / .36); --glass-float: rgb(18 82 172 / .88);
       --sheet: rgb(18 52 104 / .86);

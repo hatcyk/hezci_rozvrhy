@@ -58,6 +58,8 @@ for (const mode of ['light', 'dark']) {
     const surfaces = {
         'obloha dole': sky3,
         'obloha uprostřed': sky2,
+        // záře za bočním panelem (počítač, tmavý motiv; --sky-side na obloze): nejsvětlejší místo oblohy
+        'záře za panelem': over(t('sky-side'), sky3),
         'záře nahoře': glowTop,
         'sklo': over(t('glass'), sky3),
         'sklo silnější': over(t('glass-strong'), sky3),
