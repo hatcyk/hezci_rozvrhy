@@ -186,6 +186,13 @@
      se celý (dřív ho flexbox stlačil a byl vidět jen horní půlkou); přednost má 1. řádek, pak 2., pak 3. */
   .ev-l1, .ev-l2, .ev-l3 { flex: none; width: 100%; }
   .ev.g-bar::before { border-radius: var(--r-block) 0 0 var(--r-block); }
+  /* běžná hodina bez stavu nemá světlý proužek vlevo (v noci --hour-rule je průhledný, ráno zůstává);
+     proužek nesou jen změněné hodiny (g-bar--…) a „teď“ (current-time, žlutý) */
+  .lesson.g-bar:not([class*="g-bar--"]):not(.current-time)::before { background: var(--hour-rule); }
+  /* běžná hodina (karta): odlesk skla na horní hraně, tmavý okraj uvnitř i vně (reference); odpadlá má vlastní obrys */
+  .ev:not(.is-cancelled), .card-main:not(.is-cancelled), .card-half:not(.is-cancelled) {
+    box-shadow: inset 0 2px 0 var(--blk-gloss), inset 0 0 0 1px var(--blk-rim), 0 0 0 1px var(--blk-edge);
+  }
   /* najetí myší mění jen podklad: filtr brightness() zesvětlil i bílý text, který světlejší být nemůže,
      a tlumený text klesl ráno na 4,42 : 1 */
   .ev:hover { background: var(--blk-hover); }
@@ -194,7 +201,18 @@
   .ev-l1 { display: flex; gap: 8px; min-width: 0; font-size: var(--fs-body); font-weight: 600; line-height: 1.2; }
   /* název předmětu tučný (700); řádek s vyučujícím o stupeň menší (wg-col a tl níž), stav zůstává */
   .ev-s { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
-  .ev-r { margin-left: auto; flex: none; }
+  /* odznak učebny: malý zaoblený štítek (reference, #446197 v noci); dlouhé označení se zkrátí trojtečkou,
+     nejvýš půl řádku, aby štítek nevytlačil název a nepřetekl z karty */
+  .ev-r {
+    margin-left: auto; flex: none; align-self: center; max-width: 50%; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    padding: 2px 6px; border-radius: var(--r-small); background: var(--room-tag); color: var(--room-ink);
+    font-size: var(--fs-caption); font-weight: 600; line-height: 1.3;
+  }
+  .ev.is-cancelled .ev-r { background: var(--room-tag-off); }
+  @media (forced-colors: active) {
+    .ev-r { background: none; color: CanvasText; outline: 1px solid CanvasText; outline-offset: 0; }
+  }
   .ev-l2 {
     display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap;
     font-size: var(--fs-foot); color: var(--tx-2);
@@ -249,6 +267,7 @@
   .wg {
     --pad: 14px;
     display: grid; grid-template-rows: auto minmax(0, 1fr); border-radius: var(--r-panel); overflow: hidden;
+    border-color: var(--wk-rim);
   }
   .wg-head { display: grid; grid-template-columns: 4rem repeat(5, minmax(0, 1fr)); background: var(--wk-head); border-bottom: 1px solid var(--wk-line); }
   .wg-dh {

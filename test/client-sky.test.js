@@ -158,7 +158,8 @@ function blocks(text) {
 }
 const all = Object.entries(css).flatMap(([file, text]) => blocks(text).map(b => ({ ...b, file })));
 const skyKeyframes = all.filter(b => /^@keyframes g-sky-/.test(b.prelude));
-const skyRules = all.filter(b => /\.g-sky\b/.test(b.prelude) && !b.prelude.startsWith('@'));
+// vrstvy oblohy: .g-sky (obzor) a .g-wave (vlna, tatáž SVG jako ve statickém motivu)
+const skyRules = all.filter(b => /\.(g-sky|g-wave)\b/.test(b.prelude) && !b.prelude.startsWith('@'));
 
 test('pohyb: jen transform a opacity (kompozitor), žádné filtry ani rozostření na vrstvách oblohy', () => {
     assert.ok(skyKeyframes.length >= 2, '@keyframes g-sky-* (obzor a vlna)');
@@ -220,5 +221,5 @@ test('vrstvy oblohy kreslí jen tokeny', () => {
     for (const r of skyRules) {
         assert.doesNotMatch(r.body, /#[0-9a-f]{3,8}\b|rgb\(|hsl\(/i, `${r.prelude}: barva mimo tokeny`);
     }
-    assert.ok(skyRules.some(r => /var\(--wave\)/.test(r.body)), 'vlna používá --wave');
+    assert.ok(skyRules.some(r => /var\(--sky-3\)/.test(r.body)), 'obzor používá --sky-3');
 });

@@ -24,13 +24,41 @@ test.describe('Aktivní položka navigace', () => {
         expect(s.icon).toBe('rgb(255, 255, 255)');
     });
 
-    test('tmavý motiv: bez bílého obrysu, vybranost nese jen 1px světlejší modrý okraj', async ({ page, app }) => {
+    test('tmavý motiv (počítač): bez rámečku, výplň je přechod s jasnou horní hranou (#0F62EC → #0F3CA1)', async ({ page, app, isMobile }) => {
+        test.skip(isMobile, 'mobilní spodní lišta si drží 1px okraj, viz další test');
+        await app.open('/', { theme: 'dark' });
+        await app.timetableReady();
+        const s = await page.locator('#viewNav a[aria-current]').evaluate((el) => {
+            const cs = getComputedStyle(el);
+            return { shadow: cs.boxShadow, image: cs.backgroundImage };
+        });
+        expect(s.shadow).toBe('none');
+        expect(s.image).toContain('rgb(15, 98, 236)');
+        expect(s.image).toContain('rgb(15, 77, 205)');
+        expect(s.image).toContain('rgb(14, 70, 185)');
+        expect(s.image).toContain('rgb(15, 60, 161)');
+        expect(s.image).not.toContain('255, 255, 255');
+    });
+
+    test('tmavý motiv (mobil): spodní lišta drží 1px světlejší okraj a bez přechodu', async ({ page, app, isMobile }) => {
+        test.skip(!isMobile, 'přechod je na počítači, spodní lišta je jen na mobilu');
         await app.open('/', { theme: 'dark' });
         await app.timetableReady();
         const shadow = await page.locator('#viewNav a[aria-current]').evaluate((el) => getComputedStyle(el).boxShadow);
-        expect(shadow).not.toContain('255, 255, 255');
-        expect(shadow).toContain('inset');
+        expect(shadow).toContain('rgb(91, 140, 255)');
         expect(shadow).toMatch(/0px 0px 0px 1px/);
+    });
+
+    test('vysoký kontrast: vybraná položka má viditelný obrys (CanvasText)', async ({ page, app }) => {
+        await page.emulateMedia({ forcedColors: 'active' });
+        await app.open('/', { theme: 'dark' });
+        await app.timetableReady();
+        const outline = await page.locator('#viewNav a[aria-current]').evaluate((el) => {
+            const cs = getComputedStyle(el);
+            return { style: cs.outlineStyle, width: cs.outlineWidth };
+        });
+        expect(outline.style).toBe('solid');
+        expect(outline.width).toBe('2px');
     });
 
     test('světlý motiv: bílá pilulka s tmavým písmem jako dřív', async ({ page, app }) => {

@@ -100,8 +100,10 @@
   }
   .set-theme-sky--light, .set-theme-sky--system::before { color-scheme: light; }
   .set-theme-sky--dark, .set-theme-sky--system::after { color-scheme: dark; }
+  /* záře --sky-glow jako na obloze aplikace (tmavý motiv); světlý náhled má --sky-glow průhledný */
   .set-theme-sky--light, .set-theme-sky--dark, .set-theme-sky--system::before, .set-theme-sky--system::after {
     background:
+      radial-gradient(36% 50% at 62% -6%, var(--sky-glow), transparent),
       radial-gradient(120% 60% at 85% -8%, var(--glow), transparent 60%),
       linear-gradient(180deg, var(--sky-1) 0%, var(--sky-2) 48%, var(--sky-3) 100%);
   }
