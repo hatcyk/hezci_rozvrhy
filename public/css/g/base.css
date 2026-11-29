@@ -35,18 +35,30 @@
       radial-gradient(120% 60% at 85% -8%, var(--glow), transparent 60%),
       linear-gradient(180deg, var(--sky-1) 0%, var(--sky-2) 48%, var(--sky-3) 100%);
   }
-  /* svítivá vlna vlevo dole (tmavý motiv; světlý ji má průhlednou), podle referenčního snímku
-     reference-pocitac-tyden.png: jedno SVG v index.html (<svg class="g-wave">, aria-hidden). Tvar je v souřadnicích
-     viewBoxu 28 × 8 jednotek wu (1 wu = --wu, počítač 1vmin = 10,1 px na referenčním okně 1558 × 1010, telefon 2,16vmin);
-     vrstvy (w-core, w-body, w-crest, w-tail, w-deep) mají průhlednost po x (stop-opacity) a měkký okraj (feGaussianBlur).
-     Barvy jsou přes třídy stop z tokenů: tělo --arc, podklad --arc-core, hřbet --arc-crest, konec --arc-tail.
-     Hodnoty tvaru přizpůsobené měření referenčního snímku (test/g-wave.test.js, test/e2e/wave.spec.js). */
-  .g-wave { position: fixed; left: 0; bottom: 0; z-index: -1; pointer-events: none; overflow: visible; width: calc(28 * var(--wu)); height: calc(8 * var(--wu)); }
-  .c-core { stop-color: var(--arc-core); }
-  .c-body { stop-color: var(--arc); }
-  .c-crest { stop-color: var(--arc-crest); }
-  .c-tail { stop-color: var(--arc-tail); }
-  .c-deep { stop-color: var(--arc-tail); }
+  /* svítivá vlna vlevo dole (tmavý motiv; světlý ji má průhlednou), návrh vlna-navrh.svg: jedno SVG v index.html
+     (<svg class="g-wave">, aria-hidden). Souřadnice viewBoxu 300 × 80 jsou pixely referenčního snímku
+     reference-pocitac-tyden.png (1558 × 1010): 1 jednotka = 1 px, na počítači 1 wu = 1vmin, tedy 29,7 × 7,92 vmin.
+     Barvy stopů jsou třídy na tokenech --wv-* (tokens.css), v SVG nejsou barevné literály. Hlídá test/g-wave.test.js
+     a test/e2e/wave.spec.js (hřbet a jádro na referenci). */
+  .g-wave { position: fixed; left: 0; bottom: 0; z-index: -1; pointer-events: none; overflow: visible; width: calc(29.7 * var(--wu)); height: calc(7.92 * var(--wu)); }
+  .wv-u1 { stop-color: var(--wv-u1); }
+  .wv-u2 { stop-color: var(--wv-u2); }
+  .wv-u3 { stop-color: var(--wv-u3); }
+  .wv-u4 { stop-color: var(--wv-u4); }
+  .wv-d1 { stop-color: var(--wv-d1); }
+  .wv-d2 { stop-color: var(--wv-d2); }
+  .wv-d3 { stop-color: var(--wv-d3); }
+  .wv-c1 { stop-color: var(--wv-c1); }
+  .wv-c2 { stop-color: var(--wv-c2); }
+  .wv-c3 { stop-color: var(--wv-c3); }
+  .wv-c4 { stop-color: var(--wv-c4); }
+  .wv-c5 { stop-color: var(--wv-c5); }
+  .wv-c6 { stop-color: var(--wv-c6); }
+  .wv-c7 { stop-color: var(--wv-c7); }
+  .wv-c8 { stop-color: var(--wv-c8); }
+  .wv-c9 { stop-color: var(--wv-c9); }
+  .wv-c10 { stop-color: var(--wv-c10); }
+  .wv-c11 { stop-color: var(--wv-c11); }
   body::before {
     content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
     background-image:

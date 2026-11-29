@@ -129,15 +129,26 @@
       /* jemná záře nahoře uprostřed (tmavý motiv; reference reference-pocitac-tyden.png: #031846 proti levému
          okraji #041336, vpravo nahoře tmavší #031331). Ráno nic (průhledná), test/e2e/sky-glow.spec.js */
       --sky-glow: light-dark(transparent, rgb(150 165 255 / .05));
-      /* svítivá vlna vlevo dole (ve tmavém motivu statická, SVG .g-wave v index.html; test/g-wave.test.js):
-         tělo #1161F8 a podklad #104FC4 jako na referenci; průhlednost řídí jednotlivé přechody (stop-opacity) ve SVG.
-         Ráno je vlna průhledná. */
-      --arc: light-dark(transparent, rgb(17 97 248));
-      --arc-core: light-dark(transparent, rgb(16 79 196));
-      /* hřbet: světlejší pruh na svítivé hraně (reference: 27, 120, 253), který jádro nedosáhne */
-      --arc-crest: light-dark(transparent, rgb(27 120 253));
-      /* konec vlny (nad 180 px): sytě modrá bez zelené, jak ji ukazuje reference */
-      --arc-tail: light-dark(transparent, rgb(3 59 185));
+      /* svítivá vlna vlevo dole (ve tmavém motivu statická, SVG .g-wave v index.html, návrh vlna-navrh.svg):
+         barvy stopů; průhlednost řídí stop-opacity ve SVG. Ráno je vlna průhledná (test/g-wave.test.js). */
+      --wv-u1: light-dark(transparent, #0B52E0);
+      --wv-u2: light-dark(transparent, #0C4CCB);
+      --wv-u3: light-dark(transparent, #0A3A9C);
+      --wv-u4: light-dark(transparent, #062A80);
+      --wv-d1: light-dark(transparent, #0A47B5);
+      --wv-d2: light-dark(transparent, #0942AB);
+      --wv-d3: light-dark(transparent, #05317F);
+      --wv-c1: light-dark(transparent, #0A3EB8);
+      --wv-c2: light-dark(transparent, #0956F5);
+      --wv-c3: light-dark(transparent, #1180F8);
+      --wv-c4: light-dark(transparent, #22A8FC);
+      --wv-c5: light-dark(transparent, #58E3FE);
+      --wv-c6: light-dark(transparent, #77DFFE);
+      --wv-c7: light-dark(transparent, #46B9FE);
+      --wv-c8: light-dark(transparent, #1A6FF0);
+      --wv-c9: light-dark(transparent, #0A44BA);
+      --wv-c10: light-dark(transparent, #06359F);
+      --wv-c11: light-dark(transparent, #032264);
       /* vlna animovaného pozadí ve světlém motivu (Nastavení → Animované pozadí): modrý pás a tmavší hřbet;
          ve tmavém motivu je průhledná, protože tvar nese SVG .g-wave */
       --wave: light-dark(#205EB8, transparent);
@@ -234,7 +245,7 @@
   @supports not (color: light-dark(#000, #fff)) {
     :root, .set-theme-sky--dark, .set-theme-sky--system::after {
       --sky-1: #02133B; --sky-2: #031A50; --sky-3: #031A50; --glow: transparent; --sky-glow: rgb(150 165 255 / .05);
-      --arc: rgb(17 97 248); --arc-core: rgb(16 79 196); --arc-crest: rgb(27 120 253); --arc-tail: rgb(3 59 185); --wave: transparent; --wave-crest: transparent;
+      --wave: transparent; --wave-crest: transparent; --wv-u1: #0B52E0; --wv-u2: #0C4CCB; --wv-u3: #0A3A9C; --wv-u4: #062A80; --wv-d1: #0A47B5; --wv-d2: #0942AB; --wv-d3: #05317F; --wv-c1: #0A3EB8; --wv-c2: #0956F5; --wv-c3: #1180F8; --wv-c4: #22A8FC; --wv-c5: #58E3FE; --wv-c6: #77DFFE; --wv-c7: #46B9FE; --wv-c8: #1A6FF0; --wv-c9: #0A44BA; --wv-c10: #06359F; --wv-c11: #032264;
       --glass: rgb(6 43 106 / .5); --glass-strong: rgb(255 255 255 / .10); --glass-float: rgb(32 53 113 / .80);
       --sheet: rgb(4 22 66 / .9);
       --veil: rgb(26 56 103 / .30); --veil-strong: rgb(110 130 255 / .12);
@@ -250,7 +261,7 @@
     }
     :root:where([data-theme="light"]:not([data-kiosk])), .set-theme-sky--light, .set-theme-sky--system::before {
       --sky-1: #14407D; --sky-2: #255A9F; --sky-3: #3769AA; --glow: rgb(255 200 120 / .22); --sky-glow: transparent;
-      --arc: transparent; --arc-core: transparent; --arc-crest: transparent; --arc-tail: transparent; --wave: #205EB8; --wave-crest: #14407D;
+      --wave: #205EB8; --wave-crest: #14407D; --wv-u1: transparent; --wv-u2: transparent; --wv-u3: transparent; --wv-u4: transparent; --wv-d1: transparent; --wv-d2: transparent; --wv-d3: transparent; --wv-c1: transparent; --wv-c2: transparent; --wv-c3: transparent; --wv-c4: transparent; --wv-c5: transparent; --wv-c6: transparent; --wv-c7: transparent; --wv-c8: transparent; --wv-c9: transparent; --wv-c10: transparent; --wv-c11: transparent;
       --glass: rgb(8 24 60 / .26); --glass-strong: rgb(8 24 60 / .36); --glass-float: rgb(18 82 172 / .88);
       --sheet: rgb(18 52 104 / .86);
       --veil: rgb(0 55 200 / .38); --veil-strong: rgb(0 40 150 / .38);
