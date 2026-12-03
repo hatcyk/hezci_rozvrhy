@@ -26,9 +26,8 @@ function fakeRoot(clientHeight) {
 }
 
 function fakeWindow({ innerHeight, vv }) {
-    const target = new EventTarget();
-    const visualViewport = Object.assign(target, vv);
-    return { innerHeight, visualViewport };
+    const visualViewport = Object.assign(new EventTarget(), vv);
+    return Object.assign(new EventTarget(), { innerHeight, visualViewport });
 }
 
 test('visibleArea: keyboard closed, keyboard open, panned by iOS, pinch zoom, no visualViewport', async () => {
@@ -81,6 +80,31 @@ test('watchVisibleArea: CSS variables and data-keyboard follow visualViewport re
     win.visualViewport.dispatchEvent(new Event('resize'));
     assert.equal(root.attrs.has('data-keyboard'), false, 'stopped');
     assert.equal(typeof watchVisibleArea({ innerHeight: 800 }, fakeRoot(800)), 'function', 'no visualViewport: no-op');
+});
+
+test('watchVisibleArea: keyboard closed while only the window changed: the flag and the shortened height go', async () => {
+    const { watchVisibleArea } = await mod();
+    const root = fakeRoot(812);
+    const win = fakeWindow({ innerHeight: 874, vv: { height: 874, offsetTop: 0, scale: 1 } });
+    const stop = watchVisibleArea(win, root);
+    win.visualViewport.height = 471;
+    win.visualViewport.dispatchEvent(new Event('resize'));
+    assert.equal(root.attrs.has('data-keyboard'), true, 'keyboard open');
+
+    // klávesnice se zavře: innerHeight i visualViewport mají stejnou výšku, ale iOS pošle jen změnu okna
+    win.innerHeight = 874;
+    win.visualViewport.height = 874;
+    win.dispatchEvent(new Event('resize'));
+    assert.equal(root.attrs.has('data-keyboard'), false, 'no visualViewport event came: the window resize must count too');
+    assert.equal(root.props.get('--vv-h'), '874px', 'the panel gets the full height back');
+
+    // innerHeight rovná výšce visualViewport, klávesnice zavřená (klientská výška z instalované aplikace je větší)
+    win.innerHeight = 812;
+    win.visualViewport.height = 812;
+    win.visualViewport.dispatchEvent(new Event('resize'));
+    assert.equal(root.attrs.has('data-keyboard'), false, 'innerHeight = visualViewport height, keyboard closed');
+    assert.equal(root.props.get('--vv-h'), '812px');
+    stop();
 });
 
 test('scroll lock: the page behind a sheet keeps its place and returns to it, nested locks count', async () => {
