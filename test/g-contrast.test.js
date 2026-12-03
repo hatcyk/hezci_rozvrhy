@@ -46,9 +46,9 @@ for (const mode of ['light', 'dark']) {
     const glowTop = over(t('sky-glow'), over(t('glow'), t('sky-1').c));
     const white = [255, 255, 255];
     const tx2 = (bg) => over(t('tx-2'), bg);
-    // vlna: ve tmavém motivu tělo vlny (SVG .g-wave, stop --wv-c3 #1180F8, plná barva; světlý motiv má animovanou
-    // vlnu --wave); nejsvětlejší stopy (jádro #77DFFE) text nesnese, proto na vlnu text nepatří (--wave-band)
-    const waveCol = mode === 'dark' ? t('wv-c3').c : t('wave').c;
+    // vlna: ve tmavém motivu tělo vlny (SVG .g-wave, stop --wv-c3 #1180F8, plná barva); světlý motiv vlnu nemá,
+    // jeho „vlna“ je obloha; nejsvětlejší stopy (jádro #77DFFE) text nesnese, proto na vlnu text nepatří (--wave-band)
+    const waveCol = mode === 'dark' ? t('wv-c3').c : sky3;
     // sytost 170 % pod sklem (--glass-blur) mění barvu pozadí, stejně jako prohlížeč
     const sat = ([r, g, b], s = 1.7) => [
         (0.213 + 0.787 * s) * r + (0.715 - 0.715 * s) * g + (0.072 - 0.072 * s) * b,
@@ -81,7 +81,7 @@ for (const mode of ['light', 'dark']) {
         'plná náhrada silnější': t('solid-strong').c,
         // vlna vlevo dole (statická ve tmavém motivu, test/g-wave.test.js) a obsah nad ní: text je buď na vlně
         // bez skla, nebo pod sklem (sklo se sytostí 170 % je tmavší než holá vlna); světlý motiv má animovanou
-        // vlnu jako dřív (--wave, plná barva)
+        // (světlý motiv: plocha obloha, vlnu nemá)
         'vlna': waveCol,
         'sklo nad vlnou': over(t('glass'), waveCol),
         'sklo nad vlnou se sytostí 170 %': over(t('glass'), sat(waveCol)),
@@ -124,9 +124,10 @@ for (const mode of ['light', 'dark']) {
             });
         }
     }
-    // vlna tmavého motivu je plná barva (stopy --wv-*; průhlednost řídí stop-opacity v SVG), světlá vlna plná --wave
+    // vlna tmavého motivu je plná barva (stopy --wv-*; průhlednost řídí stop-opacity v SVG); světlý motiv vlnu nemá
     test(`${mode}: vlna je plná barva (tělo bez průhlednosti)`, () => {
-        assert.strictEqual(mode === 'dark' ? t('wv-c3').a : t('wave').a, 1, 'tělo vlny je plná barva');
+        if (mode === 'light') return;
+        assert.strictEqual(t('wv-c3').a, 1, 'tělo vlny je plná barva');
     });
     // odznak učebny na kartě hodiny (běžná i odpadlá), písmo --room-ink
     for (const tag of ['room-tag', 'room-tag-off']) {
