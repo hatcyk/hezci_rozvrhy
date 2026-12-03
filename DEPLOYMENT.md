@@ -1380,7 +1380,8 @@ hostingu. Na serveru je s domovskou složkou vypíše
 - `RUN_TRIGGER=cron` označí běhy v `runs` a v `/admin`. `.env` načtou
   skripty samy (dotenv), protože startují v `nodeapp`.
 - Pořadí: **nejdřív vypni úlohy na GitHubu a cron-job.org (4.9), pak přidej
-  tyto.** Jinak poběží sběr dvakrát a upozornění přijdou dvakrát.
+  tyto.** Jinak poběží sběr dvakrát a upozornění přijdou dvakrát. Pro vestavěný
+  plánovač platí jiné pořadí, viz 4.8a.
 - Ruční sběr (**SSH**), například místo tlačítka „Spustit sběr“ v `/admin`,
   které spouští workflow na GitHubu: první řádek bez prvních pěti polí.
 
@@ -1394,6 +1395,43 @@ nejsou `%` ani zpětné apostrofy a že jsou stejné jako výpis výše. Jeden
 s `trigger: cron`. `curl -s https://rozvrhy.baratslab.eu/api/status` má
 čerstvé `lastSuccessAt`.
 
+#### 4.8a Vestavěný plánovač (místo cronu)
+
+Server umí sběr a notifikace spouštět sám, bez úloh v panelu Hestie. Zapíná se
+proměnnou `RUN_SCHEDULER=1` v `.env`, a to jen mimo Vercel. Rozpis je stejný
+jako v `deploy/hestia/crontab.hestia`: sběr (`scripts/run-prefetch.js`) každých
+15 min Po–Pá 6:00–17:59, jinak v :07 každou hodinu. Po úspěšném sběru spustí
+`scripts/process-notifications.js`, takže notifikace se zpracují po každém
+sběru, ne každých 5 min. Sběr běží jako samostatný podproces, ne v procesu
+webu, takže pomalý sběr neblokuje stránky.
+
+Plánovač nahrazuje jen tři řádky sběru a notifikací. Upomínky
+(`send-lesson-reminders.js`) a úklid (`cleanup.js`) zůstávají, kde jsou
+(cron v panelu Hestie nebo GitHub, 4.8 a 4.9).
+
+**Postup (pořadí je důležité):**
+
+1. **Doplnit `.env`** v `private/nodeapp/.env` (šablona `deploy/hestia/env.example`,
+   4.3). `BAKALARI_USERNAME` a `BAKALARI_PASSWORD` na serveru zatím nejsou, doplň
+   je. `FIREBASE_SERVICE_ACCOUNT_PATH` už tam je. Přidej `RUN_SCHEDULER=1`.
+   Pak `chmod 600 .env`.
+2. **Restartovat web** v pm2 (4.4). Po restartu plánovač čeká na nejbližší slot:
+   nejdéle 15 min, mimo školní dobu až hodinu.
+3. **Zkontrolovat log** webu: `[plánovač] zapnut (RUN_SCHEDULER=1)`, pak
+   `[plánovač] další běh v …`. Až proběhne první běh, v logu jsou řádky
+   `[plánovač] spouštím sběr z Bakalářů`, `[plánovač] run-prefetch.js: …` a
+   `[plánovač] run-prefetch.js skončil (kód 0)`. Pak `curl -s
+   https://rozvrhy.baratslab.eu/api/status` ukazuje čerstvé `lastSuccessAt`
+   a v `/admin` je běh s `trigger: cron`.
+4. **Až je první běh ověřený**, vypnout dvojí sběr:
+   - v `prefetch.yml` smazat jen blok `schedule` (cron). Nechat `workflow_dispatch`.
+     **Netlačit „Disable workflow“**: to by vypnulo i ruční spuštění.
+   - na cron-job.org vypnout úlohy *Prefetch* a *Notifikace*.
+   - v panelu Hestie smazat tři řádky sběru (`*/15 6-17`, `7 0-5,18-23` a `7 * * * 0,6`)
+     a řádek notifikací (`*/5`). Upomínky a úklid nechat.
+
+Do kroku 4 sběr běží dvakrát (plánovač a GitHub). Neškodí, jen je to zbytečné.
+
 ### 4.9 GitHub Actions a cron-job.org
 
 Na Hestii běží úlohy z cronu (4.8). Stejné úlohy na GitHubu by běžely
@@ -1404,14 +1442,14 @@ podruhé: dvojí sběr, každé upozornění dvakrát.
    pondělí ve 3:00 UTC zapínala všechny plánované workflow, tedy i ručně
    vypnuté. Nová zapíná jen `active` a `disabled_inactivity`.
 2. GitHub → Actions → workflow → ⋯ → **Disable workflow** u
-   *Prefetch Timetable Data* (`prefetch.yml`), `process-notifications.yml`,
-   `lesson-reminders.yml` a `cleanup.yml`.
+   `process-notifications.yml`, `lesson-reminders.yml` a `cleanup.yml`.
+   `prefetch.yml` (*Prefetch Timetable Data*) tlačítkem nevypínej, viz 4.8a.
 3. **Nechat `check-status.yml`** jako nezávislý dohled z jiné infrastruktury.
    Secret `VERCEL_URL` = `https://rozvrhy.baratslab.eu` (bez lomítka, přímo,
    ne adresa, která přesměrovává). Nechat i `keepalive.yml`, aby GitHub po
    60 dnech bez commitu nevypnul `check-status`.
 4. **cron-job.org** (1.5): vypnout úlohy *Prefetch* (spouští `prefetch.yml`),
-   *Notifikace* a *Upomínky*. Ty volají `/api/cron/*` na Vercelu, který by
+   *Notifikace* (pokud plánovač běží, 4.8a) a *Upomínky*. Ty volají `/api/cron/*` na Vercelu, který by
    upozornění posílal souběžně s Hestií.
 5. V `.env` na Hestii nejsou `CRON_SECRET` ani `GITHUB_DISPATCH_TOKEN`
    (`deploy/hestia/env.example`). `/api/cron/*` tam proto vrací 503 a tlačítko
