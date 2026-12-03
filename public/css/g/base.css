@@ -106,6 +106,11 @@
      rámeček se nekreslí, protože to nejsou ovládací prvky. Safari na iPhonu ho po přechodu mezi pohledy
      kreslilo kolem nadpisu; další Tab vede na ovládací prvek a ten rámeček má. */
   [tabindex="-1"]:focus { outline: none; }
+  /* způsob ovládání (input-mode.js): po dotyku, peru nebo myši se obrys fokusu nekreslí (WebKit na iPhonu
+     ho kreslil i na fokus vrácený skriptem), fokus zůstává pro čtečky; textová pole kreslí svůj stav vždy.
+     Z klávesnice (Tab, šipky, Enter, mezerník) zůstává zlatý obrys. Dialog, panel a tabindex="-1" nikdy. */
+  :root[data-input="pointer"] :focus-visible:not(textarea, input:is([type="text"], [type="search"], [type="email"], [type="url"], [type="tel"], [type="password"], [type="number"], :not([type])), [contenteditable]:not([contenteditable="false"])) { outline: none; }
+  dialog:focus, .g-sheet:focus, dialog:focus-visible, .g-sheet:focus-visible { outline: none; }
 
   /* ikony ze spritu: <svg class="i"><use href="icons.svg#name"></use></svg> */
   svg.i { width: var(--is, 20px); height: var(--is, 20px); flex: none; }
