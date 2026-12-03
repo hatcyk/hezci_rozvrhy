@@ -271,24 +271,20 @@ test.describe('Bezpečná oblast: spodní vložka panelů na telefonu', () => {
     }, sheet);
   }
 
-  test('pod panelem je pás ve stejné barvě: mezera mezi panelem a spodkem obrazovky nic neukáže', async ({ page, app }) => {
+  test('panel na telefonu nemá spodní padding, tělo má calc(24px + domovská lišta) a s klávesnicí jen 24 px', async ({ page, app }) => {
     await app.open('/');
     await app.timetableReady();
     await page.click('#settingsToggle');
     const dialog = page.locator('#settingsModal');
     await expect(dialog).toHaveAttribute('open', '');
     await page.waitForFunction(() => document.querySelector('#settingsModal').getAnimations({ subtree: true }).every(a => a.playState !== 'running'));
-    // stín s posunem o celou výšku (rgba pozadí panelu), jen dokud klávesnice nezmenšuje viditelnou oblast
-    const strip = () => dialog.evaluate((el) => {
-      const m = getComputedStyle(el).boxShadow.match(/(rgba?\([^)]*\)) 0px (\d+(?:\.\d+)?)px 0px 0px$/);
-      return m ? { colour: m[1], offset: Number(m[2]), background: getComputedStyle(el).backgroundColor } : null;
-    });
-    const s1 = await strip();
-    expect(s1, 'pás pod panelem').not.toBeNull();
-    expect(s1.colour).toBe(s1.background);
-    expect(s1.offset).toBeGreaterThanOrEqual(844);
+    const padding = () => dialog.evaluate((el) => ({
+      dialog: getComputedStyle(el).paddingBottom,
+      body: getComputedStyle(el.querySelector('.g-sheet-body')).paddingBottom,
+    }));
+    expect(await padding()).toEqual({ dialog: '0px', body: `${24 + HOME_BAR.bottom}px` });
     await page.evaluate(() => document.documentElement.setAttribute('data-keyboard', ''));
-    expect(await strip(), 'klávesnice: pás není').toBeNull();
+    expect(await padding(), 'klávesnice: vložka se ruší').toEqual({ dialog: '0px', body: '24px' });
     await page.evaluate(() => document.documentElement.removeAttribute('data-keyboard'));
   });
 

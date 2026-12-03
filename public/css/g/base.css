@@ -295,9 +295,6 @@
       margin: auto 0 0; width: 100%; max-width: 100%; border-radius: var(--r-panel) var(--r-panel) 0 0; border-bottom: 0;
       padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
     }
-    /* instalovaná aplikace (black-translucent) může mít layout viewport kratší než displej: pás pod panelem
-       je stejná barva jako panel, takže mezi panelem a spodkem obrazovky nic neprosvítá; klávesnice ho nechá být */
-    :root:not([data-keyboard]) dialog.g-sheet:modal { box-shadow: inset 0 1px 0 var(--hi), var(--shadow-sheet), 0 100dvh 0 0 var(--sheet); }
   }
 
   /* toast nad spodní lištou */
