@@ -118,6 +118,8 @@ test.describe('Statická vlna (tmavý motiv)', () => {
         await page.setViewportSize({ width: 1558, height: 1010 });
         await app.open('/', { theme: 'dark', layout: 'week-view' });
         await app.timetableReady();
+        // měří se vlna sama: rozostřené pásy živého pozadí se při změně velikosti překreslují taky (jinde ve sky.spec)
+        await page.addStyleTag({ content: '#sky { display: none !important; }' });
         const load = await page.evaluate(() => {
             const paint = performance.getEntriesByType('paint').find((p) => p.name === 'first-contentful-paint');
             return paint ? paint.startTime : null;

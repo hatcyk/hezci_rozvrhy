@@ -39,6 +39,10 @@
   .view-seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .view-seg::-webkit-scrollbar { display: none; }
   .view-seg > button { min-height: 38px; padding: 0 16px; }
+  /* telefon a tablet (prst): 44 px; počítač zůstává na 38 px */
+  @media (max-width: 1079px) {
+    .view-seg > button { min-height: var(--tap); }
+  }
   .view-seg[hidden] { display: none; }
   .view-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.375rem, 1fr)); gap: 10px 12px; flex: 1 1 380px; min-width: 0; }
   .view-fields .g-field > span { padding-left: 2px; }

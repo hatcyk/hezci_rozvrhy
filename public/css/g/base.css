@@ -236,6 +236,10 @@
     font-size: var(--fs-sub); font-weight: 500; color: var(--tx-2); text-decoration: none;
     display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
   }
+  /* telefon a tablet (prst): segment má cíl 44 px; počítač zůstává na 36 px */
+  @media (max-width: 1079px) {
+    .g-seg > button, .g-seg > a { min-height: var(--tap); }
+  }
   /* vybraný segment: bílá plocha s tmavým písmem jako vybraný čip; světlejší čip se od nevybraných
      segmentů lišil jen 1,5 : 1 (WCAG 1.4.11 chce pro stav 3 : 1) */
   .g-seg > [aria-pressed="true"], .g-seg > [aria-selected="true"], .g-seg > [aria-current], .g-seg > .active {
