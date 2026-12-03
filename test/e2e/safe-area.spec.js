@@ -25,7 +25,8 @@ function outside(page, rootSelector, { self = false } = {}) {
       const all = [...root.querySelectorAll('*')];
       if (self) all.push(root);
       for (const el of all) {
-        if (el.closest('[inert], [hidden], .sr-only, .vh')) continue;
+        // #sky: ozdobné pásy živého pozadí patří k obloze, která záměrně sahá pod stavový řádek (jako body::before)
+      if (el.closest('[inert], [hidden], .sr-only, .vh, #sky')) continue;
         if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
         const b = el.getBoundingClientRect();
         if (b.width < 2 || b.height < 2) continue;
@@ -138,7 +139,8 @@ function inStatusBar(page, top) {
   return page.evaluate((top) => {
     const bad = [];
     for (const el of document.body.querySelectorAll('*')) {
-      if (el.closest('[inert], [hidden], .sr-only, .vh')) continue;
+      // #sky: ozdobné pásy živého pozadí patří k obloze, která záměrně sahá pod stavový řádek (jako body::before)
+      if (el.closest('[inert], [hidden], .sr-only, .vh, #sky')) continue;
       if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
       const b = el.getBoundingClientRect();
       if (b.width < 2 || b.height < 2 || b.bottom <= 0.5 || b.top >= top - 0.5) continue;

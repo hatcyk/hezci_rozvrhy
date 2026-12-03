@@ -87,6 +87,8 @@ test.describe('Statická vlna (tmavý motiv)', () => {
         await page.setViewportSize({ width: 1558, height: 1010 });
         await app.open('/', { theme: 'dark', layout: 'week-view' });
         await app.timetableReady();
+        // měří se vlna sama proti referenčnímu snímku (ten pásy živého pozadí neměl); pásy přes ni barvu posunou
+        await page.addStyleTag({ content: '#sky { display: none !important; }' });
         const got = await pixels(page, CORE_REF.map(([x, y]) => [x, y]));
         CORE_REF.forEach(([x, y, want], i) => {
             for (let c = 0; c < 3; c++) {
