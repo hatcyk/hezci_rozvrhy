@@ -21,6 +21,12 @@ function fakeClock(startIso) {
         setTimer(fn, ms) { const id = nextId++; timers.set(id, { fn, at: now + ms }); return id; },
         clearTimer(id) { timers.delete(id); },
         pending: () => [...timers.values()].map((t) => t.at - now),
+        setNow(ms) { now = ms; },
+        fireNext() {
+            const due = [...timers.entries()].sort((a, b) => a[1].at - b[1].at)[0];
+            timers.delete(due[0]);
+            due[1].fn();
+        },
         async advance(ms) {
             const target = now + ms;
             for (;;) {
@@ -116,16 +122,41 @@ test('běh se nesmí překrýt: druhý pokus se přeskočí a hlásí se to v lo
     assert.equal(scheduler.isRunning(), false);
 });
 
-test('běh delší než 20 minut se ukončí (SIGKILL)', async () => {
+test('běh delší než 20 minut dostane SIGTERM a po 10 s SIGKILL', async () => {
     const { scheduler, clock, spawn } = makeScheduler();
     const run = scheduler.runCycle();
     await clock.advance(19 * MIN);
     assert.deepEqual(spawn.calls[0].child.signals, []);
     await clock.advance(1 * MIN + 1);
-    assert.deepEqual(spawn.calls[0].child.signals, ['SIGKILL']);
+    assert.deepEqual(spawn.calls[0].child.signals, ['SIGTERM']);
+    await clock.advance(10 * 1000);
+    assert.deepEqual(spawn.calls[0].child.signals, ['SIGTERM', 'SIGKILL']);
     spawn.calls[0].child.finish(null, 'SIGKILL');
     await run;
     assert.equal(scheduler.isRunning(), false);
+});
+
+test('podproces, který po SIGTERM skončí, už nedostane SIGKILL', async () => {
+    const { scheduler, clock, spawn } = makeScheduler();
+    const run = scheduler.runCycle();
+    await clock.advance(20 * MIN + 1);
+    spawn.calls[0].child.finish(null, 'SIGTERM');
+    await run;
+    await clock.advance(60 * 1000);
+    assert.deepEqual(spawn.calls[0].child.signals, ['SIGTERM']);
+});
+
+test('časovač vystřelený těsně před slotem nespustí běh dvakrát (počká na slot)', async () => {
+    const { scheduler, clock, spawn } = makeScheduler();
+    scheduler.start(); // slot 18:07:00
+    clock.setNow(Date.parse('2026-12-03T17:06:59.999Z')); // 18:06:59.999 CET
+    clock.fireNext();
+    await flush();
+    assert.equal(spawn.calls.length, 0, 'předčasné spuštění nesmí startovat sběr');
+    await clock.advance(1);
+    assert.equal(spawn.calls.length, 1);
+    assert.match(path.basename(spawn.calls[0].args[0]), /^run-prefetch\.js$/);
+    scheduler.stop();
 });
 
 test('všechny řádky z plánovače i z podprocesů mají prefix [plánovač]', async () => {
@@ -146,9 +177,11 @@ test('stop při SIGTERM: zruší časovač, ukončí běžící podproces a ček
     const child = spawn.calls[0].child;
     let stopped = false;
     const stopping = scheduler.stop().then(() => { stopped = true; });
-    assert.deepEqual(child.signals, ['SIGKILL']);
+    assert.deepEqual(child.signals, ['SIGTERM']);
     await flush();
     assert.equal(stopped, false, 'stop čeká, dokud podproces neskončí');
+    await clock.advance(10 * 1000);
+    assert.deepEqual(child.signals, ['SIGTERM', 'SIGKILL']);
     child.finish(null, 'SIGKILL');
     await stopping;
     assert.equal(stopped, true);

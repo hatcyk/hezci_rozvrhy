@@ -14,6 +14,7 @@ const { formatPragueTime, getPragueUtcOffsetHours } = require('./timezone-manage
 const MINUTE_MS = 60 * 1000;
 const ROOT = path.join(__dirname, '..');
 const PREFETCH_TIMEOUT_MS = 20 * MINUTE_MS;
+const KILL_GRACE_MS = 10 * 1000;
 const LOG_PREFIX = '[plánovač]';
 
 /**
@@ -89,6 +90,13 @@ function createScheduler({
     let timer = null;
     let stopped = false;
 
+    // SIGTERM first; SIGKILL only if the child is still alive KILL_GRACE_MS later.
+    function terminate(proc) {
+        proc.kill('SIGTERM');
+        const grace = setTimer(() => proc.kill('SIGKILL'), KILL_GRACE_MS);
+        proc.once('exit', () => clearTimer(grace));
+    }
+
     function runScript(name) {
         return new Promise((resolve) => {
             const proc = spawn(process.execPath, [path.join(scriptsDir, name)], {
@@ -99,7 +107,7 @@ function createScheduler({
             child = proc;
             const killer = setTimer(() => {
                 say(`${name} běží déle než ${timeoutMs / MINUTE_MS} min, ukončuji`);
-                proc.kill('SIGKILL');
+                terminate(proc);
             }, timeoutMs);
 
             const forward = (stream) => {
@@ -155,8 +163,19 @@ function createScheduler({
         if (stopped) return;
         const at = nextRun(now());
         say(`další běh v ${formatPragueTime(at, 'yyyy-MM-dd HH:mm')} (pražský čas)`);
+        armTimer(at);
+    }
+
+    // A timer that fires before its slot (clock granularity) only re-arms;
+    // running there would start the same slot twice.
+    function armTimer(at) {
         timer = setTimer(() => {
             timer = null;
+            if (stopped) return;
+            if (now().getTime() < at.getTime()) {
+                armTimer(at);
+                return;
+            }
             runCycle().catch((error) => say(`chyba běhu: ${error.message}`));
             scheduleNext();
         }, Math.max(0, at.getTime() - now().getTime()));
@@ -178,7 +197,7 @@ function createScheduler({
         say('zastavuji, ukončuji běžící sběr');
         await new Promise((resolve) => {
             proc.once('exit', resolve);
-            proc.kill('SIGKILL');
+            terminate(proc);
         });
     }
 
