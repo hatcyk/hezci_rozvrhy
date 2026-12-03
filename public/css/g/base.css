@@ -294,10 +294,11 @@
   .g-sheet-body { padding: 4px 16px 20px; }
   @media (max-width: 1079px) {
     /* panel sahá od okraje k okraji (viewport-fit=cover), obsah se drží mimo výřez a zaoblené rohy
-       displeje: na šířku jsou vložky vlevo a vpravo, na výšku dole */
+       displeje: na šířku jsou vložky vlevo a vpravo; dolní vložka (domovská lišta) patří posuvnému
+       tělu, jinak by se obsah zastavil nad ní (snímky iphone-23 a -24) */
     dialog.g-sheet:modal {
       margin: auto 0 0; width: 100%; max-width: 100%; border-radius: var(--r-panel) var(--r-panel) 0 0; border-bottom: 0;
-      padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+      padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
     }
   }
 

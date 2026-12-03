@@ -32,7 +32,9 @@ export function visibleArea({ innerHeight, clientHeight = 0, vvHeight, vvTop = 0
 }
 
 /**
- * Follow visualViewport resize and scroll.
+ * Follow visualViewport resize and scroll, and window resize too: when the keyboard
+ * closes, iOS may change innerHeight without a visualViewport event, and the flag
+ * and the shortened height would stay.
  * @param {Window} [win]
  * @param {HTMLElement} [root] - default document.documentElement
  * @returns {() => void} stop
@@ -55,10 +57,12 @@ export function watchVisibleArea(win = globalThis.window, root = null) {
     };
     vv.addEventListener('resize', apply);
     vv.addEventListener('scroll', apply);
+    win.addEventListener('resize', apply);
     apply();
     return () => {
         vv.removeEventListener('resize', apply);
         vv.removeEventListener('scroll', apply);
+        win.removeEventListener('resize', apply);
     };
 }
 

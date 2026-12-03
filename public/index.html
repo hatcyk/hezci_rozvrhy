@@ -67,7 +67,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Rozvrhy">
-    <link rel="stylesheet" href="css/app.css?v=92ed8a28a0">
+    <link rel="stylesheet" href="css/app.css?v=2519788649">
 </head>
 <body>
     <!-- Animované pozadí (Nastavení → Vzhled, sky.js, base.css): vrstvy nad oblohou, bez volby nic nekreslí -->
@@ -645,6 +645,12 @@
                     </a>
                 </div>
             </section>
+            <!-- Skrytá diagnostika (display-diagnostics.js): odemkne se pětinásobným ťuknutím na název aplikace -->
+            <section class="set-group" id="settingsDiag" aria-labelledby="setDiagTitle" hidden>
+                <h3 class="sheet-group-title" id="setDiagTitle">Diagnostika zobrazení</h3>
+                <div class="set-list" id="settingsDiagRows"></div>
+                <p class="sheet-hint">Jen pro čtení. Nic se neodesílá ani neukládá kromě tohoto přepínače.</p>
+            </section>
         </div>
     </dialog>
 
@@ -708,6 +714,6 @@
         });
     </script>
 
-    <script type="module" src="js/app.js?v=57b21524e9"></script>
+    <script type="module" src="js/app.js?v=62ad4ca675"></script>
 </body>
 </html>
