@@ -46,11 +46,9 @@ for (const mode of ['light', 'dark']) {
     const glowTop = over(t('sky-glow'), over(t('glow'), t('sky-1').c));
     const white = [255, 255, 255];
     const tx2 = (bg) => over(t('tx-2'), bg);
-    // vlna: ve tmavém motivu jsou na sobě položené pásy (SVG .g-wave, každý pás s průhledností --arc);
-    // nejhorší místo je tam, kde se překrývají dva sousední pásy: 1 − (1 − a)(1 − a·(1 − 1,7/3,4))²
-    const arc = mode === 'dark' ? t('arc') : null;
-    const arcPeak = arc ? { c: arc.c, a: 1 - (1 - arc.a) * (1 - arc.a * (1 - 1.7 / 3.4)) ** 2 } : null;
-    const waveCol = arc ? over(arcPeak, sky3) : t('wave').c;
+    // vlna: ve tmavém motivu tělo vlny (SVG .g-wave, stop --wv-c3 #1180F8, plná barva; světlý motiv má animovanou
+    // vlnu --wave); nejsvětlejší stopy (jádro #77DFFE) text nesnese, proto na vlnu text nepatří (--wave-band)
+    const waveCol = mode === 'dark' ? t('wv-c3').c : t('wave').c;
     // sytost 170 % pod sklem (--glass-blur) mění barvu pozadí, stejně jako prohlížeč
     const sat = ([r, g, b], s = 1.7) => [
         (0.213 + 0.787 * s) * r + (0.715 - 0.715 * s) * g + (0.072 - 0.072 * s) * b,
@@ -60,6 +58,8 @@ for (const mode of ['light', 'dark']) {
     const surfaces = {
         'obloha dole': sky3,
         'obloha uprostřed': sky2,
+        // záře za bočním panelem (počítač, tmavý motiv; --sky-side na obloze): nejsvětlejší místo oblohy
+        'záře za panelem': over(t('sky-side'), sky3),
         'záře nahoře': glowTop,
         'sklo': over(t('glass'), sky3),
         'sklo silnější': over(t('glass-strong'), sky3),
@@ -89,6 +89,15 @@ for (const mode of ['light', 'dark']) {
         'plovoucí sklo nad vlnou': over(t('glass-float'), waveCol),
     };
     for (const [name, bg] of Object.entries(surfaces)) {
+        // tělo vlny ve tmažém motivu: bílý text na něm nestojí (rozložení drží panel a mřížku nad --wave-band,
+        // test/e2e/wave.spec.js), proto jen ≥ 3 : 1 pro grafiku; ostatní plochy mají text ≥ 4,5
+        if (mode === 'dark' && name === 'vlna') {
+            test('dark: tělo vlny (--wv-c3) s bílým textem ≥ 3 : 1 (text na vlnu nepatří)', () => {
+                const r = ratio(white, bg);
+                assert.ok(r >= 3, `${r.toFixed(2)} : 1`);
+            });
+            continue;
+        }
         test(`${mode}: bílý text na ploše „${name}“ ≥ 4,5`, () => {
             const r = ratio(white, bg);
             assert.ok(r >= 4.5, `${r.toFixed(2)} : 1`);
@@ -96,8 +105,10 @@ for (const mode of ['light', 'dark']) {
         // na čipu (vybraný segment, filtr) se píše jen plnou bílou, tlumený text tam není
         if (name.startsWith('čip na ')) continue;
         // ve tmavém motivu na počítači na holé vlně tlumený text nestojí: panel a mřížka končí nad ní (--wave-band),
-        // e2e/wave.spec.js to hlídá měřením prvků pod body vlny; bílý text na ní zůstává ≥ 4,5 : 1 (výše)
+        // e2e/wave.spec.js to hlídá měřením prvků pod body vlny
         if (mode === 'dark' && name === 'vlna') continue;
+        // závoj dialogu přes vlnu: text je v listu nad závojem (sklo, plná náhrada), na závoji samotném není
+        if (mode === 'dark' && name === 'závoj nad vlnou') continue;
         test(`${mode}: tlumený text na ploše „${name}“ ≥ 4,5`, () => {
             const r = ratio(tx2(bg), bg);
             assert.ok(r >= 4.5, `${r.toFixed(2)} : 1`);
@@ -113,25 +124,10 @@ for (const mode of ['light', 'dark']) {
             });
         }
     }
-    // Vlna nesmí kontrast zhoršit pod limit: u statické vlny (tmavý motiv) je nejsvětlejší místo
-    // nejhorší případ, jaký text potká; testy výše ho počítají i s tlumeným textem bez skla.
-    test(`${mode}: vlna (statická ve tmavém, animovaná ve světlém) je průhledná nebo plná, nikdy nesvítí víc než arc-peak`, () => {
-        if (arc) {
-            assert.ok(arc.a > 0 && arc.a <= 1, 'vlna má průhlednost v rozsahu');
-            assert.ok(arcPeak.a <= 1, 'složená průhlednost nad jednotkou');
-        } else {
-            assert.strictEqual(t('wave').a, 1, 'světlá vlna je plná barva');
-        }
+    // vlna tmavého motivu je plná barva (stopy --wv-*; průhlednost řídí stop-opacity v SVG), světlá vlna plná --wave
+    test(`${mode}: vlna je plná barva (tělo bez průhlednosti)`, () => {
+        assert.strictEqual(mode === 'dark' ? t('wv-c3').a : t('wave').a, 1, 'tělo vlny je plná barva');
     });
-    // nejjasnější místo vlny je hřbet (--arc-crest): bílý text na něm má jen ~4 : 1, proto na vlnu text nepatří
-    // (sklo a karty končí nad --wave-band, test/g-wave.test.js); tady se hlídá aspoň 3 : 1 (velký text, grafika)
-    if (mode === 'dark') {
-        test('dark: hřbet vlny (--arc-crest) s bílým textem ≥ 3 : 1 (text na něj nepatří: --wave-band)', () => {
-            const crest = t('arc-crest');
-            assert.strictEqual(crest.a, 1, 'hřbet je plná barva');
-            assert.ok(ratio(white, crest.c) >= 3, `kontrast hřbetu ${ratio(white, crest.c).toFixed(2)} : 1`);
-        });
-    }
     // odznak učebny na kartě hodiny (běžná i odpadlá), písmo --room-ink
     for (const tag of ['room-tag', 'room-tag-off']) {
         test(`${mode}: písmo odznaku učebny (--${tag}) ≥ 4,5`, () => {

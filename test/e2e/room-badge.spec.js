@@ -66,7 +66,7 @@ test.describe('Odznak učebny', () => {
         const off = (await badges(page)).filter(b => /is-cancelled/.test(b.cls));
         expect(off.length, 'odpadlá hodina s učebnou na stránce').toBeGreaterThan(0);
         for (const b of off) {
-            expect(b.bg, `pozadí štítku odpadlé hodiny u „${b.text}“`).toBe('rgb(102, 84, 127)');
+            expect(b.bg, `pozadí štítku odpadlé hodiny u „${b.text}“`).toBe('rgb(116, 89, 126)');
             expect(contrast([255, 255, 255], parseRgb(b.bg)), `kontrast u „${b.text}“`).toBeGreaterThanOrEqual(4.5);
         }
         const strike = await page.evaluate(() => getComputedStyle(document.querySelector('.ev.is-cancelled .ev-r')).textDecorationLine);

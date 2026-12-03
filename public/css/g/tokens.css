@@ -18,6 +18,19 @@
     :root:not([data-theme="light"]) { --wave-band: 7vh; }
   }
   :root[data-theme="dark"] { color-scheme: dark; }
+  /* plocha zrušené hodiny: svislý přechod z --blk-off-top (nahoře) do --blk-off-bottom (dole); barvy jsou tokeny
+     s light-dark(), přechod sám light-dark() obsahovat nesmí (není barva) */
+  :root { --blk-off-fill: linear-gradient(180deg, var(--blk-off-top), var(--blk-off-bottom)); }
+
+  /* záře za bočním panelem (kolo 4 úkol 2; reference reference-pocitac-tyden.png: y 600 x 125 #02236F, x 245 #031339,
+     x 258 #021235): na počítači v tmavém motivu eliptická záře u levého sloupce a ztmavení k mezeře u mřížky,
+     navrch ztmavení. Mimo počítač a v kiosku none (světlý motiv má průhledné barvy --sky-side). */
+  :root { --sky-side-layers: none; }
+  @media (min-width: 1080px) {
+    :root:not([data-kiosk]) {
+      --sky-side-layers: radial-gradient(90px 440px at 258px 50%, var(--sky-side-dark), transparent), radial-gradient(115px 300px at 120px 52%, var(--sky-side), transparent);
+    }
+  }
 
   /* barvy podle motivu (obloha, sklo, závoj, plné plochy, blok hodiny) jsou níže v @supports */
   :root {
@@ -129,15 +142,28 @@
       /* jemná záře nahoře uprostřed (tmavý motiv; reference reference-pocitac-tyden.png: #031846 proti levému
          okraji #041336, vpravo nahoře tmavší #031331). Ráno nic (průhledná), test/e2e/sky-glow.spec.js */
       --sky-glow: light-dark(transparent, rgb(150 165 255 / .05));
-      /* svítivá vlna vlevo dole (ve tmavém motivu statická, SVG .g-wave v index.html; test/g-wave.test.js):
-         tělo #1161F8 a podklad #104FC4 jako na referenci; průhlednost řídí jednotlivé přechody (stop-opacity) ve SVG.
-         Ráno je vlna průhledná. */
-      --arc: light-dark(transparent, rgb(17 97 248));
-      --arc-core: light-dark(transparent, rgb(16 79 196));
-      /* hřbet: světlejší pruh na svítivé hraně (reference: 27, 120, 253), který jádro nedosáhne */
-      --arc-crest: light-dark(transparent, rgb(27 120 253));
-      /* konec vlny (nad 180 px): sytě modrá bez zelené, jak ji ukazuje reference */
-      --arc-tail: light-dark(transparent, rgb(3 59 185));
+      --sky-side: light-dark(transparent, rgb(29 77 167 / .35));
+      --sky-side-dark: light-dark(transparent, rgb(2 18 52 / .8));
+      /* svítivá vlna vlevo dole (ve tmavém motivu statická, SVG .g-wave v index.html, návrh vlna-navrh.svg):
+         barvy stopů; průhlednost řídí stop-opacity ve SVG. Ráno je vlna průhledná (test/g-wave.test.js). */
+      --wv-u1: light-dark(transparent, #0B52E0);
+      --wv-u2: light-dark(transparent, #0C4CCB);
+      --wv-u3: light-dark(transparent, #0A3A9C);
+      --wv-u4: light-dark(transparent, #062A80);
+      --wv-d1: light-dark(transparent, #0A47B5);
+      --wv-d2: light-dark(transparent, #0942AB);
+      --wv-d3: light-dark(transparent, #05317F);
+      --wv-c1: light-dark(transparent, #0A3EB8);
+      --wv-c2: light-dark(transparent, #0956F5);
+      --wv-c3: light-dark(transparent, #1180F8);
+      --wv-c4: light-dark(transparent, #22A8FC);
+      --wv-c5: light-dark(transparent, #58E3FE);
+      --wv-c6: light-dark(transparent, #77DFFE);
+      --wv-c7: light-dark(transparent, #46B9FE);
+      --wv-c8: light-dark(transparent, #1A6FF0);
+      --wv-c9: light-dark(transparent, #0A44BA);
+      --wv-c10: light-dark(transparent, #06359F);
+      --wv-c11: light-dark(transparent, #032264);
       /* vlna animovaného pozadí ve světlém motivu (Nastavení → Animované pozadí): modrý pás a tmavší hřbet;
          ve tmavém motivu je průhledná, protože tvar nese SVG .g-wave */
       --wave: light-dark(#205EB8, transparent);
@@ -184,6 +210,10 @@
       /* zrušená (odpadlá) hodina: v noci plná fialová podle reference, ráno průhledná s obrysem jako dřív;
          štítek „odpadá“ na fialové má světlejší odstín (4,37 : 1 by nestačilo, 5,08 : 1 ano) */
       --blk-off: light-dark(transparent, #56466E);
+      /* plocha zrušené hodiny v noci: svislý přechod, nahoře světlejší (#675882), dole tmavší (#42385F) podle referenčního snímku
+         (střed ±2 od --blk-off); ráno průhledná jako dřív */
+      --blk-off-top: light-dark(transparent, #675882);
+      --blk-off-bottom: light-dark(transparent, #42385F);
       --blk-off-hover: light-dark(rgb(255 255 255 / .06), #62527B);
       /* běžná hodina bez stavu: levý proužek jen ráno (--mark); v noci průhledný, jak na referenci */
       --hour-rule: light-dark(var(--mark), transparent);
@@ -224,7 +254,14 @@
          ráno tmavší navy na modrém bloku, aby bílé písmo mělo ≥ 4,5 : 1 */
       --room-tag: light-dark(#173E72, #446197);
       /* odpadlá hodina: štítek ve fialovém odstínu karty, o odstín světlejší než #56466E; ráno stejný navy */
-      --room-tag-off: light-dark(#173E72, #66547F);
+      --room-tag-off: light-dark(#173E72, #74597E);
+      /* horní lišta (Třída, Stálý / Aktuální / Příští, Den / Týden, Dnes, šipky, kulatá tlačítka): v noci tmavá výplň
+         #192A4F a tmavá hrana #010F2B bez světlého obrysu (reference reference-pocitac-tyden.png: #182A4F – #1A2B50);
+         odlesk nahoře nejvýš +8 jasu; ráno sklo a bílý rámeček jako dřív. Hover o stupeň světlejší. */
+      --bar-fill: light-dark(var(--glass), #192A4F);
+      --bar-fill-hover: light-dark(var(--glass-strong), #1F3358);
+      --bar-rim: light-dark(var(--rim), #010F2B);
+      --bar-gloss: light-dark(var(--hi), rgb(255 255 255 / .03));
     }
   }
   /* náhrada bez light-dark() (iOS 16.4–17.4, starší prohlížeče): stejné hodnoty napevno, shodu s větvemi
@@ -234,7 +271,8 @@
   @supports not (color: light-dark(#000, #fff)) {
     :root, .set-theme-sky--dark, .set-theme-sky--system::after {
       --sky-1: #02133B; --sky-2: #031A50; --sky-3: #031A50; --glow: transparent; --sky-glow: rgb(150 165 255 / .05);
-      --arc: rgb(17 97 248); --arc-core: rgb(16 79 196); --arc-crest: rgb(27 120 253); --arc-tail: rgb(3 59 185); --wave: transparent; --wave-crest: transparent;
+      --sky-side: rgb(29 77 167 / .35); --sky-side-dark: rgb(2 18 52 / .8);
+      --wave: transparent; --wave-crest: transparent; --wv-u1: #0B52E0; --wv-u2: #0C4CCB; --wv-u3: #0A3A9C; --wv-u4: #062A80; --wv-d1: #0A47B5; --wv-d2: #0942AB; --wv-d3: #05317F; --wv-c1: #0A3EB8; --wv-c2: #0956F5; --wv-c3: #1180F8; --wv-c4: #22A8FC; --wv-c5: #58E3FE; --wv-c6: #77DFFE; --wv-c7: #46B9FE; --wv-c8: #1A6FF0; --wv-c9: #0A44BA; --wv-c10: #06359F; --wv-c11: #032264;
       --glass: rgb(6 43 106 / .5); --glass-strong: rgb(255 255 255 / .10); --glass-float: rgb(32 53 113 / .80);
       --sheet: rgb(4 22 66 / .9);
       --veil: rgb(26 56 103 / .30); --veil-strong: rgb(110 130 255 / .12);
@@ -243,14 +281,16 @@
       --wk-head: #091E48; --wk-line: rgb(27 50 100 / .5); --wk-rim: #193A76;
       --ctl: #15274B; --ctl-hover: #1C3265; --hour: #304C7F; --hour-hover: #3B5B92; --hour-now: #162E5C; --hour-now-ring: var(--now); --now-card: #162E5C;
       --side-rule: #192E53; --side-face: transparent; --side-rim: transparent;
-      --room-tag: #446197; --room-tag-off: #66547F;
-      --blk-off: #56466E; --blk-off-hover: #62527B; --off-line: transparent; --cancel-off: #FFB8AB;
+      --room-tag: #446197; --room-tag-off: #74597E;
+      --bar-fill: #192A4F; --bar-fill-hover: #1F3358; --bar-rim: #010F2B; --bar-gloss: rgb(255 255 255 / .03);
+      --blk-off: #56466E; --blk-off-top: #675882; --blk-off-bottom: #42385F; --blk-off-hover: #62527B; --off-line: transparent; --cancel-off: #FFB8AB;
       --hour-rule: transparent; --blk-gloss: #3B578F; --blk-rim: #1E3662; --blk-edge: #051A40;
       --tx-teacher: rgb(255 255 255 / .82);
     }
     :root:where([data-theme="light"]:not([data-kiosk])), .set-theme-sky--light, .set-theme-sky--system::before {
       --sky-1: #14407D; --sky-2: #255A9F; --sky-3: #3769AA; --glow: rgb(255 200 120 / .22); --sky-glow: transparent;
-      --arc: transparent; --arc-core: transparent; --arc-crest: transparent; --arc-tail: transparent; --wave: #205EB8; --wave-crest: #14407D;
+      --sky-side: transparent; --sky-side-dark: transparent;
+      --wave: #205EB8; --wave-crest: #14407D; --wv-u1: transparent; --wv-u2: transparent; --wv-u3: transparent; --wv-u4: transparent; --wv-d1: transparent; --wv-d2: transparent; --wv-d3: transparent; --wv-c1: transparent; --wv-c2: transparent; --wv-c3: transparent; --wv-c4: transparent; --wv-c5: transparent; --wv-c6: transparent; --wv-c7: transparent; --wv-c8: transparent; --wv-c9: transparent; --wv-c10: transparent; --wv-c11: transparent;
       --glass: rgb(8 24 60 / .26); --glass-strong: rgb(8 24 60 / .36); --glass-float: rgb(18 82 172 / .88);
       --sheet: rgb(18 52 104 / .86);
       --veil: rgb(0 55 200 / .38); --veil-strong: rgb(0 40 150 / .38);
@@ -259,10 +299,11 @@
       --wk-head: transparent; --wk-line: rgb(255 255 255 / .16); --wk-rim: var(--rim);
       --ctl: rgb(255 255 255 / .14); --ctl-hover: rgb(255 255 255 / .20); --hour: transparent; --hour-hover: rgb(255 255 255 / .06); --hour-now: rgb(255 255 255 / .14); --hour-now-ring: transparent; --now-card: rgb(255 255 255 / .14);
       --side-rule: transparent; --side-face: var(--glass); --side-rim: var(--rim);
-      --blk-off: transparent; --blk-off-hover: rgb(255 255 255 / .06); --off-line: var(--cancel-line); --cancel-off: #FFA394;
+      --blk-off: transparent; --blk-off-top: transparent; --blk-off-bottom: transparent; --blk-off-hover: rgb(255 255 255 / .06); --off-line: var(--cancel-line); --cancel-off: #FFA394;
       --hour-rule: var(--mark); --blk-gloss: transparent; --blk-rim: transparent; --blk-edge: transparent;
       --tx-teacher: rgb(255 255 255 / .84);
       --room-tag: #173E72; --room-tag-off: #173E72;
+      --bar-fill: var(--glass); --bar-fill-hover: var(--glass-strong); --bar-rim: var(--rim); --bar-gloss: var(--hi);
     }
     /* omezená průhlednost a zvýšený kontrast v náhledu oblohy: rámeček vybraného náhledu (--sheet) jako s light-dark() */
     :root[data-transparency="reduced"] :is(.set-theme-sky--light, .set-theme-sky--dark) { --sheet: var(--solid-strong); }
@@ -294,7 +335,7 @@
       --veil: var(--solid); --veil-strong: var(--solid-strong); --sheet: var(--solid-strong);
       --side-face: var(--glass); --side-rim: var(--rim);
     }
-    :root { --tx-2: var(--tx); --tx-teacher: var(--tx); --rim: rgb(255 255 255 / .45); --hair: rgb(255 255 255 / .32); }
+    :root { --tx-2: var(--tx); --tx-teacher: var(--tx); --rim: rgb(255 255 255 / .45); --hair: rgb(255 255 255 / .32); --bar-rim: var(--rim); }
   }
   @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     :root { --glass: var(--solid); --glass-strong: var(--solid-strong); --glass-float: var(--solid); --sheet: var(--solid-strong); --side-face: var(--glass); --side-rim: var(--rim); }

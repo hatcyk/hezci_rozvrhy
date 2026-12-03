@@ -10,6 +10,12 @@ const CANCELLED = 'rgb(86, 70, 110)'; // #56466E, zrušená hodina
 const CONTROL = 'rgb(21, 39, 75)'; // #15274B, tmavé sklo ovládání
 
 const bg = (page, sel) => page.locator(sel).first().evaluate((el) => getComputedStyle(el).backgroundColor);
+// zrušená hodina je svislý přechod (--blk-off-fill): průměr obou konců, tolerance ±12 na kanál
+const fillBg = (page, sel) => page.locator(sel).first().evaluate((el) => {
+    const stops = (getComputedStyle(el).backgroundImage.match(/rgba?\([^)]*\)/g) || []).map((s) => s.match(/[\d.]+/g).map(Number));
+    if (stops.length < 2) return getComputedStyle(el).backgroundColor;
+    return `rgb(${[0, 1, 2].map((i) => Math.round((stops[0][i] + stops[1][i]) / 2)).join(', ')})`;
+});
 
 test.describe('Mobil, tmavý motiv: paleta', () => {
     test.beforeEach(({ isMobile }) => {
@@ -23,7 +29,9 @@ test.describe('Mobil, tmavý motiv: paleta', () => {
         expect(await bg(page, '#overview .ov-h:not(.cur):not(.is-cancelled)')).toBe(BLUE_GLASS);
         expect(await bg(page, '#overview .ov-h.cur')).toBe(NOW_GLASS);
         await expect(page.locator('#overview .ov-h.is-cancelled')).not.toHaveCount(0);
-        expect(await bg(page, '#overview .ov-h.is-cancelled')).toBe(CANCELLED);
+        const fill = await fillBg(page, '#overview .ov-h.is-cancelled');
+        const [a, e] = [fill.match(/\d+/g).map(Number), CANCELLED.match(/\d+/g).map(Number)];
+        expect(a.every((v, i) => Math.abs(v - e[i]) <= 12), `plocha ${fill}`).toBe(true);
     });
 
     test('přehled: „teď“ má žlutý obrys (zlatý akcent z referenčního snímku), ne jen tmavší plochu', async ({ page, app }) => {

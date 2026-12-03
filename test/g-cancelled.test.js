@@ -76,16 +76,37 @@ test('světlý motiv: štítek zrušené hodiny je jako dřív (#FFA394)', () =>
     assert.strictEqual(raw('cancel-off').light, '#FFA394');
 });
 
+test('tmavý motiv: plocha zrušené hodiny je svislý přechod #675882 nahoře → #42385F dole (reference)', () => {
+    const fill = raw('blk-off-fill').dark;
+    assert.strictEqual(fill, 'linear-gradient(180deg, var(--blk-off-top), var(--blk-off-bottom))', `přechod není svislý z tokenů: ${fill}`);
+    const top = dark('blk-off-top').c, bottom = dark('blk-off-bottom').c;
+    near(top, '675882');
+    near(bottom, '42385F');
+    // střed přechodu zůstává u plné plochy #56466E (světlý i tmavý konec jsou jen odchylka kolem ní)
+    near(top.map((v, i) => (v + bottom[i]) / 2), '56466E');
+});
+
+test('tmavý motiv: odznak učebny na zrušené hodině je #74597E (reference), bílé písmo ≥ 4,5 : 1', () => {
+    near(dark('room-tag-off').c, '74597E');
+    assert.ok(ratio([255, 255, 255], dark('room-tag-off').c) >= 4.5, 'bílé písmo na odznaku');
+});
+
+test('tmavý motiv: bílý text ≥ 4,5 : 1 v nejsvětlejším místě přechodu zrušené hodiny', () => {
+    const stops = [dark('blk-off-top').c, dark('blk-off-bottom').c];
+    const lightest = stops.reduce((a, b) => (lum(a) > lum(b) ? a : b));
+    assert.ok(ratio([255, 255, 255], lightest) >= 4.5, `bílý text na ${hex(lightest)}`);
+});
+
 test('týden, den, přehled, seznam a karty čtou tokeny zrušené hodiny (ne napevno průhlednou plochu)', () => {
     const ev = layoutCss.match(/\.ev\.is-cancelled\s*\{[^}]*\}/);
-    assert.ok(ev && /background:\s*var\(--blk-off\)/.test(ev[0]), '.ev.is-cancelled bez var(--blk-off)');
+    assert.ok(ev && /background:\s*var\(--blk-off-fill\)/.test(ev[0]), '.ev.is-cancelled bez var(--blk-off-fill)');
     assert.ok(ev && /var\(--off-line\)/.test(ev[0]), '.ev.is-cancelled bez var(--off-line)');
     const card = layoutCss.match(/\.card-main\.is-cancelled,\s*\.card-half\.is-cancelled\s*\{[^}]*\}/);
-    assert.ok(card && /background:\s*var\(--blk-off\)/.test(card[0]), 'karta bez var(--blk-off)');
+    assert.ok(card && /background:\s*var\(--blk-off-fill\)/.test(card[0]), 'karta bez var(--blk-off-fill)');
     const ov = layoutCss.match(/\.ov-h\.is-cancelled\s*\{[^}]*\}/);
-    assert.ok(ov && /background:\s*var\(--blk-off\)/.test(ov[0]), 'přehled bez var(--blk-off)');
+    assert.ok(ov && /background:\s*var\(--blk-off-fill\)/.test(ov[0]), 'přehled bez var(--blk-off-fill)');
     const ls = layoutCss.match(/\.ls-row\.is-cancelled\s*\{[^}]*\}/);
-    assert.ok(ls && /background:\s*var\(--blk-off\)/.test(ls[0]), 'seznam bez var(--blk-off)');
+    assert.ok(ls && /background:\s*var\(--blk-off-fill\)/.test(ls[0]), 'seznam bez var(--blk-off-fill)');
     const oc = layoutCss.match(/\.chg-row--removed\s*>\s*\*\s*\{[^}]*\}/);
-    assert.ok(oc && /background:\s*var\(--blk-off\)/.test(oc[0]), 'tabulka změn (Jen změny) bez var(--blk-off)');
+    assert.ok(oc && /background:\s*var\(--blk-off-fill\)/.test(oc[0]), 'tabulka změn (Jen změny) bez var(--blk-off-fill)');
 });
