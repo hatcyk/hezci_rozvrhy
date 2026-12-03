@@ -4,6 +4,9 @@
 // pohyb zastaví a spustí. Výchozí je zapnuto v tmavém motivu; kdo výslovně vypnul, zůstává vypnutý.
 const { test, expect, axeViolations } = require('./support/fixtures');
 
+// tato spec testuje živé pozadí, takže se pásy hýbou jako u uživatele (support/fixtures.js)
+test.use({ liveBackground: true });
+
 const STATIC = { background: 'static' };
 
 /** Běžící animace pásů: název, stav, délka cyklu a animované vlastnosti. */

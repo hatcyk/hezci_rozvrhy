@@ -6,6 +6,9 @@
 // aby jediná špička při souběžném běhu e2e testů nebyla výsledkem.
 const { test, expect } = require('./support/fixtures');
 
+// tato spec testuje živé pozadí, takže se pásy hýbou jako u uživatele (support/fixtures.js)
+test.use({ liveBackground: true });
+
 // hřbet je jednotný: změřený na reference-pocitac-tyden.png (nejjasnější pixel ve sloupci, součet RGB, y 935–1010)
 const RIDGE_REF = [[20, 990], [40, 993], [60, 994], [80, 994], [100, 990], [120, 982], [140, 972], [160, 963], [180, 954], [200, 947], [220, 941], [240, 936], [260, 933]];
 // jádro v referenci (reference-pocitac-tyden.png): (120, 982) = (88, 227, 254), (160, 963) = (116, 226, 254)

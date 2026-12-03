@@ -3,6 +3,9 @@
 // Měří se barvy na snímku obrazovky (počítač 1558 × 1010, Týden) v místech bez obsahu, shoda ±12 na složku.
 const { test, expect } = require('./support/fixtures');
 
+// tato spec testuje živé pozadí, takže se pásy hýbou jako u uživatele (support/fixtures.js)
+test.use({ liveBackground: true });
+
 /** Barvy [r, g, b] na bodech snímku obrazovky (dekódováno v prohlížeči přes canvas). */
 async function pixels(page, points) {
     const buf = await page.screenshot();

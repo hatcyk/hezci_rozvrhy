@@ -6,6 +6,9 @@
 // nadpisy v bočním panelu (projekt desktop).
 const { test, expect } = require('./support/fixtures');
 
+// tato spec testuje živé pozadí, takže se pásy hýbou jako u uživatele (support/fixtures.js)
+test.use({ liveBackground: true });
+
 const HIDE = '*, *::before, *::after { color: transparent !important; -webkit-text-fill-color: transparent !important; } svg.i, img { visibility: hidden !important; }';
 const HEADER = '#overview .ov-eyebrow, #overview .ov-subj, #overview .ov-bigline, #overview .ov-left, #overview .ov-next';
 const DESKTOP = '.tb-title, .tb-sub, .view-title, .side-h, .side-brand, .now-k';

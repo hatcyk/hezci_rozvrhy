@@ -4,6 +4,9 @@
 // motiv) v bodech reference, shoda ±12 na složku. Záře je jen na počítači (kde je boční panel).
 const { test, expect } = require('./support/fixtures');
 
+// tato spec testuje živé pozadí, takže se pásy hýbou jako u uživatele (support/fixtures.js)
+test.use({ liveBackground: true });
+
 // reference-pocitac-tyden.png, změřeno přímo ze snímku (y 500 a 600)
 const REF = [
     [5, 500, [4, 24, 69]], [60, 500, [3, 33, 97]], [125, 500, [3, 34, 102]], [200, 500, [3, 24, 70]], [245, 500, [2, 18, 52]], [258, 500, [1, 17, 49]],

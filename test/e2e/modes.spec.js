@@ -3,6 +3,9 @@
 // na blok hodiny ve světlém režimu.
 const { test, expect } = require('./support/fixtures');
 
+// tato spec testuje živé pozadí, takže se pásy hýbou jako u uživatele (support/fixtures.js)
+test.use({ liveBackground: true });
+
 function lum([r, g, b]) {
   const l = [r, g, b].map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
   return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2];
