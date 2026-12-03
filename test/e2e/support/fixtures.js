@@ -28,7 +28,11 @@ function apiResponse(method, pathname, status) {
 }
 
 const test = base.extend({
-  app: async ({ page, context }, use) => {
+  // Živé pozadí (tři rozostřené pásy v pohybu) v e2e běží jen ve specs, které ho testují (test.use({ liveBackground: true })).
+  // Jinde se uloží volba „static“: pásy zůstanou vidět, ale nehýbou se. Headless Chromium kreslí bez GPU, takže
+  // nepřetržitá animace v mnoha souběžných prohlížečích zahltí procesor a testy pak vyprší, ačkoli aplikace je v pořádku.
+  liveBackground: [false, { option: true }],
+  app: async ({ page, context, liveBackground }, use) => {
     const errors = [];
     const blocked = new Set();
     const api = [];
@@ -71,7 +75,7 @@ const test = base.extend({
         if (time) await page.clock.setFixedTime(new Date(time));
         await page.emulateMedia({ colorScheme: theme ?? system, reducedMotion });
         const [selectedType, selectedValue] = selected.split(':');
-        const seed = { selectedType, selectedValue, ...(theme ? { theme } : {}), ...(layout ? { layoutMode: layout } : {}), ...storage };
+        const seed = { selectedType, selectedValue, ...(liveBackground ? {} : { background: 'static' }), ...(theme ? { theme } : {}), ...(layout ? { layoutMode: layout } : {}), ...storage };
         await page.addInitScript(installFakeFirebase, { docs: { ...school.docs, ...docs }, storage: seed, offline, userId: USER_ID, denied, stalled, slow, requireSignIn, push });
         await page.goto(url, { waitUntil: 'domcontentloaded' });
       },

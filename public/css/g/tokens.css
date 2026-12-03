@@ -2,7 +2,7 @@
    Návrh G „Obloha“ — tokeny
    Pozadí je obloha: světlý režim = ráno, tmavý = noc. Text je vždy bílý.
    Tři vrstvy materiálu (Apple HIG Materials: Liquid Glass jen pro ovládání a navigaci):
-     obloha  … pozadí (body::before; s volbou Animované pozadí nad ní pomalu „dýchají“ vrstvy .g-sky)
+     obloha  … pozadí (body::before); v tmavém motivu nad ní tři světelné pásy .g-sky (návrh pozadi-navrh.html)
      závoj   … obsah: moduly, seznamy, časová osa — tónovaná plocha BEZ rozostření
      sklo    … navigace a ovládání: lišta, panel, přepínače, spodní panely — S rozostřením
    Barvy závoje jsou naladěné tak, aby bez rozostření vypadaly jako sklo v mockupu
@@ -13,6 +13,7 @@
 @layer tokens {
   :root { color-scheme: dark; }
   :root[data-theme="light"] { color-scheme: light; }
+  :root[data-theme="light"] { --text-halo: none; --sky-veil: transparent; }
   /* tmavý motiv na počítači: pás pro vlnu (světlý motiv a telefon nic nepřidávají) */
   @media (min-width: 1080px) {
     :root:not([data-theme="light"]) { --wave-band: 7vh; }
@@ -39,6 +40,22 @@
        aby ji sklo nezakrývalo a text na ni nedosahoval (test/g-wave.test.js); světlý motiv nemá vlnu, pás nulový.
        Je to délka mimo light-dark(), protože light-dark() uvnitř calc() není platná hodnota. */
     --wave-band: 0px;
+
+    /* text přímo na obloze (nadpisy, boční panel, hlavička Přehledu): jemný stín tmavé oblohy, jen v tmavém motivu;
+       měkký podklad za hlavičkou Přehledu na telefonu (eliptický přechod bez hrany). Světlý motiv je nemá. */
+    --text-halo: 0 1px 2px rgb(2 8 24 / .45), 0 0 16px rgb(2 8 24 / .55);
+    --sky-veil: rgb(2 16 52 / .55);
+
+    /* živé pozadí (návrh pozadi-navrh.html): barvy tří světelných pásů .g-sky, jen v tmavém motivu (světlý je nemá);
+       v SVG v index.html jsou jen třídy na těchto tokenech (test/g-bands.test.js) */
+    --bd-glow: #0B52E0;
+    --bd-glow-2: #0C49C4;
+    --bd-navy: #062A80;
+    --bd-core: #0956F5;
+    --bd-bright: #1180F8;
+    --bd-sky: #22A8FC;
+    --bd-ice: #77DFFE;
+    --bd-deep: #0A44BA;
 
     /* okraje, linky, čipy */
     --rim: rgb(255 255 255 / .20);
@@ -164,10 +181,6 @@
       --wv-c9: light-dark(transparent, #0A44BA);
       --wv-c10: light-dark(transparent, #06359F);
       --wv-c11: light-dark(transparent, #032264);
-      /* vlna animovaného pozadí ve světlém motivu (Nastavení → Animované pozadí): modrý pás a tmavší hřbet;
-         ve tmavém motivu je průhledná, protože tvar nese SVG .g-wave */
-      --wave: light-dark(#205EB8, transparent);
-      --wave-crest: light-dark(#14407D, transparent);
 
       /* sklo (navigace a ovládání) */
       --glass: light-dark(rgb(8 24 60 / .26), rgb(6 43 106 / .5));
@@ -272,7 +285,7 @@
     :root, .set-theme-sky--dark, .set-theme-sky--system::after {
       --sky-1: #02133B; --sky-2: #031A50; --sky-3: #031A50; --glow: transparent; --sky-glow: rgb(150 165 255 / .05);
       --sky-side: rgb(29 77 167 / .35); --sky-side-dark: rgb(2 18 52 / .8);
-      --wave: transparent; --wave-crest: transparent; --wv-u1: #0B52E0; --wv-u2: #0C4CCB; --wv-u3: #0A3A9C; --wv-u4: #062A80; --wv-d1: #0A47B5; --wv-d2: #0942AB; --wv-d3: #05317F; --wv-c1: #0A3EB8; --wv-c2: #0956F5; --wv-c3: #1180F8; --wv-c4: #22A8FC; --wv-c5: #58E3FE; --wv-c6: #77DFFE; --wv-c7: #46B9FE; --wv-c8: #1A6FF0; --wv-c9: #0A44BA; --wv-c10: #06359F; --wv-c11: #032264;
+      --wv-u1: #0B52E0; --wv-u2: #0C4CCB; --wv-u3: #0A3A9C; --wv-u4: #062A80; --wv-d1: #0A47B5; --wv-d2: #0942AB; --wv-d3: #05317F; --wv-c1: #0A3EB8; --wv-c2: #0956F5; --wv-c3: #1180F8; --wv-c4: #22A8FC; --wv-c5: #58E3FE; --wv-c6: #77DFFE; --wv-c7: #46B9FE; --wv-c8: #1A6FF0; --wv-c9: #0A44BA; --wv-c10: #06359F; --wv-c11: #032264;
       --glass: rgb(6 43 106 / .5); --glass-strong: rgb(255 255 255 / .10); --glass-float: rgb(32 53 113 / .80);
       --sheet: rgb(4 22 66 / .9);
       --veil: rgb(26 56 103 / .30); --veil-strong: rgb(110 130 255 / .12);
@@ -290,7 +303,7 @@
     :root:where([data-theme="light"]:not([data-kiosk])), .set-theme-sky--light, .set-theme-sky--system::before {
       --sky-1: #14407D; --sky-2: #255A9F; --sky-3: #3769AA; --glow: rgb(255 200 120 / .22); --sky-glow: transparent;
       --sky-side: transparent; --sky-side-dark: transparent;
-      --wave: #205EB8; --wave-crest: #14407D; --wv-u1: transparent; --wv-u2: transparent; --wv-u3: transparent; --wv-u4: transparent; --wv-d1: transparent; --wv-d2: transparent; --wv-d3: transparent; --wv-c1: transparent; --wv-c2: transparent; --wv-c3: transparent; --wv-c4: transparent; --wv-c5: transparent; --wv-c6: transparent; --wv-c7: transparent; --wv-c8: transparent; --wv-c9: transparent; --wv-c10: transparent; --wv-c11: transparent;
+      --wv-u1: transparent; --wv-u2: transparent; --wv-u3: transparent; --wv-u4: transparent; --wv-d1: transparent; --wv-d2: transparent; --wv-d3: transparent; --wv-c1: transparent; --wv-c2: transparent; --wv-c3: transparent; --wv-c4: transparent; --wv-c5: transparent; --wv-c6: transparent; --wv-c7: transparent; --wv-c8: transparent; --wv-c9: transparent; --wv-c10: transparent; --wv-c11: transparent;
       --glass: rgb(8 24 60 / .26); --glass-strong: rgb(8 24 60 / .36); --glass-float: rgb(18 82 172 / .88);
       --sheet: rgb(18 52 104 / .86);
       --veil: rgb(0 55 200 / .38); --veil-strong: rgb(0 40 150 / .38);

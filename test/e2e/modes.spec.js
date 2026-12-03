@@ -3,6 +3,9 @@
 // na blok hodiny ve světlém režimu.
 const { test, expect } = require('./support/fixtures');
 
+// tato spec testuje živé pozadí, takže se pásy hýbou jako u uživatele (support/fixtures.js)
+test.use({ liveBackground: true });
+
 function lum([r, g, b]) {
   const l = [r, g, b].map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
   return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2];
@@ -22,6 +25,7 @@ async function openToday(page, app, isMobile) {
 const infiniteAnimations = () => document.getAnimations()
   .filter(a => a.playState === 'running' && a.effect && a.effect.getComputedTiming().iterations === Infinity)
   .map(a => ({
+    name: a.animationName || '',
     target: `${a.effect.target?.className || ''}${a.effect.pseudoElement || ''}`,
     props: [...new Set(a.effect.getKeyframes().flatMap(k => Object.keys(k)))].filter(p => !['offset', 'computedOffset', 'easing', 'composite'].includes(p)),
   }));
@@ -46,8 +50,11 @@ test.describe('Čára „teď“ a pohyb', () => {
       // pulzování, které trvá déle než 5 s, by potřebovalo tlačítko pro zastavení
       expect(a.end, `${a.target}: konec animace v ms`).toBeLessThanOrEqual(5000);
     }
-    // na stránce s rozvrhem se pak nic nehýbe donekonečna
-    expect(await page.evaluate(infiniteAnimations)).toEqual([]);
+    // na stránce s rozvrhem se pak nic nehýbe donekonečna. Výjimka: pásy živého pozadí (g-band-*) jsou
+    // jediný trvalý pohyb, zapíná ho uživatel (výchozí v tmavém motivu) a zastaví přepínač v Nastavení;
+    // jejich pravidla hlídá test/e2e/sky.spec.js (WCAG 2.2.2 má přepínač, který pohyb zastaví).
+    const endless = (await page.evaluate(infiniteAnimations)).filter(a => !/^g-band-[abc]$/.test(a.name));
+    expect(endless).toEqual([]);
   });
 
   test('omezený pohyb: nic se samo nepohybuje', async ({ page, app, isMobile }) => {

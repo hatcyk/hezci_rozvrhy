@@ -42,12 +42,13 @@ async function transition(update, from = null) {
         await update();
         if (source && title) title.style.viewTransitionName = 'day-title';
     });
-    // Přeskočený přechod (další přechod začal dřív, než tenhle doběhl) odmítne ready a updateCallbackDone
-    // výjimkou AbortError. `skipped` ji tiše spolkne, jinak by vznikl nezachycený Promise rejection.
-    // Jiné chyby (třeba v update) se znovu vyhodí: zůstanou v konzoli jako nezachycené odmítnutí.
-    // finished se při přeskočení jen vyřeší; jeho výjimku pro jistotu zachytíme, aby se await nepřerušil.
-    const skipped = (e) => { if (e?.name !== 'AbortError') throw e; };
-    vt.ready.catch(skipped);
+    // ready odmítne, kdykoli se animace nespustí: přeskočený přechod (další začal dřív, AbortError),
+    // přerušený přechod (změna velikosti okna, třeba otočení telefonu nebo lišta prohlížeče: InvalidStateError)
+    // i chyba v update. Obsah se ale vymění vždy, chybí jen animace, takže ready spolkneme celé.
+    // Skutečná chyba v update se ukáže jednou, přes updateCallbackDone (nezachycené odmítnutí v konzoli);
+    // AbortError a InvalidStateError tam znamenají jen přeskočení. finished se nesmí přerušit.
+    const skipped = (e) => { if (e?.name !== 'AbortError' && e?.name !== 'InvalidStateError') throw e; };
+    vt.ready.catch(() => {});
     vt.updateCallbackDone.catch(skipped);
     try { await vt.finished; } catch { /* pro jistotu: await se nesmí přerušit */ }
     if (title) title.style.viewTransitionName = '';

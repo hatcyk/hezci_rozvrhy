@@ -7,7 +7,8 @@
  *    off by default, disabled with a note while the system reduces motion),
  *  - Rozvržení: whatever layout-registry.js offers for this screen size,
  *  - Upozornění: opens the notification sheet on top,
- *  - O aplikaci: version, author, data source, API attribution.
+ *  - O aplikaci: version, author, data source, API attribution; skrytá diagnostika zobrazení
+ *    (display-diagnostics.js) po pětinásobném ťuknutí na název aplikace.
  */
 
 import { state } from './state.js';
@@ -18,11 +19,12 @@ import { showNotificationModal } from './notifications-modal.js';
 import { getThemeMode, setThemeMode } from './theme.js';
 import { isBackgroundAnimated, setBackgroundAnimated, motionReduced } from './sky.js';
 import { esc, setPressed } from './utils.js';
+import { initDisplayDiagnostics } from './display-diagnostics.js';
 
 const TRANSPARENCY_KEY = 'transparency';
 /** Description under the "Animované pozadí" switch: what it does, or why it cannot be turned on. */
 export const BACKGROUND_DESC = {
-    allowed: 'Obloha se bude pomalu přelévat. Text zůstane stejně čitelný.',
+    allowed: 'V tmavém motivu se světelné pásy pomalu pohybují. Text zůstane stejně čitelný.',
     reduced: 'Nejde zapnout: v systému je zapnuté omezení pohybu.',
 };
 const $ = (id) => document.getElementById(id);
@@ -35,6 +37,7 @@ export function showSettingsModal() {
     updateLayoutDescription(state.layoutMode);
     if (isLayoutPanelOpen()) populateInlineLayoutOptions();
     openBottomSheet('settingsModal');
+    diagnostics?.refresh();
 }
 
 /**
@@ -181,7 +184,10 @@ export function updateLayoutDescription(layoutId) {
 /**
  * Initialize settings modal and event listeners
  */
+let diagnostics = null;
+
 export function initSettings() {
+    diagnostics = initDisplayDiagnostics();
     const settingsToggle = $('settingsToggle');
     if (settingsToggle) settingsToggle.addEventListener('click', showSettingsModal);
 

@@ -25,7 +25,8 @@ function outside(page, rootSelector, { self = false } = {}) {
       const all = [...root.querySelectorAll('*')];
       if (self) all.push(root);
       for (const el of all) {
-        if (el.closest('[inert], [hidden], .sr-only, .vh')) continue;
+        // #sky: ozdobné pásy živého pozadí patří k obloze, která záměrně sahá pod stavový řádek (jako body::before)
+      if (el.closest('[inert], [hidden], .sr-only, .vh, #sky')) continue;
         if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
         const b = el.getBoundingClientRect();
         if (b.width < 2 || b.height < 2) continue;
@@ -138,7 +139,8 @@ function inStatusBar(page, top) {
   return page.evaluate((top) => {
     const bad = [];
     for (const el of document.body.querySelectorAll('*')) {
-      if (el.closest('[inert], [hidden], .sr-only, .vh')) continue;
+      // #sky: ozdobné pásy živého pozadí patří k obloze, která záměrně sahá pod stavový řádek (jako body::before)
+      if (el.closest('[inert], [hidden], .sr-only, .vh, #sky')) continue;
       if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
       const b = el.getBoundingClientRect();
       if (b.width < 2 || b.height < 2 || b.bottom <= 0.5 || b.top >= top - 0.5) continue;
@@ -236,4 +238,89 @@ test.describe('Bezpečná oblast: počítač a kiosk', () => {
     await expect(page.locator('.k-row').first()).toBeVisible();
     expect(await outside(page, '#kioskView'), '#kioskView').toEqual([]);
   });
+});
+
+// Spodní vložka iPhonu s domovskou lištou (34 px): posuvné tělo panelu sahá k fyzickému spodku,
+// obsah se dá vyrolovat nad lištu a nad tělem není pás pozadí panelu (snímky iphone-23, iphone-24).
+const HOME_BAR = { top: 59, topMax: 59, left: 0, leftMax: 0, right: 0, rightMax: 0, bottom: 34, bottomMax: 34 };
+
+test.describe('Bezpečná oblast: spodní vložka panelů na telefonu', () => {
+  test.beforeEach(async ({ page, context, isMobile }) => {
+    test.skip(!isMobile, 'telefon');
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: HOME_BAR });
+  });
+
+  /** Geometrie posuvného těla panelu odrolovaného úplně dolů. */
+  function scrolledToEnd(page, sheet) {
+    return page.evaluate((sheet) => {
+      const dialog = document.querySelector(sheet);
+      const body = dialog.querySelector('.g-sheet-body');
+      body.scrollTop = body.scrollHeight;
+      const rect = body.getBoundingClientRect();
+      const visible = [...body.children].filter(el => el.getClientRects().length && el.getBoundingClientRect().height > 0);
+      const last = visible[visible.length - 1].getBoundingClientRect();
+      return {
+        innerH: innerHeight,
+        dialogBottom: dialog.getBoundingClientRect().bottom,
+        bodyBottom: rect.bottom,
+        dialogPaddingBottom: parseFloat(getComputedStyle(dialog).paddingBottom),
+        bodyPaddingBottom: parseFloat(getComputedStyle(body).paddingBottom),
+        lastBottom: last.bottom,
+        // co je pod spodkem posuvné oblasti: musí to být tělo panelu, ne vnitřní padding dialogu
+        atBottomEdge: document.elementFromPoint(innerWidth / 2, innerHeight - 2)?.closest(`${sheet} .g-sheet-body`) != null,
+      };
+    }, sheet);
+  }
+
+  test('panel na telefonu nemá spodní padding, tělo má calc(24px + domovská lišta) a s klávesnicí jen 24 px', async ({ page, app }) => {
+    await app.open('/');
+    await app.timetableReady();
+    await page.click('#settingsToggle');
+    const dialog = page.locator('#settingsModal');
+    await expect(dialog).toHaveAttribute('open', '');
+    await page.waitForFunction(() => document.querySelector('#settingsModal').getAnimations({ subtree: true }).every(a => a.playState !== 'running'));
+    const padding = () => dialog.evaluate((el) => ({
+      dialog: getComputedStyle(el).paddingBottom,
+      body: getComputedStyle(el.querySelector('.g-sheet-body')).paddingBottom,
+    }));
+    expect(await padding()).toEqual({ dialog: '0px', body: `${24 + HOME_BAR.bottom}px` });
+    await page.evaluate(() => document.documentElement.setAttribute('data-keyboard', ''));
+    expect(await padding(), 'klávesnice: vložka se ruší').toEqual({ dialog: '0px', body: '24px' });
+    await page.evaluate(() => document.documentElement.removeAttribute('data-keyboard'));
+  });
+
+  for (const [w, h] of [[390, 844], [430, 932]]) {
+    test(`Nastavení odrolované dolů sahá ke spodku a poslední položka je nad lištou (${w}×${h})`, async ({ page, app }) => {
+      await page.setViewportSize({ width: w, height: h });
+      await app.open('/');
+      await app.timetableReady();
+      await page.click('#settingsToggle');
+      await expect(page.locator('#settingsModal')).toHaveAttribute('open', '');
+      await page.waitForFunction(() => document.querySelector('#settingsModal').getAnimations({ subtree: true }).every(a => a.playState !== 'running'));
+      const g = await scrolledToEnd(page, '#settingsModal');
+      expect(g.dialogPaddingBottom, 'vložka není paddingem dialogu').toBe(0);
+      expect(g.bodyPaddingBottom, 'vložka je v posuvném těle: 24 px + domovská lišta').toBe(24 + HOME_BAR.bottom);
+      expect(g.bodyBottom, 'tělo končí u fyzického spodku').toBeCloseTo(g.dialogBottom, 0);
+      expect(g.atBottomEdge, 'pod posuvnou oblastí je tělo panelu').toBe(true);
+      expect(g.lastBottom, 'poslední položka se vyrolovala nad lištu').toBeLessThanOrEqual(g.innerH - HOME_BAR.bottom - 24 + 1);
+    });
+
+    test(`Hledání s výsledky: seznam sahá ke spodku a poslední výsledek je nad lištou (${w}×${h})`, async ({ page, app }) => {
+      await page.setViewportSize({ width: w, height: h });
+      await app.open('/');
+      await app.timetableReady();
+      await page.click('#searchFab');
+      await expect(page.locator('#searchSheet')).toHaveAttribute('open', '');
+      await page.waitForFunction(() => document.querySelector('#searchSheet').getAnimations({ subtree: true }).every(a => a.playState !== 'running'));
+      await page.fill('#searchInput', 'A');
+      await expect(page.locator('#searchSlotSheet').locator('button, a').first()).toBeVisible();
+      const g = await scrolledToEnd(page, '#searchSheet');
+      expect(g.dialogPaddingBottom).toBe(0);
+      expect(g.bodyPaddingBottom).toBe(24 + HOME_BAR.bottom);
+      expect(g.bodyBottom).toBeCloseTo(g.dialogBottom, 0);
+      expect(g.atBottomEdge).toBe(true);
+      expect(g.lastBottom).toBeLessThanOrEqual(g.innerH - HOME_BAR.bottom - 24 + 1);
+    });
+  }
 });

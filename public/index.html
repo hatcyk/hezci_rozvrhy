@@ -67,14 +67,12 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Rozvrhy">
-    <link rel="stylesheet" href="css/app.css?v=571ff5722b">
+    <link rel="stylesheet" href="css/app.css?v=73e29d9a5f">
 </head>
 <body>
-    <!-- Animované pozadí (Nastavení → Vzhled, sky.js, base.css): vrstvy nad oblohou, bez volby nic nekreslí -->
-    <div class="g-sky" id="sky" aria-hidden="true"></div>
     <!-- Svítivá vlna vlevo dole (base.css .g-wave): návrh vlna-navrh.svg, hřbet je hladká Bézierova křivka.
          Souřadnice jsou pixely referenčního snímku (300 × 80 px, y 930–1010); barvy stopů jsou třídy na tokenech --wv-*.
-         Za #sky, aby ji nepřekryl horizont animované oblohy. -->
+         Před #sky: pásy živého pozadí (r-b, r-c) jsou nad ní. Na mobilu a tabletu ji nahrazuje pás r-a (base.css). -->
     <svg class="g-wave" viewBox="0 0 300 80" preserveAspectRatio="none" aria-hidden="true" focusable="false" overflow="visible">
       <defs>
     <linearGradient id="wv-core" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="285" y2="0">
@@ -117,6 +115,46 @@
         <path d="M0,56 C30,62 60,66 85,63 S130,48 160,33 S230,8 285,-1" stroke="url(#wv-core)" stroke-width="3" filter="url(#wv-b05)"/>
       </g>
     </svg>
+    <!-- Živé pozadí (base.css .g-sky, návrh pozadi-navrh.html): tři světelné pásy v tmavém motivu. Každý je jedno SVG
+         s Bézierovou cestou, září (rozmazaná) a jádrem; barvy jsou třídy na tokenech --bd-* (tokens.css). Pohyb řídí CSS. -->
+    <div class="g-sky" id="sky" aria-hidden="true">
+        <svg class="r-c" viewBox="0 0 1000 1000" preserveAspectRatio="xMidYMid slice" focusable="false">
+            <defs>
+                <linearGradient id="sky-gc" x1="0" x2="1"><stop offset="0" class="bd-glow" stop-opacity="0"/><stop offset=".5" class="bd-bright"/><stop offset="1" class="bd-glow" stop-opacity="0"/></linearGradient>
+                <filter id="sky-b18" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="18"/></filter>
+                <filter id="sky-b4" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4"/></filter>
+            </defs>
+            <g fill="none" stroke-linecap="round">
+                <path d="M420,-40 C620,80 800,160 1060,380" stroke="url(#sky-gc)" stroke-width="90" filter="url(#sky-b18)" opacity=".9"/>
+                <path d="M420,-40 C620,80 800,160 1060,380" stroke="url(#sky-gc)" stroke-width="5" filter="url(#sky-b4)"/>
+            </g>
+        </svg>
+        <svg class="r-b" viewBox="0 0 1000 1000" preserveAspectRatio="xMidYMid slice" focusable="false">
+            <defs>
+                <linearGradient id="sky-gb" x1="0" x2="1" y1="1" y2="0"><stop offset="0" class="bd-glow" stop-opacity="0"/><stop offset=".3" class="bd-glow-2"/><stop offset=".55" class="bd-sky"/><stop offset=".75" class="bd-glow-2"/><stop offset="1" class="bd-glow" stop-opacity="0"/></linearGradient>
+                <linearGradient id="sky-gbc" x1="0" x2="1" y1="1" y2="0"><stop offset=".15" class="bd-sky" stop-opacity="0"/><stop offset=".5" class="bd-ice"/><stop offset=".85" class="bd-sky" stop-opacity="0"/></linearGradient>
+                <filter id="sky-b30" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="30"/></filter>
+                <filter id="sky-b3" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3"/></filter>
+            </defs>
+            <g fill="none" stroke-linecap="round">
+                <path d="M-120,760 C150,700 330,520 520,420 S850,200 1120,40" stroke="url(#sky-gb)" stroke-width="150" filter="url(#sky-b30)" opacity=".7"/>
+                <path d="M-120,760 C150,700 330,520 520,420 S850,200 1120,40" stroke="url(#sky-gbc)" stroke-width="5" filter="url(#sky-b3)" opacity="1"/>
+            </g>
+        </svg>
+        <svg class="r-a" viewBox="0 0 1000 1000" preserveAspectRatio="xMidYMid slice" focusable="false">
+            <defs>
+                <linearGradient id="sky-ga" x1="0" x2="1"><stop offset="0" class="bd-glow" stop-opacity=".6"/><stop offset=".25" class="bd-glow"/><stop offset=".6" class="bd-glow-2" stop-opacity=".8"/><stop offset="1" class="bd-navy" stop-opacity="0"/></linearGradient>
+                <linearGradient id="sky-gac" x1="0" x2="1"><stop offset="0" class="bd-core" stop-opacity=".3"/><stop offset=".2" class="bd-bright"/><stop offset=".38" class="bd-ice"/><stop offset=".55" class="bd-sky"/><stop offset=".8" class="bd-deep" stop-opacity=".6"/><stop offset="1" class="bd-deep" stop-opacity="0"/></linearGradient>
+                <filter id="sky-b16" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="16"/></filter>
+                <filter id="sky-b2" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="2"/></filter>
+            </defs>
+            <g fill="none" stroke-linecap="round">
+                <path d="M-60,900 C120,950 270,960 430,880 S760,720 1080,660" transform="translate(0,-30)" stroke="url(#sky-ga)" stroke-width="90" filter="url(#sky-b16)" opacity=".75"/>
+                <path d="M-60,900 C120,950 270,960 430,880 S760,720 1080,660" stroke="url(#sky-gac)" stroke-width="14" filter="url(#sky-b16)" opacity=".7"/>
+                <path d="M-60,900 C120,950 270,960 430,880 S760,720 1080,660" stroke="url(#sky-gac)" stroke-width="4" filter="url(#sky-b2)"/>
+            </g>
+        </svg>
+    </div>
 
     <div class="app-container" id="app">
         <a class="skip-link" href="#timetableView" id="skipLink">Přeskočit na obsah</a>
@@ -573,7 +611,7 @@
                         <svg class="i set-row-icon" aria-hidden="true"><use href="icons.svg#waves"></use></svg>
                         <span class="set-row-text">
                             <span class="set-row-title">Animované pozadí</span>
-                            <span class="set-row-desc" id="settingsBackgroundDesc">Obloha se bude pomalu přelévat. Text zůstane stejně čitelný.</span>
+                            <span class="set-row-desc" id="settingsBackgroundDesc">V tmavém motivu se světelné pásy pomalu pohybují. Text zůstane stejně čitelný.</span>
                         </span>
                         <input type="checkbox" role="switch" class="g-switch" id="settingsBackground" aria-describedby="settingsBackgroundDesc">
                     </label>
@@ -645,6 +683,12 @@
                     </a>
                 </div>
             </section>
+            <!-- Skrytá diagnostika (display-diagnostics.js): odemkne se pětinásobným ťuknutím na název aplikace -->
+            <section class="set-group" id="settingsDiag" aria-labelledby="setDiagTitle" hidden>
+                <h3 class="sheet-group-title" id="setDiagTitle">Diagnostika zobrazení</h3>
+                <div class="set-list" id="settingsDiagRows"></div>
+                <p class="sheet-hint">Jen pro čtení. Nic se neodesílá ani neukládá kromě tohoto přepínače.</p>
+            </section>
         </div>
     </dialog>
 
@@ -708,6 +752,6 @@
         });
     </script>
 
-    <script type="module" src="js/app.js?v=f37935f76a"></script>
+    <script type="module" src="js/app.js?v=5b6f31e0df"></script>
 </body>
 </html>
