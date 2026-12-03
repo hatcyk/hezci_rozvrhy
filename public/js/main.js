@@ -28,6 +28,7 @@ import { applyLayout } from './layout-manager.js';
 import { initShell, syncScreenFromHistory, backToOverview } from './shell.js';
 import { showOverviewSkeleton } from './overview.js';
 import { applySavedBackground, initSky } from './sky.js';
+import { initInputMode } from './input-mode.js';
 
 /**
  * Register the views behind the navigation. They are imported on first use:
@@ -252,6 +253,9 @@ async function init() {
     try {
         // Initialize DOM references first
         initDOM();
+
+        // Způsob ovládání (dotyk / klávesnice) pro obrys fokusu: data-input na <html>
+        initInputMode();
 
         // Initialize offline detection early so the banner can show during boot
         initOfflineDetection();
