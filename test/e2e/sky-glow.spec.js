@@ -66,11 +66,14 @@ test.describe('Záře oblohy (tmavý motiv)', () => {
         await page.setViewportSize({ width: 1558, height: 1010 });
         await app.open('/', { theme: 'dark', layout: 'week-view' });
         await app.timetableReady();
+        // pás se pohybuje, takže se neměří jeden bod, ale pruh nahoře vpravo; rozhoduje největší zvednutí modré
+        const strip = [[900, 4], [1000, 4], [1100, 4], [1200, 4], [1300, 20], [1400, 40], [1500, 60]];
         await hideBands(page);
-        const [without] = await pixels(page, [[1000, 4]]);
+        const without = await pixels(page, strip);
         await page.addStyleTag({ content: '.g-sky { display: block !important; }' });
-        const [withBands] = await pixels(page, [[1000, 4]]);
-        expect(withBands[2] - without[2], `modrá s pásy ${withBands} proti ${without}`).toBeGreaterThanOrEqual(10);
+        const withBands = await pixels(page, strip);
+        const lift = Math.max(...withBands.map((p, i) => p[2] - without[i][2]));
+        expect(lift, `modrá s pásy ${JSON.stringify(withBands)} proti ${JSON.stringify(without)}`).toBeGreaterThanOrEqual(10);
     });
 });
 

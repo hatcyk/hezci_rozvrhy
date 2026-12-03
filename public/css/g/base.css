@@ -101,9 +101,9 @@
     display: block; position: fixed; inset: 0; z-index: -1; pointer-events: none;
     overflow: hidden; contain: strict;
   }
+  /* max-width: none: obecné img, svg { max-width: 100% } by pás zúžilo a záře by vpravo končila ostrou hranou */
   .g-sky svg {
-    position: absolute; inset: -12%; width: 124%; height: 124%;
-    will-change: transform, opacity;
+    position: absolute; inset: -12%; width: 124%; height: 124%; max-width: none;
   }
   /* omezená průhlednost pásy skryje (po pravidle display výše, aby vyhrálo pořadím) */
   @media (prefers-reduced-transparency: reduce) {
@@ -360,6 +360,8 @@
      vypne a pásy stojí v klidové poloze. Ve skryté kartě (data-paused) se pohyb pozastaví. WCAG 2.2.2: zastaví ho
      stejný přepínač, kterým se zapnul (test/g-motion.test.js, test/e2e/sky.spec.js). */
   @media screen and (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    /* vlastní vrstvu kompozitoru dostanou pásy jen tehdy, když se opravdu hýbou */
+    :root:not([data-theme="light"]):not([data-background="static"]):not([data-kiosk]) .g-sky svg { will-change: transform, opacity; }
     :root:not([data-theme="light"]):not([data-background="static"]):not([data-kiosk]) .g-sky .r-a {
       animation: g-band-a 19s ease-in-out infinite alternate;
     }

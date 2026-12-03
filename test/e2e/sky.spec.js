@@ -37,6 +37,22 @@ test.describe('Živé pozadí', () => {
     await expect(page.getByRole('switch', { name: 'Animované pozadí' })).toBeChecked();
   });
 
+  test('pásy jsou širší než okno (bez ostré hrany vpravo) a stránka se nerozšíří', async ({ page, app }) => {
+    await app.open('/');
+    await app.timetableReady();
+    const m = await page.evaluate(() => ({
+      vw: document.documentElement.clientWidth,
+      scroll: document.documentElement.scrollWidth,
+      bands: [...document.querySelectorAll('#sky svg')]
+        .filter(s => getComputedStyle(s).display !== 'none')
+        .map(s => s.getBoundingClientRect().width),
+    }));
+    // inset -12 % a šířka 124 %: obecné svg { max-width: 100% } nesmí pás zúžit (záře by vpravo končila hranou)
+    for (const w of m.bands) expect(w).toBeGreaterThan(m.vw * 1.2);
+    // podklad pod hlavičkou ani pásy nesmí stránku rozšířit (vodorovné posouvání na telefonu)
+    expect(m.scroll).toBeLessThanOrEqual(m.vw);
+  });
+
   test('světlý motiv bez volby: pásy nejsou, nic se nehýbe, přepínač vypnutý', async ({ page, app }) => {
     await app.open('/', { theme: 'light' });
     await app.timetableReady();
