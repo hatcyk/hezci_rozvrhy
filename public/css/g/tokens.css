@@ -13,6 +13,7 @@
 @layer tokens {
   :root { color-scheme: dark; }
   :root[data-theme="light"] { color-scheme: light; }
+  :root[data-theme="light"] { --text-halo: none; --sky-veil: transparent; }
   /* tmavý motiv na počítači: pás pro vlnu (světlý motiv a telefon nic nepřidávají) */
   @media (min-width: 1080px) {
     :root:not([data-theme="light"]) { --wave-band: 7vh; }
@@ -39,6 +40,11 @@
        aby ji sklo nezakrývalo a text na ni nedosahoval (test/g-wave.test.js); světlý motiv nemá vlnu, pás nulový.
        Je to délka mimo light-dark(), protože light-dark() uvnitř calc() není platná hodnota. */
     --wave-band: 0px;
+
+    /* text přímo na obloze (nadpisy, boční panel, hlavička Přehledu): jemný stín tmavé oblohy, jen v tmavém motivu;
+       měkký podklad za hlavičkou Přehledu na telefonu (eliptický přechod bez hrany). Světlý motiv je nemá. */
+    --text-halo: 0 1px 2px rgb(2 8 24 / .45), 0 0 16px rgb(2 8 24 / .55);
+    --sky-veil: rgb(2 16 52 / .55);
 
     /* živé pozadí (návrh pozadi-navrh.html): barvy tří světelných pásů .g-sky, jen v tmavém motivu (světlý je nemá);
        v SVG v index.html jsou jen třídy na těchto tokenech (test/g-bands.test.js) */

@@ -25,7 +25,12 @@
   /* ---------- Přehled: hrdina ---------- */
   .ov-hero {
     display: grid; justify-items: center; text-align: center; padding: 8px 0 20px;
-    overflow-wrap: anywhere;
+    overflow-wrap: anywhere; position: relative; isolation: isolate; text-shadow: var(--text-halo);
+  }
+  /* měkký tmavý podklad za hrdinou: eliptický přechod z --sky-veil do průhledna, bez hrany a bez boxu (text leží na obloze) */
+  .ov-hero::before {
+    content: ""; position: absolute; inset: -22px -30px; z-index: -1; pointer-events: none;
+    background: radial-gradient(closest-side, var(--sky-veil), transparent);
   }
   .ov-eyebrow { font-size: var(--fs-em); font-weight: 600; }
   /* velký nadpis roste s písmem, ale na úzkém telefonu jen tak, aby se slovo nezlomilo uprostřed */

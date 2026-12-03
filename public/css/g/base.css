@@ -114,6 +114,8 @@
   .g-sky .r-a { opacity: .9; }
   .g-sky .r-b { opacity: .7; }
   .g-sky .r-c { opacity: .5; }
+  /* nadpisy a popisky přímo na obloze dostanou jemný stín tmavé oblohy (--text-halo); na skle a závoji nic nemění */
+  .view-title, .g-mod-head, .side-h, .side-brand, .now-k { text-shadow: var(--text-halo); }
   /* stopy pásů: barva z tokenu, průhlednost řídí stop-opacity v SVG */
   .bd-glow { stop-color: var(--bd-glow); }
   .bd-glow-2 { stop-color: var(--bd-glow-2); }
