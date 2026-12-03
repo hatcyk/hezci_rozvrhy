@@ -21,13 +21,18 @@
       top: var(--vv-top, 0px);
       bottom: calc(100% - var(--vv-top, 0px) - var(--vv-h, 100%));
       max-height: calc(var(--vv-h, 100dvh) - env(safe-area-inset-top) - 8px);
-      padding-bottom: 0;
     }
+    :root[data-keyboard] dialog.g-sheet:modal > .g-sheet-body { padding-bottom: 24px; }
     :root[data-keyboard] :is(dialog.sheet--tall, dialog.sheet.bottom-sheet-full):modal {
       height: calc(var(--vv-h, 100dvh) - env(safe-area-inset-top) - 8px);
     }
   }
   .sheet .g-sheet-handle { flex: none; }
+  /* dolní vložka (domovská lišta) patří posuvnému tělu, ne dialogu: obsah se dá vyrolovat až k fyzickému spodku
+     a poslední položka zůstane 24 px nad lištou (base.css dialog nepadduje) */
+  @media (max-width: 1079px) {
+    dialog.g-sheet:modal > .g-sheet-body { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+  }
   @media (min-width: 1080px) {
     .sheet { width: min(520px, calc(100vw - 32px)); }
     .sheet .g-sheet-handle { display: none; }
