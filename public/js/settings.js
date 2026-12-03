@@ -24,7 +24,7 @@ import { initDisplayDiagnostics } from './display-diagnostics.js';
 const TRANSPARENCY_KEY = 'transparency';
 /** Description under the "Animované pozadí" switch: what it does, or why it cannot be turned on. */
 export const BACKGROUND_DESC = {
-    allowed: 'Obloha se bude pomalu přelévat. Text zůstane stejně čitelný.',
+    allowed: 'V tmavém motivu se světelné pásy pomalu pohybují. Text zůstane stejně čitelný.',
     reduced: 'Nejde zapnout: v systému je zapnuté omezení pohybu.',
 };
 const $ = (id) => document.getElementById(id);

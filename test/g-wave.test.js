@@ -86,10 +86,11 @@ const INDEX = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html')
 const WAVE_SVG = (INDEX.match(/<svg class="g-wave"[\s\S]*?<\/svg>/) || [''])[0];
 const WAVE_PATH = 'M0,56 C30,62 60,66 85,63 S130,48 160,33 S230,8 285,-1';
 
-test('vlna je jedno SVG v index.html za #sky (aria-hidden), viewBox 300 × 80 px referenčního snímku', () => {
+test('vlna je jedno SVG v index.html před #sky (aria-hidden), viewBox 300 × 80 px referenčního snímku', () => {
     assert.ok(WAVE_SVG, 'svg.g-wave v index.html');
     assert.match(WAVE_SVG, /^<svg class="g-wave" viewBox="0 0 300 80" preserveAspectRatio="none" aria-hidden="true" focusable="false"/, 'rozměr a skrytí před čtečkou');
-    assert.ok(INDEX.indexOf('id="sky"') < INDEX.indexOf('class="g-wave"'), 'vlna je za #sky');
+    // pásy r-b a r-c (#sky) leží nad vlnou, proto je vlna v DOM před nimi (test/g-bands.test.js)
+    assert.ok(INDEX.indexOf('class="g-wave"') < INDEX.indexOf('id="sky"'), 'vlna je před #sky');
     assert.doesNotMatch(WAVE_SVG, /<script|\son[a-z]+=/i, 'žádný skript ve SVG (CSP)');
 });
 
@@ -145,22 +146,16 @@ test('žádné staré pásy: base.css nemá vrstvy --arc-layers ani radiální p
     assert.strictEqual((base.match(/radial-gradient\(calc\(/g) || []).length, 0, 'žádné pásy po jednotkách wu');
 });
 
-test('vlna na telefonu: stejný tvar v měřítku telefonu (--wu 2,16vmin), ne vypnutá', () => {
-    // telefon: vmin je šířka (390 px), takže se jednotka zvětší, aby vlna nezmizela pod spodní lištou
+test('vlna na telefonu a tabletu: pryč, nahrazuje ji pás r-a (návrh pozadi-navrh.html)', () => {
+    // telefon: vlnu nahrazuje pás r-a (test/g-bands.test.js); jednotka --wu zůstává pro případ, že by se vlna vrátila
     assert.match(base, /@media \(max-width: 699px\)\s*\{\s*:root\s*\{\s*--wu:\s*2\.16vmin/s, 'telefon zvětší jednotku vlny');
-    assert.doesNotMatch(base, /@media \(max-width: 699px\)\s*\{[^}]*\.g-wave\s*\{\s*display:\s*none/s, 'telefon vlnu nevypíná');
+    assert.match(base, /@media \(max-width: 1079px\)\s*\{[^}]*\.g-wave\s*\{\s*display:\s*none/s, 'mobil a tablet vlnu vypnou');
     // omezená průhlednost (přepínač i systém) vlnu skryje celou, ne jen zprůhlední barvy
     assert.match(base, /:root\[data-transparency="reduced"\] \.g-wave\s*\{\s*display:\s*none/, 'přepínač omezené průhlednosti');
     assert.match(base, /prefers-reduced-transparency: reduce\)\s*\{\s*:root:not\(\[data-transparency="normal"\]\) \.g-wave\s*\{\s*display:\s*none/, 'systémová omezená průhlednost');
     // tisk a vynucené barvy vlnu skryjí
     assert.match(read('print.css'), /\.g-wave[^}]*display:\s*none/);
     assert.match(base, /@media \(forced-colors: active\)\s*\{[^}]*\.g-wave\s*\{\s*display:\s*none/s);
-});
-
-test('pohyb vlny je jen posun a průhlednost (bez otáčení, které by měnilo tvar)', () => {
-    const at = base.indexOf('@keyframes g-sky-wave');
-    assert.ok(at > 0, 'keyframes existuje');
-    assert.ok(!/rotate|scale/.test(base.slice(at, at + 500)), 'bez rotate a scale');
 });
 
 test('vlna nad obsahem: boční panel a obsah na počítači končí nad vlnou (--wave-band); světlý motiv pás nemá', () => {
@@ -172,7 +167,6 @@ test('vlna nad obsahem: boční panel a obsah na počítači končí nad vlnou (
     assert.match(shell, /padding:\s*calc\(16px \+ env\(safe-area-inset-top\)\)[^;]*calc\(16px \+ env\(safe-area-inset-bottom\) \+ var\(--wave-band\)\) calc\(var\(--side-w\)/s, 'obsah');
 });
 
-test('animovaná vrstva: vlna se posouvá (.g-wave dostane g-sky-wave), pauza na skryté kartě', () => {
-    assert.match(base, /:root\[data-background="animated"\]:not\(\[data-kiosk\]\) \.g-wave\s*\{[^}]*animation:\s*g-sky-wave\s+48s/s, 'pohyb vlny v animovaném pozadí');
-    assert.match(base, /\.g-sky\[data-paused\]\s*\+\s*\.g-wave[^{]*\{\s*animation-play-state:\s*paused/, 'skrytá karta vlnu pozastaví');
+test('vlna se nehýbe: pohyb živého pozadí nesou pásy (test/g-bands.test.js)', () => {
+    assert.doesNotMatch(base, /\.g-wave\s*\{[^}]*animation/s, 'vlna bez animace');
 });

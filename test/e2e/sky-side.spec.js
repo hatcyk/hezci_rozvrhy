@@ -34,6 +34,8 @@ test.describe('Obloha za bočním panelem (tmavý motiv, počítač)', () => {
         await page.setViewportSize({ width: 1558, height: 1010 });
         await app.open('/', { theme: 'dark', layout: 'week-view' });
         await app.timetableReady();
+        // pásy skryté: měří se samotná obloha za panelem (pásy r-b a r-c mají vlastní test)
+        await page.addStyleTag({ content: '.g-sky { display: none !important; }' });
         const got = await pixels(page, REF.map(([x, y]) => [x, y]));
         const bad = REF.flatMap(([x, y, want], i) => {
             const d = Math.max(...want.map((v, c) => Math.abs(got[i][c] - v)));
@@ -46,8 +48,17 @@ test.describe('Obloha za bočním panelem (tmavý motiv, počítač)', () => {
         test.skip(!isMobile, 'jen telefonní projekt');
         await app.open('/', { theme: 'dark' });
         await app.timetableReady();
+        // pásy skryté: pás r-a je na telefonu a mohl by záři napodobit; měří se samotná obloha
+        await page.addStyleTag({ content: '.g-sky { display: none !important; }' });
+        // bod na holé obloze (ne na kartě ani v seznamu: ty mají vlastní závoj, který modrou složku zvedá)
         const vw = await page.evaluate(() => window.innerWidth);
-        const [mid] = await pixels(page, [[Math.round(vw * 0.3), 500]]);
+        const x = Math.round(vw * 0.97);
+        const bare = await page.evaluate((x) => {
+          const el = document.elementFromPoint(x, 500);
+          return !el || !el.closest('.g-veil, .g-mod, .g-glass, li, .ov-mod, .ov-tile');
+        }, x);
+        expect(bare, 'bod 500 px je na holé obloze').toBe(true);
+        const [mid] = await pixels(page, [[x, 500]]);
         // bez záře je na telefonu pod pevnou oblohou jen základní barva (#031A50 přes přechod), nikoli světlý střed (B 111)
         expect(mid[2], `modrá na telefonu ${mid}`).toBeLessThan(100);
     });

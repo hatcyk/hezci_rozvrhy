@@ -1,8 +1,9 @@
 // Statická vlna tmavého motivu (návrh G, reference-pocitac-tyden.png, návrh vlna-navrh.svg): svítivý modrý
 // oblouk vlevo dole. Měří se na snímku obrazovky (počítač 1558 × 1010, Týden): hřbet (nejjasnější pixel ve
 // sloupci) v bodech x = 20, 40, …, 260 do ±2 px od reference a jádro v bodech (120, 982) a (160, 963) do ±16
-// na kanál. Na telefonu (390 px), při omezené průhlednosti a v animovaném pozadí (tvar je stejný, jen pohyb)
-// se měří, že se vlna kreslí tak, jak má. Čas vykreslení při načtení a při změně velikosti okna je pod 100 ms.
+// na kanál. Na telefonu (390 px) vlnu nahrazuje pás r-a živého pozadí (test/e2e/sky.spec.js). Čas vykreslení
+// při načtení a při změně velikosti okna je pod 100 ms; měří se sériově a z několika změn se bere medián,
+// aby jediná špička při souběžném běhu e2e testů nebyla výsledkem.
 const { test, expect } = require('./support/fixtures');
 
 // hřbet je jednotný: změřený na reference-pocitac-tyden.png (nejjasnější pixel ve sloupci, součet RGB, y 935–1010)
@@ -66,6 +67,9 @@ async function ridgeRows(page, xs, y0, y1) {
 const bodyBlue = (rgb) => rgb[2] - rgb[0];
 
 test.describe('Statická vlna (tmavý motiv)', () => {
+    // čas vykreslení se měří na zatíženém stroji: sériově, aby se v tomto bloku neprolínaly testy
+    test.describe.configure({ mode: 'serial' });
+
     test('počítač: hřbet vlny leží na referenci v bodech x = 20…260 (±2 px)', async ({ page, app }) => {
         await page.setViewportSize({ width: 1558, height: 1010 });
         await app.open('/', { theme: 'dark', layout: 'week-view' });
@@ -115,32 +119,16 @@ test.describe('Statická vlna (tmavý motiv)', () => {
         });
         // změna velikosti: čas od změny viewportu do dvou snímků po ní (vlna se přepočítá s vmin)
         const resize = [];
-        for (let i = 0; i < 4; i++) {
+        for (let i = 0; i < 6; i++) {
             const [w, h] = i % 2 ? [1558, 1010] : [1200, 800];
             await page.evaluate(() => { window.__t0 = performance.now(); });
             await page.setViewportSize({ width: w, height: h });
             resize.push(await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(performance.now() - window.__t0))))));
         }
-        // medián ze čtyř změn (první bývá studený): jednotlivé špičky z přetíženého stroje test neshazují
-        const median = [...resize].sort((x, y) => x - y)[2];
+        // medián ze šesti změn (první bývá studený): jednotlivé špičky z přetíženého stroje test neshazují
+        const median = [...resize].sort((x, y) => x - y)[3];
         expect(median, `změna velikosti (medián): ${resize.map((v) => v.toFixed(1)).join(', ')} ms`).toBeLessThan(100);
         expect(load === null || load < 2000, `první vykreslení (FCP): ${load} ms`).toBe(true);
-    });
-
-    test('animované pozadí: stejný tvar (v nule pohybu se barvy shodují se statickou vlnou)', async ({ page, app }) => {
-        await page.setViewportSize({ width: 1558, height: 1010 });
-        await app.open('/', { theme: 'dark', layout: 'week-view' });
-        await app.timetableReady();
-        const [still] = await pixels(page, [[60, 991]]);
-        // přepnutí volby = atribut na <html>; vlna zůstává (je to tatáž SVG, jen se posouvá)
-        await page.evaluate(() => document.documentElement.setAttribute('data-background', 'animated'));
-        await expect.poll(() => arcPainted(page)).toBe(true);
-        expect(await page.evaluate(() => getComputedStyle(document.querySelector('.g-wave')).animationName)).toBe('g-sky-wave');
-        // vrstva se nejdřív vyjasní (g-sky-in, 1,6 s), pak se pohyb zastaví v nule a snímek se srovná se statickým
-        await page.waitForTimeout(2000);
-        await page.evaluate(() => document.getAnimations().forEach((a) => { if (/^g-sky-(horizon|wave)$/.test(a.animationName || '')) { a.pause(); a.currentTime = 0; } }));
-        const [moving] = await pixels(page, [[60, 991]]);
-        for (let i = 0; i < 3; i++) expect(Math.abs(still[i] - moving[i]), `kanál ${i}: ${still} proti ${moving}`).toBeLessThanOrEqual(40);
     });
 
     test('omezená průhlednost vlnu vypne (přepínač v Nastavení)', async ({ page, app }) => {
@@ -151,19 +139,12 @@ test.describe('Statická vlna (tmavý motiv)', () => {
         expect(await arcPainted(page)).toBe(false);
     });
 
-    test('telefon 390 px: vlna se kreslí vlevo dole ve stejném tvaru (--wu 2,16vmin), pod lištou a nad obsahem nic', async ({ page, app }) => {
-        // telefon: vlna je ve stejném tvaru, jen v měřítku telefonu; spodní lišta ji částečně zakrývá
+    test('telefon 390 px: vlnu nahrazuje pás r-a (vlna se nekreslí)', async ({ page, app }) => {
         await page.setViewportSize({ width: 390, height: 844 });
         await app.open('/', { theme: 'dark' });
         await app.timetableReady();
-        expect(await arcPainted(page)).toBe(true);
-        const box = await page.evaluate(() => { const r = document.querySelector('.g-wave').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, bottom: r.bottom }; });
-        expect(box.x, 'vlevo').toBeLessThanOrEqual(1);
-        expect(box.bottom, 'dole').toBeGreaterThanOrEqual(843);
-        expect(box.w, 'šířka v měřítku telefonu').toBeGreaterThan(200);
-        const [under, right] = await pixels(page, [[60, 828], [380, 838]]);
-        expect(bodyBlue(under), `vlna pod lištou u (60, 828): ${under}`).toBeGreaterThanOrEqual(100);
-        expect(bodyBlue(right), `pravý spodek bez vlny: ${right}`).toBeLessThan(100);
+        expect(await page.evaluate(() => getComputedStyle(document.querySelector('.g-wave')).display)).toBe('none');
+        expect(await page.evaluate(() => getComputedStyle(document.querySelector('#sky .r-a')).display)).toBe('block');
     });
 
     test('světlý motiv vlnu nekreslí (barva je průhledná)', async ({ page, app }) => {

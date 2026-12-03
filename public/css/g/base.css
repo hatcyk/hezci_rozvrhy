@@ -92,9 +92,46 @@
     -webkit-mask-image: linear-gradient(#000 calc(100% - 8px), transparent);
     mask-image: linear-gradient(#000 calc(100% - 8px), transparent);
   }
-  /* vrstvy animovaného pozadí (<div class="g-sky">, Nastavení → Animované pozadí): bez volby nic nekreslí,
-     obloha vypadá stejně jako dřív; pohyb je ve vrstvě motion */
+  /* živé pozadí (<div class="g-sky" id="sky">, návrh pozadi-navrh.html): tři světelné pásy v tmavém motivu.
+     Pásy jsou SVG v index.html (r-c, r-b, r-a); barvy jsou třídy na tokenech --bd-* (tokens.css). Bez pohybu
+     (vypnuto, omezený pohyb, kiosk) stojí pásy v klidové průhlednosti, takže pozadí není ploché; pohyb je v motion.
+     Světlý motiv pásy nemá. Omezená průhlednost, vynucené barvy a tisk je skryjí (níže a print.css). */
   .g-sky { display: none; }
+  :root:not([data-theme="light"]) .g-sky {
+    display: block; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    overflow: hidden; contain: strict;
+  }
+  /* max-width: none: obecné img, svg { max-width: 100% } by pás zúžilo a záře by vpravo končila ostrou hranou */
+  .g-sky svg {
+    position: absolute; inset: -12%; width: 124%; height: 124%; max-width: none;
+  }
+  /* omezená průhlednost pásy skryje (po pravidle display výše, aby vyhrálo pořadím) */
+  @media (prefers-reduced-transparency: reduce) {
+    :root:not([data-transparency="normal"]) .g-sky { display: none; }
+  }
+  :root[data-transparency="reduced"] .g-sky { display: none; }
+  /* klidová poloha: průměrná průhlednost každého pásu v návrhu (bez pohybu zůstane pás na místě) */
+  .g-sky .r-a { opacity: .9; }
+  .g-sky .r-b { opacity: .7; }
+  .g-sky .r-c { opacity: .5; }
+  /* nadpisy a popisky přímo na obloze dostanou jemný stín tmavé oblohy (--text-halo); na skle a závoji nic nemění */
+  .view-title, .g-mod-head, .side-h, .side-brand, .now-k { text-shadow: var(--text-halo); }
+  /* stopy pásů: barva z tokenu, průhlednost řídí stop-opacity v SVG */
+  .bd-glow { stop-color: var(--bd-glow); }
+  .bd-glow-2 { stop-color: var(--bd-glow-2); }
+  .bd-navy { stop-color: var(--bd-navy); }
+  .bd-core { stop-color: var(--bd-core); }
+  .bd-bright { stop-color: var(--bd-bright); }
+  .bd-sky { stop-color: var(--bd-sky); }
+  .bd-ice { stop-color: var(--bd-ice); }
+  .bd-deep { stop-color: var(--bd-deep); }
+  /* na počítači (≥ 1080 px) je vlna a r-a je skrytý; na mobilu a tabletu vlnu nahrazuje r-a */
+  @media (min-width: 1080px) {
+    .g-sky .r-a { display: none; }
+  }
+  @media (max-width: 1079px) {
+    .g-wave { display: none; }
+  }
   h1, h2, h3, h4 { font-weight: 700; line-height: 1.15; letter-spacing: -.01em; }
   a { text-decoration-thickness: 1px; text-underline-offset: 2px; }
   ::selection { background: var(--selection); color: var(--tx); }
@@ -323,66 +360,39 @@
     .g-skel { animation: g-skel-breathe 1.6s ease-in-out infinite; }
     @keyframes g-skel-breathe { 50% { opacity: .55; } }
   }
-  /* Animované pozadí (Nastavení → Vzhled, <html data-background="animated">, výchozí vypnuto; sky.js):
-     obloha pomalu „dýchá“. Dvě vrstvy nad body::before a pod obsahem (vlna je jednou SVG .g-wave za #sky):
-       obzor  … světlejší spodek oblohy (--sky-3) stoupá a klesá, posouvá se tím přechod (cyklus 36 s),
-       vlna   … vlevo dole se vlní pás světla (--wave) s tmavším hřebenem (--sky-1) (cyklus 48 s).
-     Žádná barva vrstev není světlejší než --sky-3 (ani pod sklem se sytostí 170 %), takže nejhorší
-     kontrast textu zůstává stejný (test/g-contrast.test.js, test/e2e/sky.spec.js).
-     Animuje se jen transform a opacity, takže vrstvy jen posouvá kompozitor: nic se nepřekresluje a hlavní
-     vlákno nepracuje. Hodnoty se mění po krocích dvakrát za sekundu (posun o 1–3 px, který měkký přechod
-     skryje); mezi kroky se snímek vůbec nekreslí, takže se ani rozostření skla nad oblohou nepřepočítává
-     každý snímek (plynulá animace ho přepočítávala 60× za sekundu). Křivka „nádech, výdech“ je složená
-     z šesti úseků. Jen na obrazovce, bez omezeného pohybu a vynucených barev, ne v kiosku; ve skryté
-     kartě stojí (data-paused). WCAG 2.2.2: zastaví ji stejný přepínač, kterým se zapnula. */
+  /* Živé pozadí (návrh pozadi-navrh.html, kolo 5): tři světelné pásy se pomalu pohybují. Animují se jen transform
+     a opacity (kompozitor, bez překreslování SVG každý snímek), délky 19, 27 a 23 s, klíčové snímky z návrhu.
+     Jen v tmavém motivu, mimo kiosk, jen bez omezeného pohybu a vynucených barev; volba „static“ (Nastavení) pohyb
+     vypne a pásy stojí v klidové poloze. Ve skryté kartě (data-paused) se pohyb pozastaví. WCAG 2.2.2: zastaví ho
+     stejný přepínač, kterým se zapnul (test/g-motion.test.js, test/e2e/sky.spec.js). */
   @media screen and (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-    :root[data-background="animated"]:not([data-kiosk]) .g-sky {
-      display: block; position: fixed; inset: 0; z-index: -1; pointer-events: none;
-      overflow: hidden; contain: strict;
-      animation: g-sky-in 1.6s var(--ease-out);
+    /* vlastní vrstvu kompozitoru dostanou pásy jen tehdy, když se opravdu hýbou */
+    :root:not([data-theme="light"]):not([data-background="static"]):not([data-kiosk]) .g-sky svg { will-change: transform, opacity; }
+    :root:not([data-theme="light"]):not([data-background="static"]):not([data-kiosk]) .g-sky .r-a {
+      animation: g-band-a 19s ease-in-out infinite alternate;
     }
-    .g-sky::before, .g-sky::after { content: ""; position: absolute; }
-    .g-sky::before {
-      left: -20%; right: -20%; top: 45%; height: 85%;
-      background: radial-gradient(closest-side, var(--sky-3), transparent);
-      animation: g-sky-horizon 36s infinite;
-      animation-timing-function: steps(12);
+    :root:not([data-theme="light"]):not([data-background="static"]):not([data-kiosk]) .g-sky .r-b {
+      animation: g-band-b 27s ease-in-out infinite;
     }
-    /* vlna světlého motivu (Nastavení → Animované pozadí): modrý pás a tmavší hřbet (--wave, --wave-crest) se
-       posouvá stejně jako tmavá vlna. Ve tmavém motivu jsou obě barvy průhledné (tvar nese .g-wave). */
-    .g-sky::after {
-      left: -45vmax; top: calc(100% - 62vmax); width: 120vmax; height: 90vmax;
-      background-image:
-        radial-gradient(38% 16% at 55% 46%, var(--wave), transparent),
-        radial-gradient(50% 26% at 48% 56%, var(--wave), transparent),
-        radial-gradient(42% 14% at 60% 34%, var(--wave-crest), transparent);
-      background-repeat: no-repeat;
-      animation: g-sky-wave 48s infinite;
-      animation-timing-function: steps(16);
+    :root:not([data-theme="light"]):not([data-background="static"]):not([data-kiosk]) .g-sky .r-c {
+      animation: g-band-c 23s ease-in-out infinite;
     }
-    /* vlna (.g-wave) je tatáž SVG jako ve statickém motivu: tady se jen posune o necelé 1–2 vmin a dýchá průhledností
-       (0 % = přesně statická vlna); průhlednost nikdy nepřekročí statickou (test/g-contrast.test.js) */
-    :root[data-background="animated"]:not([data-kiosk]) .g-wave {
-      animation: g-sky-wave 48s infinite;
-      animation-timing-function: steps(16);
-    }
-    :root[data-background="animated"]:not([data-kiosk]) .g-sky[data-paused] + .g-wave { animation-play-state: paused; }
-    .g-sky[data-paused], .g-sky[data-paused]::before, .g-sky[data-paused]::after { animation-play-state: paused; }
+    /* pozastavení musí mít větší specifičnost než zkratka animation výše (jinak ji přepíše) */
+    :root:not([data-theme="light"]):not([data-background="static"]):not([data-kiosk]) .g-sky[data-paused] svg { animation-play-state: paused; }
 
-    @keyframes g-sky-in { from { opacity: 0; } }
-    @keyframes g-sky-horizon {
-      0%, 100% { transform: translateY(6%); opacity: .45; }
-      16.667%, 83.333% { transform: translateY(2.5%); opacity: .59; }
-      33.333%, 66.667% { transform: translateY(-4.5%); opacity: .86; }
-      50% { transform: translateY(-8%); opacity: 1; }
+    @keyframes g-band-a {
+      0% { transform: translate3d(-2%, 1.5%, 0) rotate(-1.5deg); opacity: .8; }
+      100% { transform: translate3d(2%, -2%, 0) rotate(1.5deg); opacity: 1; }
     }
-    /* vlna se posouvá o necelé 1–2 vmin a dýchá průhledností (viditelný pohyb pomalého pásu); 0 % je přesně statická vlna (tvar se nemění),
-       průhlednost nikdy nepřekročí statickou (kontrast textu přes vlnu zůstává, g-contrast.test.js) */
-    @keyframes g-sky-wave {
-      0%, 100% { transform: translate(0, 0); opacity: 1; }
-      16.667%, 83.333% { transform: translate(.3vmin, -.15vmin); opacity: .97; }
-      33.333%, 66.667% { transform: translate(.7vmin, -.35vmin); opacity: .92; }
-      50% { transform: translate(1.2vmin, -.6vmin); opacity: .86; }
+    @keyframes g-band-b {
+      0% { transform: translate3d(-7%, 6%, 0) rotate(-2deg); opacity: .3; }
+      45% { opacity: 1; }
+      100% { transform: translate3d(7%, -6%, 0) rotate(2deg); opacity: .3; }
+    }
+    @keyframes g-band-c {
+      0% { transform: translate3d(3%, -3%, 0); opacity: .1; }
+      50% { transform: translate3d(-2%, 2%, 0); opacity: .85; }
+      100% { transform: translate3d(3%, -3%, 0); opacity: .1; }
     }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -393,6 +403,7 @@
   /* vysoký kontrast: systémové barvy, žádná obloha ani sklo */
   @media (forced-colors: active) {
     body::before, .g-wave { display: none; }
+    .g-sky { display: none; }
     body::after { background: Canvas; }
     .g-glass, .g-veil, .g-sheet, .g-btn, .g-chip, .g-seg, .g-circle, .g-input, .g-select { border: 1px solid CanvasText; background: Canvas; -webkit-backdrop-filter: none; backdrop-filter: none; }
     /* vybrané položky: bez forced-color-adjust: none by Chrome pod text nakreslil podložku v barvě Canvas

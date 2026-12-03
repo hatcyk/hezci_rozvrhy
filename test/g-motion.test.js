@@ -48,12 +48,14 @@ function timing(value) {
 const INFINITE_OK = {
     '.g-skel': 'zástupné bloky při načítání',
     '.menu-item.refreshing svg': 'ikona obnovování, dokud obnovování běží',
-    // Animované pozadí není samo spuštěné: zapíná ho uživatel v Nastavení (výchozí vypnuto)
-    // a stejný přepínač ho zastaví, což je mechanismus, který WCAG 2.2.2 žádá. Hlídá to test níže.
-    '.g-sky::before': 'animované pozadí, jen po zapnutí v Nastavení',
-    '.g-sky::after': 'animované pozadí (světlá vlna), jen po zapnutí v Nastavení',
-    ':root[data-background="animated"]:not([data-kiosk]) .g-wave': 'animované pozadí (tatáž SVG vlna se posouvá), jen po zapnutí v Nastavení',
+    // Živé pozadí (tři pásy v tmavém motivu) se nehýbe samo od sebe: je zapnuté výchozí, ale přepínač
+    // v Nastavení ho zastaví (WCAG 2.2.2), omezený pohyb a kiosk ho vypnou. Hlídá to test níže.
+    '.g-sky .r-a': 'živé pozadí, pás r-a (tmavý motiv, zastaví ho přepínač v Nastavení)',
+    '.g-sky .r-b': 'živé pozadí, pás r-b (tmavý motiv, zastaví ho přepínač v Nastavení)',
+    '.g-sky .r-c': 'živé pozadí, pás r-c (tmavý motiv, zastaví ho přepínač v Nastavení)',
 };
+/** Selektor pravidla končí nějakým klíčem z INFINITE_OK (pravidlo může mít před sebou stav motivu). */
+const infiniteOk = (sel) => Object.keys(INFINITE_OK).some((k) => sel === k || sel.endsWith(` ${k}`) || sel.endsWith(k));
 
 test('animace v CSS návrhu G se najdou', () => {
     assert.ok(ALL.length >= 8, `${ALL.length} animací`);
@@ -61,12 +63,12 @@ test('animace v CSS návrhu G se najdou', () => {
 });
 
 test('nic se nehýbe donekonečna, kromě ukazatelů načítání (WCAG 2.2.2)', () => {
-    const endless = ALL.filter((a) => timing(a.value).count === Infinity && !INFINITE_OK[a.selector]);
+    const endless = ALL.filter((a) => timing(a.value).count === Infinity && !infiniteOk(a.selector));
     assert.deepStrictEqual(endless.map((a) => `${a.file}: ${a.selector} { animation: ${a.value} }`), []);
 });
 
 test('samo spuštěná animace doběhne do 5 s (bod „teď“ jen pár nádechů)', () => {
-    const long = ALL.filter((a) => !INFINITE_OK[a.selector]).filter((a) => {
+    const long = ALL.filter((a) => !infiniteOk(a.selector)).filter((a) => {
         const { seconds, count } = timing(a.value);
         return seconds * count > 5;
     });
@@ -86,17 +88,15 @@ test('animace jen bez omezeného pohybu, nebo ji omezený pohyb vypne', () => {
     assert.deepStrictEqual(bad.map((a) => `${a.file}: ${a.selector} { animation: ${a.value} }`), []);
 });
 
-test('animované pozadí se hýbe jen po zapnutí v Nastavení a omezený pohyb ho vypne', () => {
+test('živé pozadí: pásy se hýbou jen v tmavém motivu, mimo kiosk, a jen bez omezeného pohybu', () => {
     const css = fs.readFileSync(path.join(DIR, 'base.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-    assert.match(css, /\.g-sky\s*\{\s*display:\s*none;?\s*\}/, 'vrstvy oblohy jsou ve výchozím stavu skryté');
-    const shown = /([^{}]*)\{[^{}]*\bdisplay:\s*(?!none)[a-z-]+[^{}]*\}/g;
-    const selectors = [];
-    for (const m of css.matchAll(shown)) if (/\.g-sky(?![\w-])(?!::)/.test(m[1])) selectors.push(m[1].trim());
-    assert.ok(selectors.length > 0, 'pravidlo, které oblohu zobrazí');
-    for (const s of selectors) assert.match(s, /:root\[data-background="animated"\]/, s);
-    for (const sel of ['.g-sky::before', ':root[data-background="animated"]:not([data-kiosk]) .g-wave']) {
-        const a = ALL.find((x) => x.selector === sel);
-        assert.ok(a, sel);
-        assert.ok(a.at.some((at) => /prefers-reduced-motion:\s*no-preference/.test(at)), `${sel} jen bez omezeného pohybu`);
+    assert.match(css, /\.g-sky\s*\{\s*display:\s*none;?\s*\}/, 'vrstvy pozadí jsou ve výchozím stavu skryté');
+    const bands = ALL.filter((a) => /\.g-sky \.r-[abc]$/.test(a.selector));
+    assert.strictEqual(bands.length, 3, 'tři pásy s animací');
+    for (const a of bands) {
+        assert.match(a.selector, /:not\(\[data-theme="light"\]\)/, `${a.selector}: jen v tmavém motivu`);
+        assert.match(a.selector, /:not\(\[data-kiosk\]\)/, `${a.selector}: kiosk bez pohybu`);
+        assert.match(a.selector, /:not\(\[data-background="static"\]\)/, `${a.selector}: vypnutá volba zastaví`);
+        assert.ok(a.at.some((at) => /prefers-reduced-motion:\s*no-preference/.test(at)), `${a.selector}: jen bez omezeného pohybu`);
     }
 });
