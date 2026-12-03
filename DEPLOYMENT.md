@@ -1394,6 +1394,34 @@ nejsou `%` ani zpětné apostrofy a že jsou stejné jako výpis výše. Jeden
 s `trigger: cron`. `curl -s https://rozvrhy.baratslab.eu/api/status` má
 čerstvé `lastSuccessAt`.
 
+#### 4.8a Vestavěný plánovač (místo cronu)
+
+Server umí sběr a notifikace spouštět sám, bez úloh v panelu Hestie. Zapíná se
+proměnnou `RUN_SCHEDULER=1` v `.env`, a to jen mimo Vercel. Rozpis je stejný
+jako v `deploy/hestia/crontab.hestia`: sběr (`scripts/run-prefetch.js`) každých
+15 min Po–Pá 6:00–17:59, jinak v :07 každou hodinu, a po úspěšném sběru
+`scripts/process-notifications.js`. Běží jako samostatný podproces, ne v procesu
+webu, takže pomalý sběr neblokuje stránky.
+
+- **Co doplnit do `.env`** (`private/nodeapp/.env`, viz 4.3): `BAKALARI_USERNAME`
+  a `BAKALARI_PASSWORD` už tam jsou, přidej `RUN_SCHEDULER=1`. Pak restartuj web
+  v pm2 (4.4).
+- **Jen jedna cesta:** plánovač a cron v panelu Hestie nesmí běžet současně, jinak
+  se sběr a upozornění provedou dvakrát. Nejdřív vypni úlohy na GitHubu a
+  cron-job.org (4.9). Pak buď zapneš plánovač a úlohy `*/15`, `7` a `*/5` z panelu
+  smažeš, nebo cron necháš a plánovač nezapneš.
+- **Zámek a timeout:** dva běhy se nepřekryjí (zámek v paměti procesu). Podproces,
+  který běží déle než 20 min, se ukončí (`SIGKILL`).
+- **Log:** řádky plánovače i výstup skriptů jdou do logu webu s prefixem
+  `[plánovač]`. Při SIGTERM (restart pm2) se plánovač zastaví: ukončí běžící
+  sběr a počká na jeho konec.
+- **Ověření:** v logu webu po startu je `[plánovač] zapnut` a `další běh v …`.
+  Po prvním běhu je v `/admin` běh s `trigger: cron` a `curl -s
+  https://rozvrhy.baratslab.eu/api/status` má čerstvé `lastSuccessAt`.
+- **`prefetch.yml` zatím beze změny.** Až bude plánovač ověřený na serveru,
+  v `prefetch.yml` zůstane jen `workflow_dispatch` a odstraní se plán `schedule`.
+  Tuto změnu teď neděláme.
+
 ### 4.9 GitHub Actions a cron-job.org
 
 Na Hestii běží úlohy z cronu (4.8). Stejné úlohy na GitHubu by běžely
