@@ -21,11 +21,16 @@ async function pixels(page, points) {
     }, { b64: buf.toString('base64'), points, vw });
 }
 
+
+/** Pásy živého pozadí (.g-sky) skryje: tyto testy měří samotnou oblohu, pásy mají vlastní test (test/e2e/sky.spec.js). */
+const hideBands = (page) => page.addStyleTag({ content: '.g-sky { display: none !important; }' });
+
 test.describe('Záře oblohy (tmavý motiv)', () => {
     test('počítač: obloha nahoře odpovídá referenci (±12 na složku), vpravo nahoře je tmavší', async ({ page, app }) => {
         await page.setViewportSize({ width: 1558, height: 1010 });
         await app.open('/', { theme: 'dark', layout: 'week-view' });
         await app.timetableReady();
+        await hideBands(page);
         // reference: nahoře uprostřed #031846 (x 1000), vlevo nahoře #041336, vpravo nahoře #031331, dole #031A4E;
         // snímek referenční aplikace je o hlavičku prohlížeče níž, proto se měří těsně pod horní hranou
         const ref = [
@@ -48,11 +53,24 @@ test.describe('Záře oblohy (tmavý motiv)', () => {
         await page.setViewportSize({ width: 1558, height: 1010 });
         await app.open('/', { theme: 'dark', layout: 'week-view' });
         await app.timetableReady();
+        await hideBands(page);
         const [mid, edge] = await pixels(page, [[1000, 4], [5, 4]]);
         const lift = mid.map((v, c) => v - edge[c]);
         // reference: (1000, 72) #031846 proti levému okraji #041336, modrá +16; záře je vidět, ale nepřebíjí oblohu
         expect(lift[2], `zvednutí modré: ${mid} proti ${edge}`).toBeGreaterThanOrEqual(4);
         expect(Math.max(...lift), `záře je příliš silná: ${mid} proti ${edge}`).toBeLessThanOrEqual(20);
+    });
+
+    test('počítač: pásy živého pozadí oblohu nahoře vpravo mění (r-c svítí), bez nich je tam tmavší obloha', async ({ page, app, isMobile }) => {
+        test.skip(isMobile, 'jen počítač: záře a pás r-c vpravo nahoře');
+        await page.setViewportSize({ width: 1558, height: 1010 });
+        await app.open('/', { theme: 'dark', layout: 'week-view' });
+        await app.timetableReady();
+        await hideBands(page);
+        const [without] = await pixels(page, [[1000, 4]]);
+        await page.addStyleTag({ content: '.g-sky { display: block !important; }' });
+        const [withBands] = await pixels(page, [[1000, 4]]);
+        expect(withBands[2] - without[2], `modrá s pásy ${withBands} proti ${without}`).toBeGreaterThanOrEqual(10);
     });
 });
 
@@ -61,6 +79,7 @@ test.describe('Záře oblohy na telefonu (tmavý motiv)', () => {
         test.skip(!isMobile, 'jen telefonní projekt');
         await app.open('/', { theme: 'dark' });
         await app.timetableReady();
+        await hideBands(page);
         const vw = await page.evaluate(() => window.innerWidth);
         const [mid, edge] = await pixels(page, [[Math.round(vw * 0.62), 4], [5, 4]]);
         const lift = mid.map((v, c) => v - edge[c]);
