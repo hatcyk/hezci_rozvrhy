@@ -6,6 +6,7 @@ require('dotenv').config();
 require('express');
 const os = require('os');
 const { createApp, listenHost } = require('./routes');
+const { createScheduler, isSchedulerEnabled } = require('./backend/scheduler');
 
 // Debug mode
 const DEBUG = process.env.DEBUG === 'true';
@@ -31,6 +32,18 @@ const PORT = process.env.PORT || 3000;
 // 127.0.0.1 by default; HOST=0.0.0.0 for the LAN (e.g. trying it on a phone)
 const HOST = listenHost();
 
+// Optional built-in scheduler (RUN_SCHEDULER=1, never on Vercel): runs the
+// prefetch in its own child process. SIGTERM stops it and waits for the child.
+function startScheduler() {
+    if (!isSchedulerEnabled()) return;
+    const scheduler = createScheduler();
+    console.log('[plánovač] zapnut (RUN_SCHEDULER=1)');
+    scheduler.start();
+    process.once('SIGTERM', () => {
+        scheduler.stop().then(() => process.exit(0));
+    });
+}
+
 app.listen(PORT, HOST, () => {
     console.log('\n🚀 Server started:');
     console.log(`   http://localhost:${PORT}`);
@@ -41,4 +54,6 @@ app.listen(PORT, HOST, () => {
     if (DEBUG) {
         console.log('\n🔧 DEBUG MODE ENABLED');
     }
+
+    startScheduler();
 });
