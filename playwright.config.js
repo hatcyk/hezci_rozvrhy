@@ -5,14 +5,18 @@ const { defineConfig, devices } = require('@playwright/test');
 
 const PORT = Number(process.env.E2E_PORT || 4173);
 const CI = !!process.env.CI;
+// Měření výkonu (štítek @vykon) závisí na zátěži stroje: v běžném souběžném běhu se vynechá a pouští se
+// zvlášť bez souběhu (npm run test:e2e:vykon, E2E_VYKON=1, jeden worker).
+const VYKON = !!process.env.E2E_VYKON;
 
 module.exports = defineConfig({
   testDir: './test/e2e',
   testMatch: '**/*.spec.js',
+  ...(VYKON ? { grep: /@vykon/ } : { grepInvert: /@vykon/ }),
   fullyParallel: true,
   forbidOnly: CI,
   retries: CI ? 1 : 0,
-  workers: CI ? 2 : undefined,
+  workers: VYKON ? 1 : (CI ? 2 : undefined),
   timeout: 30_000,
   expect: { timeout: 7_000 },
   // Celkový strop, aby reportér stihl zapsat výsledek i při zaseknutí

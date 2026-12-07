@@ -114,7 +114,7 @@ test.describe('Statická vlna (tmavý motiv)', () => {
         for (const u of under) expect(['BODY', 'HTML', 'MAIN', 'DIV'].includes(u.tag) && !u.id.includes('side'), `pod vlnou je ${JSON.stringify(u)}`).toBe(true);
     });
 
-    test('vykreslení vlny: při načtení a při změně velikosti okna pod 100 ms', async ({ page, app }) => {
+    test('vykreslení vlny: při načtení a při změně velikosti okna pod 100 ms @vykon', async ({ page, app }) => {
         await page.setViewportSize({ width: 1558, height: 1010 });
         await app.open('/', { theme: 'dark', layout: 'week-view' });
         await app.timetableReady();
