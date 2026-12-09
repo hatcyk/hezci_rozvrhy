@@ -237,3 +237,15 @@ test('kopie bez pole week z minulého týdne se nepoužije: čte se Firestore', 
     assert.deepEqual(await api.fetchTimetable('Class', 'X8', 'actual', thisWeek), LESSONS('Tento týden'));
     assert.equal(reads.length, 1, 'kopie z minulého týdne nesmí být vrácena bez čtení');
 });
+
+test('souběžné dotazy na rozvrh bez uložené kopie: jedno čtení Firestore, oba dostanou data', async () => {
+    const api = await import('../public/js/api.js');
+    docs['timetables/Class_X9_Actual'] = { data: LESSONS('Sdílené') };
+    const [a, b] = await Promise.all([
+        api.fetchTimetable('Class', 'X9', 'actual', WEEK),
+        api.fetchTimetable('Class', 'X9', 'actual', WEEK),
+    ]);
+    assert.deepEqual(a, LESSONS('Sdílené'));
+    assert.deepEqual(b, LESSONS('Sdílené'));
+    assert.equal(reads.length, 1, 'jedno čtení, ne dvě');
+});
