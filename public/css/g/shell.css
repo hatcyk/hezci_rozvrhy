@@ -422,7 +422,7 @@
     @media (min-width: 1080px) {
       dialog.g-sheet[data-closing] { transform: scale(.97); }
     }
-    ::view-transition-old(day-title), ::view-transition-new(day-title) { animation-duration: var(--t-slow); animation-timing-function: var(--ease-out); }
+    ::view-transition-old(day-title), ::view-transition-new(day-title) { animation-duration: .2s; animation-timing-function: var(--ease-out); }
   }
   @media (prefers-reduced-motion: reduce) {
     .menu-item.refreshing svg { animation: none; }

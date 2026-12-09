@@ -2,7 +2,7 @@ import { initDOM, dom } from './dom.js';
 import { state, updateState } from './state.js';
 import { initTheme, initThemeToggle } from './theme.js';
 import { initModalListeners } from './modal.js';
-import { loadTimetable, populateValueSelect, showLoadingSkeleton, hideLoadingSkeleton } from './timetable.js';
+import { loadTimetable, populateValueSelect, showLoadingSkeleton, hideLoadingSkeleton, initTimetableFreshness } from './timetable.js';
 import { fetchDefinitions, fetchBackendStatus, holdReadsUntil, cachedDefinitions, cachedTimetable } from './api.js';
 import { initCustomDropdown, setDropdownValue, getDropdownValue, refreshDropdownHeartIndicator, syncWhoStatic } from './dropdown.js';
 import { buildTeacherAbbreviationMap, shouldAutoSwitchToNextWeek, setPressed } from './utils.js';
@@ -292,6 +292,8 @@ async function init() {
         initModalListeners();
         initCustomDropdown(loadTimetable);
         initViewNavigation();
+        // Čerstvá kopie rozvrhu na obrazovce se překreslí sama (B3)
+        initTimetableFreshness();
 
         // A notification deep link opens its own timetable and week; otherwise
         // the saved one, on Friday afternoon already the next week
@@ -348,7 +350,7 @@ async function init() {
         // Periodically check data freshness (every 2 minutes)
         setInterval(async () => {
             if (document.visibilityState === 'hidden') return; // no point polling a hidden tab
-            await applyBackendStatus(await fetchBackendStatus());
+            await applyBackendStatus(await fetchBackendStatus({ fresh: true }));
         }, 2 * 60 * 1000); // Check every 2 minutes
 
         // Expose state and dom to window for debugging (only in debug mode)

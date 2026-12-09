@@ -7,6 +7,7 @@ import { state, updateState } from './state.js';
 import { apiFetch } from './api.js';
 import { showToast } from './toast.js';
 import { apiError } from './api-error.js';
+import { createFavoriteSync } from './favorites-sync.js';
 
 export const HEART_FILLED_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>`;
 export const HEART_OUTLINE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>`;
@@ -23,34 +24,59 @@ export async function loadFavorites() {
         if (!response.ok) throw new Error('Failed to load favorites');
 
         const data = await response.json();
-        updateState('favoriteTimetables', data.favoriteTimetables || []);
+        // Čekají-li na odeslání změny, serverový seznam je starší a přepsal by je
+        if (sync.idle()) updateState('favoriteTimetables', data.favoriteTimetables || []);
     } catch (error) {
         console.error('Failed to load favorites:', error);
     }
 }
 
-// The client no longer invents 'anonymous-<ms>' IDs: identities come from
-// /api/auth (contract S1) and apiFetch signs in first when needed.
+/** Odešle seznam oblíbených na server (přihlášení a ověření tokenu řeší apiFetch). */
+async function sendFavorites(list) {
+    const response = await apiFetch((userId) => [`/api/favorites/${encodeURIComponent(userId)}`, {
+        method: 'POST',
+        body: JSON.stringify({ favoriteTimetables: list })
+    }]);
+
+    if (!response.ok) throw await apiError(response, 'Zkontrolujte připojení a zkuste to znovu.');
+}
+
+/** Uloží seznam a teprve po odpovědi serveru ho nastaví (bez optimismu). */
 export async function saveFavorites(list) {
     try {
-        const response = await apiFetch((userId) => [`/api/favorites/${encodeURIComponent(userId)}`, {
-            method: 'POST',
-            body: JSON.stringify({ favoriteTimetables: list })
-        }]);
-
-        if (!response.ok) throw await apiError(response, 'Zkontrolujte připojení a zkuste to znovu.');
-
+        await sendFavorites(list);
         updateState('favoriteTimetables', list);
     } catch (error) {
         console.error('Failed to save favorites:', error);
-        // The heart simply not changing looked like an ignored tap. A limit
-        // (429: too many new users from this network) says why and for how long.
-        const body = error.status === 429 ? error.message : 'Zkontrolujte připojení a zkuste to znovu.';
-        showToast({ title: 'Oblíbené se nepodařilo uložit.', body, icon: '⚠️' });
+        showFavoritesSaveError(error);
     }
 }
 
-export async function toggleFavorite(type, id) {
+function showFavoritesSaveError(error) {
+    // The heart simply not changing looked like an ignored tap. A limit
+    // (429: too many new users from this network) says why and for how long.
+    const body = error.status === 429 ? error.message : 'Zkontrolujte připojení a zkuste to znovu.';
+    showToast({ title: 'Oblíbené se nepodařilo uložit.', body, icon: '⚠️' });
+}
+
+/** Změny se projeví hned a ukládají se na pozadí (favorites-sync.js, B1). */
+const sync = createFavoriteSync({
+    send: sendFavorites,
+    apply(list) {
+        updateState('favoriteTimetables', list);
+        document.dispatchEvent(new CustomEvent('favoriteschanged'));
+    },
+    onFail(error) {
+        console.error('Failed to save favorites:', error);
+        showFavoritesSaveError(error);
+    },
+});
+
+/**
+ * Přidá nebo odebere oblíbený rozvrh. Vrací nový seznam hned; uložení běží na
+ * pozadí, při chybě se seznam vrátí na poslední uložený stav.
+ */
+export function toggleFavorite(type, id) {
     const current = [...state.favoriteTimetables];
     const existingIndex = current.findIndex(f => f.type === type && f.id === id);
 
@@ -61,6 +87,6 @@ export async function toggleFavorite(type, id) {
         updated = [...current, { type, id }];
     }
 
-    await saveFavorites(updated);
+    sync.set(updated, current);
     return updated;
 }

@@ -428,6 +428,9 @@
 
   /* ---------- načítání ---------- */
   .timetable-skeleton.hidden { display: none; }
+  /* rozvrh se načítá na místě (B3): ztlumí se až po 150 ms, takže rychlé přepnutí z paměti nebliká;
+     při uklizení třídy se vrací hned (přechod jen při zapnutí) */
+  .timetable-grid.is-loading, #overview.is-loading { opacity: .6; transition: opacity var(--t-fast) ease 150ms; }
   .timetable-container { position: relative; min-width: 0; }
   .sk-line { display: block; width: var(--w, 100%); height: 12px; border-radius: 6px; }
   .sk-tl, .sk-list, .sk-card, .sk-cal { border-radius: var(--r-mod); padding: 14px; display: grid; gap: 12px; }

@@ -24,6 +24,7 @@ import { openBottomSheet, closeBottomSheet } from './bottom-sheet.js';
 import { isFavorite, toggleFavorite } from './favorites.js';
 import { state, updateState } from './state.js';
 import { esc, abbreviateTeacherName } from './utils.js';
+import { prefetchTimetableSoon } from './timetable-prefetch.js';
 
 const MOBILE_QUERY = '(max-width: 1079px)';
 const RECENT_KEY = 'recentTimetables';
@@ -467,11 +468,11 @@ export function initCustomDropdown(onChangeCallback) {
     input.addEventListener('keydown', mainSearch.onInputKeydown);
     results.addEventListener('keydown', mainSearch.onResultsKeydown);
 
-    results.addEventListener('click', async (e) => {
+    results.addEventListener('click', (e) => {
         const fav = e.target.closest('.sr-fav');
         if (fav) {
             e.preventDefault();
-            await onToggleFavorite(fav);
+            onToggleFavorite(fav);
             return;
         }
         const pick = e.target.closest('.sr-pick');
@@ -480,6 +481,11 @@ export function initCustomDropdown(onChangeCallback) {
             selectTimetable(pick.dataset.type, pick.dataset.id);
         }
     });
+
+    // Předčtení rozvrhu, na který uživatel míří (B4)
+    results.addEventListener('pointerover', onPrefetchIntent);
+    results.addEventListener('focusin', onPrefetchIntent);
+    results.addEventListener('pointerdown', onPrefetchIntent);
 
     // Počítač: klik mimo hledání nebo odchod tabulátorem nabídku zavře
     document.addEventListener('pointerdown', (e) => {
@@ -505,28 +511,45 @@ export function initCustomDropdown(onChangeCallback) {
         const item = e.target.closest('.side-item');
         if (item) selectTimetable(item.dataset.type, item.dataset.id);
     });
+    $('sideFavs')?.addEventListener('pointerover', onPrefetchIntent);
+    $('sideFavs')?.addEventListener('focusin', onPrefetchIntent);
+    $('sideFavs')?.addEventListener('pointerdown', onPrefetchIntent);
 
     document.addEventListener('keydown', onGlobalKeydown);
+    document.addEventListener('favoriteschanged', syncFavoriteUi);
     renderSideFavorites();
 }
 
-async function onToggleFavorite(btn) {
-    const { type, id } = btn.dataset;
-    try {
-        await toggleFavorite(type, id);
-    } catch {
-        console.error('Failed to toggle favorite');
-    }
-    const fav = isFavorite(type, id);
+/** Hvězdičky ve výsledcích a oblíbené v panelu podle stavu: po každé změně, i když se seznam vrací zpět. */
+function syncFavoriteUi() {
+    renderSideFavorites();
+    updateFavoritesAccessBtn();
     // Stejná položka může být ve výsledcích víckrát (oblíbené, nedávné, třídy)
     dom.valueDropdownMenu?.querySelectorAll('.sr-fav').forEach(b => {
-        if (b.dataset.type !== type || b.dataset.id !== id) return;
+        const fav = isFavorite(b.dataset.type, b.dataset.id);
         b.setAttribute('aria-pressed', String(fav));
         b.title = fav ? 'Odebrat z oblíbených' : 'Přidat do oblíbených';
     });
-    renderSideFavorites();
-    updateFavoritesAccessBtn();
-    document.dispatchEvent(new CustomEvent('favoriteschanged'));
+}
+
+/**
+ * Předčtení (B4): rozvrh z hledání nebo z oblíbených se načte, když na něj uživatel míří.
+ * Počítač: najetí myší nebo fokus; mobil: ťuknutí (pointerdown).
+ */
+function onPrefetchIntent(e) {
+    const item = e.target.closest?.('.sr-pick, .side-item');
+    if (!item) return;
+    const mobile = isMobile();
+    if (mobile ? e.type !== 'pointerdown' : e.type === 'pointerdown') return;
+    const { type, id } = item.dataset;
+    if (!type || !id || (type === state.selectedType && id === currentValue)) return;
+    prefetchTimetableSoon(type, id, state.selectedScheduleType);
+}
+
+/** Hvězdička: stav se změní hned, uložení běží na pozadí (favorites.js). */
+function onToggleFavorite(btn) {
+    const { type, id } = btn.dataset;
+    toggleFavorite(type, id);
 }
 
 /* ── hodnota ───────────────────────────────────────────────────────────── */

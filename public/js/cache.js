@@ -18,17 +18,36 @@ export const TTL = {
  * @param {string} key - Cache key
  * @param {any} data - Data to cache
  * @param {number} ttl - Time to live in milliseconds
+ * @param {string|null} [week] - Monday of the week the data belong to (timetables; B3)
  */
-export function setCache(key, data, ttl) {
+export function setCache(key, data, ttl, week = null) {
   try {
     const cacheEntry = {
       data,
       timestamp: Date.now(),
       ttl,
+      ...(week ? { week } : {}),
     };
     localStorage.setItem(CACHE_PREFIX + key, JSON.stringify(cacheEntry));
   } catch (error) {
     console.warn('Failed to save to cache:', error);
+  }
+}
+
+/**
+ * The whole saved entry (any age): { data, timestamp, week } or null.
+ * @param {string} key - Cache key
+ */
+export function getCacheEntry(key) {
+  try {
+    const item = localStorage.getItem(CACHE_PREFIX + key);
+    if (!item) return null;
+
+    const cacheEntry = JSON.parse(item);
+    return { data: cacheEntry.data, timestamp: cacheEntry.timestamp, week: cacheEntry.week || null };
+  } catch (error) {
+    console.warn('Failed to read from cache:', error);
+    return null;
   }
 }
 
