@@ -97,8 +97,10 @@ export function freeUntil(agg, day, hour, roomId) {
         return Array.isArray(ids) && ids.map(String).includes(id);
     };
     if (!freeIn(hour)) return null;
+    // krok po rastru (další hodina, která v rozvrhu je), ne hour + 1: mezera ve dnu není volná hodina navíc
+    const hours = rasterHours(agg);
     let last = hour;
-    while (freeIn(last + 1)) last += 1;
+    for (let i = hours.indexOf(hour) + 1; i < hours.length && freeIn(hours[i]); i++) last = hours[i];
     return last;
 }
 

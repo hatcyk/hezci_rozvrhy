@@ -291,6 +291,15 @@ test('free rooms: freeUntil = last lesson of a free run from the given hour; las
     assert.equal(lastHourOfDay(null, 2), null);
 });
 
+test('free rooms: freeUntil steps along the raster, so a gap in the day is not a free lesson', async () => {
+    const { freeUntil } = await rooms();
+    // rozvrh dne má hodiny 0, 1, 3, 4 (2 chybí); R1 volná 0, 1, 3, v 4 obsazená
+    const agg = { free: { '2-0': ['R1'], '2-1': ['R1'], '2-3': ['R1'], '2-4': [] } };
+    assert.equal(freeUntil(agg, 2, 0, 'R1'), 3, 'after lesson 1 comes lesson 3');
+    assert.equal(freeUntil(agg, 2, 3, 'R1'), 3);
+    assert.equal(freeUntil(agg, 2, 0, 'R2'), null, 'not free at the start');
+});
+
 /* ── common free time ────────────────────────────────────────────────── */
 
 test('common free time: busy if anyone teaches; cancelled lesson frees; absent stays busy', async () => {
