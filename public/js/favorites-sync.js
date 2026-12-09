@@ -1,3 +1,5 @@
+import { withTimeout, STEP_LIMITS } from './firebase-client.js';
+
 /**
  * Ukládání oblíbených na pozadí (optimisticky, B1). Změna seznamu se projeví
  * hned (apply); odeslání běží za sebou, nejvýš jedno najednou, a vždy odešle
@@ -9,15 +11,18 @@
  *
  * @param {{ send: (list: object[]) => Promise<void>,
  *           apply: (list: object[]) => void,
- *           onFail: (error: Error) => void }} deps
+ *           onFail: (error: Error) => void,
+ *           sendLimit?: number }} deps
  *   send – uloží seznam na server (vyhodí chybu, když se nepovede),
  *   apply – překreslí stav na seznam (okamžitě i při vrácení zpět),
- *   onFail – řekne uživateli, že se uložení nepovedlo.
+ *   onFail – řekne uživateli, že se uložení nepovedlo,
+ *   sendLimit – časový limit odeslání (ms); visící požadavek by jinak držel frontu navždy.
  */
-export function createFavoriteSync({ send, apply, onFail }) {
+export function createFavoriteSync({ send, apply, onFail, sendLimit = STEP_LIMITS.read }) {
     let baseline = null;   // poslední seznam, o kterém ví server (před dávkou změn)
     let pending = null;    // nejnovější seznam, který ještě nebyl odeslán
     let inFlight = false;  // probíhá odeslání
+    let changes = 0;       // počet změn od začátku; načtení ze serveru podle něj pozná, že je zastaralé
 
     /** Neodeslané ani odesílané změny nejsou. */
     const idle = () => !inFlight && pending === null;
@@ -30,7 +35,7 @@ export function createFavoriteSync({ send, apply, onFail }) {
                 const list = pending;
                 pending = null;
                 try {
-                    await send(list);
+                    await withTimeout(send(list), sendLimit);
                     baseline = list;
                 } catch (error) {
                     // Vrátit na potvrzený stav a zahodit změny, které na něm stály
@@ -52,6 +57,7 @@ export function createFavoriteSync({ send, apply, onFail }) {
          * @param {object[]} current - seznam před změnou (použije se jako návrat při chybě, když je fronta prázdná)
          */
         set(list, current) {
+            changes++;
             if (idle()) baseline = current;
             pending = list;
             apply(list);
@@ -59,5 +65,7 @@ export function createFavoriteSync({ send, apply, onFail }) {
         },
         /** Fronta je prázdná: načtený seznam ze serveru může přepsat stav. */
         idle,
+        /** Počet změn; čtení ze serveru si ho zapamatuje před dotazem a použije jen když se nezměnil. */
+        version: () => changes,
     };
 }

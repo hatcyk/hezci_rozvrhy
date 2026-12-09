@@ -8,14 +8,14 @@
  * Předčtení nemění stav aplikace ani nehlásí chyby (fetchTimetable s quiet).
  */
 import { fetchTimetable } from './api.js';
-import { getMondayOfWeek } from './utils.js';
+import { weekKeyOf } from './utils.js';
 
 const QUEUE_MAX = 3;
 const SCHEDULE_TYPES = ['actual', 'next', 'permanent'];
 
 /** Datum pondělí aktuálního týdne ve tvaru, který čte i loadTimetable (YYYY-MM-DD). */
 export function weekParam() {
-    return getMondayOfWeek(0).toISOString().split('T')[0];
+    return weekKeyOf(new Date());
 }
 
 /** Smí se teď něco předčítat? Offline a úsporný režim ne. */

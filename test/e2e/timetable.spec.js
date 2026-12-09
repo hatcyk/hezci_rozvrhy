@@ -292,3 +292,19 @@ test('detail hodiny (320 px): čas hodiny se nerozdělí na dva řádky', async 
   }
   expect(fails, 'čas hodiny na dvou řádcích').toEqual([]);
 });
+
+test.describe('Přepnutí na rozvrh, který se nenačte', () => {
+  test('učitel s odmítnutým čtením: starý rozvrh nezůstane pod jeho jménem, je vidět chyba', async ({ page, app, isMobile }) => {
+    await app.open('/', { denied: ['timetables/Teacher_T9_Actual'] });
+    await app.timetableReady('2.A');
+    await expect(page.locator('#timetable')).toContainText('A101');
+    if (isMobile) await page.click('#valueDropdownTrigger');
+    else await page.click('#searchInput');
+    await page.fill('#searchInput', 'Cvičná');
+    await page.locator('#searchResults .sr-pick').filter({ hasText: 'Cvičná' }).first().click();
+    await expect(page.locator('#error')).toBeVisible();
+    await expect(page.locator('#timetable')).not.toContainText('A101');
+    await expect(page.locator('#timetable .lesson')).toHaveCount(0);
+    await expect(page.locator('html')).not.toHaveAttribute('data-loading', 'true');
+  });
+});

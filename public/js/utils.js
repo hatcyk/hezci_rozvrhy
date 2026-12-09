@@ -401,15 +401,26 @@ export function parseGroupName(groupName) {
 }
 
 // Get Monday of a given week offset (0 = this week, -1 = last week, +1 = next week)
-export function getMondayOfWeek(offset = 0) {
-    const now = new Date();
-    const dayOfWeek = now.getDay(); // 0=Sunday, 1=Monday, ..., 6=Saturday
+/** Pondělí týdne, do něhož patří `date`, o půlnoci místního času. */
+export function mondayOf(date) {
+    const monday = new Date(date);
+    const dayOfWeek = monday.getDay(); // 0=Sunday, 1=Monday, ..., 6=Saturday
     const daysFromMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek; // Calculate offset to Monday
 
-    const monday = new Date(now);
-    monday.setDate(now.getDate() + daysFromMonday + (offset * 7));
+    monday.setDate(monday.getDate() + daysFromMonday);
     monday.setHours(0, 0, 0, 0);
 
+    return monday;
+}
+
+/** Klíč týdne (pondělí jako ISO datum) pro daný okamžik – jako `week` u uložené kopie. */
+export function weekKeyOf(date) {
+    return mondayOf(date).toISOString().split('T')[0];
+}
+
+export function getMondayOfWeek(offset = 0) {
+    const monday = mondayOf(new Date());
+    monday.setDate(monday.getDate() + (offset * 7));
     return monday;
 }
 

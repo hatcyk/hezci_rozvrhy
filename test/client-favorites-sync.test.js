@@ -127,3 +127,44 @@ test('po úspěchu je novým návratným bodem potvrzený seznam', async () => {
     await tick();
     assert.deepEqual(applied.at(-1), A);
 });
+
+test('načtení ze serveru se zastaralé: změna během dotazu (i už odeslaná) verzi posune', async () => {
+    const { createFavoriteSync } = await import('../public/js/favorites-sync.js');
+    const reply = deferred();
+    const sync = createFavoriteSync({
+        send: () => reply.promise,
+        apply: () => {},
+        onFail: () => assert.fail('nemělo selhat'),
+    });
+    const before = sync.version();
+    assert.equal(sync.version(), before, 'bez změny se verze nemění');
+    sync.set([{ type: 'Class', id: 'A' }], []);
+    assert.notEqual(sync.version(), before, 'změna verzi posune');
+    reply.resolve();
+    await tick();
+    assert.equal(sync.idle(), true, 'fronta je prázdná, ale verze je jiná – starý dotaz se nesmí použít');
+    const afterSet = sync.version();
+    sync.set([], [{ type: 'Class', id: 'A' }]);
+    assert.equal(sync.version(), afterSet + 1, 'každé set() verzi zvýší');
+});
+
+test('visící odeslání má časový limit: po něm se stav vrátí na potvrzený seznam a chyba se ohlásí', async () => {
+    const { createFavoriteSync } = await import('../public/js/favorites-sync.js');
+    const applied = [];
+    const errors = [];
+    const sync = createFavoriteSync({
+        send: () => new Promise(() => {}), // POST nikdy neodpoví
+        apply: (list) => applied.push(list),
+        onFail: (error) => errors.push(error),
+        sendLimit: 20,
+    });
+    const confirmed = [{ type: 'Class', id: 'K' }];
+    const changed = [{ type: 'Class', id: 'A' }];
+    sync.set(changed, confirmed);
+    assert.deepEqual(applied, [changed], 'změna se projeví hned');
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(sync.idle(), true, 'visící požadavek už nedrží frontu');
+    assert.equal(errors.length, 1, 'chyba se ohlásí jednou');
+    assert.equal(errors[0].code, 'timeout');
+    assert.deepEqual(applied.at(-1), confirmed, 'stav se vrátí na poslední potvrzený seznam');
+});

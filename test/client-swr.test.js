@@ -214,3 +214,38 @@ test('ruční obnovení (network): čeká na Firestore, ne na uloženou kopii; p
     localStorage.setItem(ttKey('X10'), entry(LESSONS('Uložená'), { age: 60e3 }));
     assert.deepEqual(await api.fetchTimetable('Class', 'X10', 'actual', WEEK, { network: true }), LESSONS('Uložená'));
 });
+
+test('kopie bez pole week (před jeho zavedením) z tohoto týdne: vrátí se hned a obnoví se na pozadí', async () => {
+    const api = await import('../public/js/api.js');
+    const { weekKeyOf } = await import('../public/js/utils.js');
+    const thisWeek = weekKeyOf(new Date());
+    localStorage.setItem(ttKey('X7'), entry(LESSONS('Bez týdne'), { age: 60e3, week: null }));
+    docs['timetables/Class_X7_Actual'] = { data: LESSONS('Čerstvá') };
+    assert.deepEqual(await api.fetchTimetable('Class', 'X7', 'actual', thisWeek), LESSONS('Bez týdne'), 'hned, bez čekání na síť');
+    await settle();
+    assert.deepEqual(reads, ['timetables/Class_X7_Actual'], 'na pozadí přesně jedno čtení');
+    assert.equal(events.length, 1);
+});
+
+test('kopie bez pole week z minulého týdne se nepoužije: čte se Firestore', async () => {
+    const api = await import('../public/js/api.js');
+    const { weekKeyOf } = await import('../public/js/utils.js');
+    const thisWeek = weekKeyOf(new Date());
+    const eightDaysAgo = Date.now() - 8 * 24 * 3600e3;
+    localStorage.setItem(ttKey('X8'), JSON.stringify({ data: LESSONS('Minulý'), timestamp: eightDaysAgo, ttl: 600e3 }));
+    docs['timetables/Class_X8_Actual'] = { data: LESSONS('Tento týden') };
+    assert.deepEqual(await api.fetchTimetable('Class', 'X8', 'actual', thisWeek), LESSONS('Tento týden'));
+    assert.equal(reads.length, 1, 'kopie z minulého týdne nesmí být vrácena bez čtení');
+});
+
+test('souběžné dotazy na rozvrh bez uložené kopie: jedno čtení Firestore, oba dostanou data', async () => {
+    const api = await import('../public/js/api.js');
+    docs['timetables/Class_X9_Actual'] = { data: LESSONS('Sdílené') };
+    const [a, b] = await Promise.all([
+        api.fetchTimetable('Class', 'X9', 'actual', WEEK),
+        api.fetchTimetable('Class', 'X9', 'actual', WEEK),
+    ]);
+    assert.deepEqual(a, LESSONS('Sdílené'));
+    assert.deepEqual(b, LESSONS('Sdílené'));
+    assert.equal(reads.length, 1, 'jedno čtení, ne dvě');
+});
