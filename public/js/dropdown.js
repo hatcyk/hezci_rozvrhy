@@ -467,11 +467,11 @@ export function initCustomDropdown(onChangeCallback) {
     input.addEventListener('keydown', mainSearch.onInputKeydown);
     results.addEventListener('keydown', mainSearch.onResultsKeydown);
 
-    results.addEventListener('click', async (e) => {
+    results.addEventListener('click', (e) => {
         const fav = e.target.closest('.sr-fav');
         if (fav) {
             e.preventDefault();
-            await onToggleFavorite(fav);
+            onToggleFavorite(fav);
             return;
         }
         const pick = e.target.closest('.sr-pick');
@@ -507,26 +507,26 @@ export function initCustomDropdown(onChangeCallback) {
     });
 
     document.addEventListener('keydown', onGlobalKeydown);
+    document.addEventListener('favoriteschanged', syncFavoriteUi);
     renderSideFavorites();
 }
 
-async function onToggleFavorite(btn) {
-    const { type, id } = btn.dataset;
-    try {
-        await toggleFavorite(type, id);
-    } catch {
-        console.error('Failed to toggle favorite');
-    }
-    const fav = isFavorite(type, id);
+/** Hvězdičky ve výsledcích a oblíbené v panelu podle stavu: po každé změně, i když se seznam vrací zpět. */
+function syncFavoriteUi() {
+    renderSideFavorites();
+    updateFavoritesAccessBtn();
     // Stejná položka může být ve výsledcích víckrát (oblíbené, nedávné, třídy)
     dom.valueDropdownMenu?.querySelectorAll('.sr-fav').forEach(b => {
-        if (b.dataset.type !== type || b.dataset.id !== id) return;
+        const fav = isFavorite(b.dataset.type, b.dataset.id);
         b.setAttribute('aria-pressed', String(fav));
         b.title = fav ? 'Odebrat z oblíbených' : 'Přidat do oblíbených';
     });
-    renderSideFavorites();
-    updateFavoritesAccessBtn();
-    document.dispatchEvent(new CustomEvent('favoriteschanged'));
+}
+
+/** Hvězdička: stav se změní hned, uložení běží na pozadí (favorites.js). */
+function onToggleFavorite(btn) {
+    const { type, id } = btn.dataset;
+    toggleFavorite(type, id);
 }
 
 /* ── hodnota ───────────────────────────────────────────────────────────── */
