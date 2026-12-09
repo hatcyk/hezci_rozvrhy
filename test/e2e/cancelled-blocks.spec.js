@@ -87,6 +87,34 @@ test.describe('Zrušená hodina v tmavém motivu', () => {
         expect(await card.evaluate((el) => getComputedStyle(el).boxShadow)).toMatch(/rgba\(0, 0, 0, 0\) 0px 0px 0px 1\.5px inset/);
     });
 
+    test('tmavý motiv: odpadlá hodina má odlesk a tmavý okraj jako běžná, navíc svůj obrys (Týden, Den, karta)', async ({ page, app, isMobile }) => {
+        // stín běžné hodiny a odpadlé musí mít stejnou vnější hranu (0 0 0 1px, barva --blk-edge) a odlesk nahoře
+        const shadowOf = (sel) => page.locator(sel).first().evaluate((el) => getComputedStyle(el).boxShadow);
+        const check = async (cancelled, plain) => {
+            const off = await shadowOf(cancelled);
+            const on = await shadowOf(plain);
+            expect(off, `vnější hrana odpadlé („${cancelled}“)`).toContain('rgb(5, 26, 64) 0px 0px 0px 1px');
+            expect(off, `odlesk odpadlé („${cancelled}“)`).toContain('rgb(59, 87, 143) 0px 2px 0px 0px inset');
+            expect(off, `tmavý okraj uvnitř odpadlé („${cancelled}“)`).toContain('rgb(30, 54, 98) 0px 0px 0px 1px inset');
+            expect(on).toContain('rgb(5, 26, 64) 0px 0px 0px 1px');
+        };
+        if (isMobile) {
+            await app.open('/', { theme: 'dark', layout: 'day' });
+            await app.timetableReady();
+            await app.openDay(isMobile);
+            await expect(page.locator('.ev.is-cancelled').first()).toBeVisible();
+            await check('.ev.is-cancelled', '.ev:not(.is-cancelled)');
+            await app.open('/', { theme: 'dark', layout: 'card-view' });
+            await app.timetableReady();
+            if (await page.locator('.card-main.is-cancelled, .card-half.is-cancelled').count() === 0) test.skip(true, 'v tomto dni není zrušená hodina');
+            await check('.card-main.is-cancelled, .card-half.is-cancelled', '.card-main:not(.is-cancelled), .card-half:not(.is-cancelled)');
+        } else {
+            await app.open('/', { theme: 'dark', layout: 'week-view' });
+            await app.timetableReady();
+            await check('.ev.is-cancelled', '.ev:not(.is-cancelled)');
+        }
+    });
+
     test('Jen změny: odpadlý řádek tabulky změn je fialový, štítek a přeškrtnutí zůstávají', async ({ page, app, isMobile }) => {
         // na telefonu je přepínač „Jen změny“ pod pásem týdne (shell.js), jinde než na počítači; tabulka je tatáž
         test.skip(isMobile, 'přepínač „Jen změny“ je na telefonu jinde; test běží na počítači');
