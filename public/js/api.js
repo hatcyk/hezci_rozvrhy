@@ -193,12 +193,13 @@ export async function fetchTimetable(type, id, scheduleType, date = null, { earl
         }
     }
 
-    // Uložená kopie: čtení z paměti prohlížeče nepotřebuje síť ani přihlášení
-    // (po clearSessionCache ne: viz cacheGeneration)
+    // Uložená kopie: čtení z paměti prohlížeče nepotřebuje síť ani přihlášení.
+    // Po clearSessionCache se bez přihlášení čte síť (viz cacheGeneration); během přihlašování
+    // síť ještě není, takže se ukáže uložená kopie a obnova přijde po přihlášení.
     const mustRefetch = (networkGeneration.get(persistKey) ?? 0) < cacheGeneration;
-    const saved = mustRefetch ? null : getCacheEntry(persistKey);
-    if (saved && saved.data) {
-        const fresh = Date.now() - saved.timestamp < TTL.TIMETABLE && saved.week === week;
+    const saved = getCacheEntry(persistKey);
+    if (saved && saved.data && (signInGate || !mustRefetch)) {
+        const fresh = !mustRefetch && Date.now() - saved.timestamp < TTL.TIMETABLE && saved.week === week;
         if (fresh) {
             // Při přihlašování kopie do session nejde: po přihlášení se načte čerstvá
             if (!signInGate) sessionCache.timetables.set(sessionKey, saved.data);
