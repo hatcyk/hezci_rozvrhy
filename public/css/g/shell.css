@@ -374,8 +374,10 @@
     .tb-back { display: none; }
     .who { grid-area: who; min-height: var(--tap); font-size: var(--fs-body); }
     .topbar > #valueDropdownTrigger { display: none; }
-    .topbar .who--static { display: inline-flex; }
-    .topbar .who--static:hover { background: var(--bar-fill); }
+    /* jen nápis, ne tlačítko: bez výplně, obrysu a stínu, aby nesváděl ke kliknutí */
+    .topbar .who--static, .topbar .who--static:hover {
+      display: inline-flex; padding-inline: 2px; background: none; border-color: transparent; box-shadow: none;
+    }
     .tb-head { grid-area: head; position: static; width: auto; height: auto; clip-path: none; overflow: visible; }
     :root[data-screen] .tb-head { position: static; width: auto; height: auto; clip-path: none; overflow: visible; white-space: normal; }
     :root[data-screen="day"] .who { display: inline-flex; }
