@@ -37,7 +37,7 @@ const openSheetEls = () => (typeof document !== 'undefined' ? [...document.query
 /**
  * Sleduje visualViewport (resize, scroll) a window (resize: když se klávesnice zavře, iOS nemusí poslat
  * událost visualViewport, a příznak i zkrácená výška by zůstaly).
- *  - --vv-top a --vv-h se zapisují na otevřené panely; CSS je čte na samotném dialogu (sheets.css).
+ *  - --vv-top a --vv-h se zapisují na otevřené panely, jen při otevřené klávesnici; CSS je čte na samotném dialogu.
  *    Dědičná vlastnost na <html> by přepočítala styly celého dokumentu při každém snímku klávesnice.
  *  - data-keyboard se přepíná na <html> (shell.css schovává lištu a lupu).
  *  - Zápis je nejvýš jednou za snímek (requestAnimationFrame) a jen když se hodnota změnila.
@@ -72,8 +72,10 @@ export function watchVisibleArea(win = globalThis.window, root = null, sheetsOf 
         for (const el of [...touched]) if (!sheets.includes(el)) clear(el);
         if (last && last.top === top && last.height === height && last.keyboard === keyboard) return;
         last = { top, height, keyboard };
+        // Proměnné jen při otevřené klávesnici: CSS je čte jen pod :root[data-keyboard] (sheets.css). Jinak
+        // by zápis na panel (dědičná vlastnost) přepočítal celý jeho obsah při každém otevření.
         for (const el of sheets) {
-            if (area) {
+            if (keyboard) {
                 el.style.setProperty('--vv-top', `${top}px`);
                 el.style.setProperty('--vv-h', `${height}px`);
                 touched.add(el);

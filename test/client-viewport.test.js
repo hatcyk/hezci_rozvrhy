@@ -72,8 +72,8 @@ test('watchVisibleArea: proměnné jdou na otevřený panel, data-keyboard na <h
     const sheet = fakeSheet();
     const win = fakeWindowRaf({ innerHeight: 874, vv: { height: 874, offsetTop: 0, scale: 1 } });
     const watch = watchVisibleArea(win, root, () => [sheet]);
-    assert.equal(sheet.props.get('--vv-top'), '0px');
-    assert.equal(sheet.props.get('--vv-h'), '874px');
+    assert.equal(sheet.props.has('--vv-h'), false, 'bez klávesnice se proměnné nepíšou (fallback v CSS)');
+    assert.equal(sheet.writes, 0, 'otevření bez klávesnice nic nepřepočítá');
     assert.equal(root.props.has('--vv-h'), false, '<html> nedostane proměnné');
     assert.equal(root.attrs.has('data-keyboard'), false);
 
@@ -93,6 +93,12 @@ test('watchVisibleArea: proměnné jdou na otevřený panel, data-keyboard na <h
     win.visualViewport.dispatchEvent(new Event('resize'));
     win.frame();
     assert.equal(root.attrs.has('data-keyboard'), false);
+    assert.equal(sheet.props.has('--vv-h'), false, 'klávesnice zavřená: proměnné pryč');
+
+    win.visualViewport.height = 471;
+    win.visualViewport.dispatchEvent(new Event('resize'));
+    win.frame();
+    assert.equal(sheet.props.get('--vv-h'), '471px');
 
     win.visualViewport.scale = 2;
     win.visualViewport.dispatchEvent(new Event('resize'));
@@ -104,18 +110,19 @@ test('watchVisibleArea: proměnné jdou na otevřený panel, data-keyboard na <h
 test('watchVisibleArea: události v jednom snímku = jeden zápis, stejné hodnoty = žádný', async () => {
     const { watchVisibleArea } = await mod();
     const sheet = fakeSheet();
-    const win = fakeWindowRaf({ innerHeight: 874, vv: { height: 874, offsetTop: 0, scale: 1 } });
+    // klávesnice otevřená (674 z 874): každý krok o 15 px, všechno v jednom snímku
+    const win = fakeWindowRaf({ innerHeight: 874, vv: { height: 674, offsetTop: 0, scale: 1 } });
     const watch = watchVisibleArea(win, fakeRoot(812), () => [sheet]);
     const start = sheet.writes;
     for (let i = 0; i < 10; i++) {
-        win.visualViewport.height = 874 - 15 * (i + 1);
+        win.visualViewport.height = 674 - 15 * (i + 1);
         win.visualViewport.dispatchEvent(new Event('resize'));
         win.visualViewport.dispatchEvent(new Event('scroll'));
     }
     assert.equal(win.pending(), 1, 'jeden čekající zápis pro celý snímek');
     win.frame();
     assert.equal(sheet.writes - start, 2, 'jeden zápis top a výšky na panel');
-    assert.equal(sheet.props.get('--vv-h'), `${874 - 150}px`, 'ukázka poslední hodnoty');
+    assert.equal(sheet.props.get('--vv-h'), `${674 - 150}px`, 'ukázka poslední hodnoty');
 
     const before = sheet.writes;
     for (let i = 0; i < 10; i++) win.visualViewport.dispatchEvent(new Event('scroll'));
@@ -140,7 +147,7 @@ test('watchVisibleArea: zavření klávesnice bez události visualViewport (jen 
     win.dispatchEvent(new Event('resize'));
     win.frame();
     assert.equal(root.attrs.has('data-keyboard'), false, 'the window resize must count too');
-    assert.equal(sheet.props.get('--vv-h'), '874px', 'the panel gets the full height back');
+    assert.equal(sheet.props.has('--vv-h'), false, 'the panel is back to the CSS fallback');
     watch.stop();
 });
 
