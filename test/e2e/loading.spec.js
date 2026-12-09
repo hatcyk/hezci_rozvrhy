@@ -172,3 +172,52 @@ test.describe('Uložený rozvrh hned, kostra při první návštěvě', () => {
     expect(await page.evaluate(() => document.getAnimations().filter(a => a.animationName === 'g-skel-breathe' && a.playState === 'running').length)).toBe(0);
   });
 });
+
+/** Vybere třídu v hledání (mobil: spodní panel, počítač nemá tlačítko). */
+async function pickClass(page, label) {
+  await page.click('#valueDropdownTrigger');
+  await page.locator('#searchResults .sr-pick').filter({ hasText: label }).first().click();
+}
+
+/**
+ * Hlídá, jestli se během přepnutí objeví kostra přehledu (.ov-hero--skel) nebo
+ * kostra mřížky (#timetableSkeleton bez .hidden): MutationObserver zapíše každý výskyt.
+ */
+function watchSkeletons() {
+  window.__skelSeen = [];
+  const check = () => {
+    if (document.querySelector('#overview .ov-hero--skel')) window.__skelSeen.push('přehled');
+    const grid = document.getElementById('timetableSkeleton');
+    if (grid && !grid.classList.contains('hidden')) window.__skelSeen.push('mřížka');
+  };
+  new MutationObserver(check).observe(document, { childList: true, subtree: true, attributes: true });
+  check();
+}
+
+test.describe('Přepnutí rozvrhu na telefonu: bez blikání kostry (B3, kolo 6)', () => {
+  test('podruhé do paměti: přepnutí na rozvrh v paměti neukáže kostru přehledu ani mřížky', async ({ page, app, isMobile }) => {
+    test.skip(!isMobile, 'přehled je na telefonu');
+    await app.open('/');
+    await app.timetableReady();
+    await pickClass(page, '2.B');
+    await app.timetableReady('2.B');
+    await pickClass(page, '2.A');
+    await app.timetableReady('2.A');
+    await page.evaluate(watchSkeletons);
+    await pickClass(page, '2.B');
+    await app.timetableReady('2.B');
+    await expect(page.locator('#overview .ov-hero:not(.ov-hero--skel)')).toBeVisible();
+    expect(await page.evaluate(() => window.__skelSeen), 'kostra se nesmí objevit').toEqual([]);
+  });
+
+  test('pomalé čtení bez kopie: kostra přehledu se ukáže a zmizí, až dorazí data', async ({ page, app, isMobile }) => {
+    test.skip(!isMobile, 'přehled je na telefonu');
+    await app.open('/', { slow: { 'timetables/Class_C2B_Actual': 300 } });
+    await app.timetableReady();
+    await pickClass(page, '2.B');
+    await expect(page.locator('#overview .ov-hero--skel')).toBeVisible();
+    await app.timetableReady('2.B');
+    await expect(page.locator('#overview .ov-hero--skel')).toHaveCount(0);
+    await expect(page.locator('#overview')).not.toHaveClass(/is-loading/);
+  });
+});
