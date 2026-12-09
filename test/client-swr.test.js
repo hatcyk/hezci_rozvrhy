@@ -59,7 +59,7 @@ const events = [];
 globalThis.document = { dispatchEvent: (e) => { events.push(e); return true; } };
 
 const WEEK = '2026-11-02';
-const TT_KEY = 'bakalari_cache_timetable_Class_C2A_actual';
+const ttKey = (id) => `bakalari_cache_timetable_Class_${id}_actual`;
 const entry = (data, { age = 60e3, week = WEEK } = {}) => JSON.stringify({ data, timestamp: Date.now() - age, ttl: 600e3, ...(week ? { week } : {}) });
 const LESSONS = (subject) => [{ day: 0, hour: 1, subject }];
 const settle = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
@@ -79,10 +79,9 @@ test.beforeEach(() => {
 
 test('platná kopie (do 10 min, stejný týden) se vrátí bez čtení z Firestore', async () => {
     const api = await import('../public/js/api.js');
-    api.clearSessionCache();
-    localStorage.setItem(TT_KEY, entry(LESSONS('Uložená'), { age: 60e3 }));
-    docs['timetables/Class_C2A_Actual'] = { data: LESSONS('Čerstvá') };
-    assert.deepEqual(await api.fetchTimetable('Class', 'C2A', 'actual', WEEK), LESSONS('Uložená'));
+    localStorage.setItem(ttKey('X1'), entry(LESSONS('Uložená'), { age: 60e3 }));
+    docs['timetables/Class_X1_Actual'] = { data: LESSONS('Čerstvá') };
+    assert.deepEqual(await api.fetchTimetable('Class', 'X1', 'actual', WEEK), LESSONS('Uložená'));
     await settle();
     assert.deepEqual(reads, [], 'žádné čtení, kopie je čerstvá');
     assert.deepEqual(events, []);
@@ -90,27 +89,25 @@ test('platná kopie (do 10 min, stejný týden) se vrátí bez čtení z Firesto
 
 test('prošlá kopie se vrátí hned a na pozadí se načte čerstvá; změna vyvolá timetablefresh', async () => {
     const api = await import('../public/js/api.js');
-    api.clearSessionCache();
-    localStorage.setItem(TT_KEY, entry(LESSONS('Stará'), { age: 20 * 60e3 }));
-    docs['timetables/Class_C2A_Actual'] = { data: LESSONS('Čerstvá') };
-    assert.deepEqual(await api.fetchTimetable('Class', 'C2A', 'actual', WEEK), LESSONS('Stará'), 'hned, bez čekání na síť');
+    localStorage.setItem(ttKey('X2'), entry(LESSONS('Stará'), { age: 20 * 60e3 }));
+    docs['timetables/Class_X2_Actual'] = { data: LESSONS('Čerstvá') };
+    assert.deepEqual(await api.fetchTimetable('Class', 'X2', 'actual', WEEK), LESSONS('Stará'), 'hned, bez čekání na síť');
     await settle();
-    assert.deepEqual(reads, ['timetables/Class_C2A_Actual'], 'na pozadí jedno čtení');
+    assert.deepEqual(reads, ['timetables/Class_X2_Actual'], 'na pozadí jedno čtení');
     assert.equal(events.length, 1);
     assert.equal(events[0].type, 'timetablefresh');
-    assert.deepEqual(events[0].detail, { type: 'Class', id: 'C2A', scheduleType: 'actual' });
+    assert.deepEqual(events[0].detail, { type: 'Class', id: 'X2', scheduleType: 'actual' });
     // Čerstvá kopie je teď uložená a v session cache: další čtení nejde na síť
-    assert.deepEqual(await api.fetchTimetable('Class', 'C2A', 'actual', WEEK), LESSONS('Čerstvá'));
+    assert.deepEqual(await api.fetchTimetable('Class', 'X2', 'actual', WEEK), LESSONS('Čerstvá'));
     await settle();
     assert.equal(reads.length, 1);
 });
 
 test('prošlá kopie, jejíž data se nezměnila: žádné timetablefresh (bez smyčky)', async () => {
     const api = await import('../public/js/api.js');
-    api.clearSessionCache();
-    localStorage.setItem(TT_KEY, entry(LESSONS('Stejná'), { age: 20 * 60e3 }));
-    docs['timetables/Class_C2A_Actual'] = { data: LESSONS('Stejná') };
-    await api.fetchTimetable('Class', 'C2A', 'actual', WEEK);
+    localStorage.setItem(ttKey('X3'), entry(LESSONS('Stejná'), { age: 20 * 60e3 }));
+    docs['timetables/Class_X3_Actual'] = { data: LESSONS('Stejná') };
+    await api.fetchTimetable('Class', 'X3', 'actual', WEEK);
     await settle();
     assert.equal(reads.length, 1);
     assert.deepEqual(events, []);
@@ -118,36 +115,32 @@ test('prošlá kopie, jejíž data se nezměnila: žádné timetablefresh (bez s
 
 test('kopie z jiného týdne je prošlá, i když je v TTL', async () => {
     const api = await import('../public/js/api.js');
-    api.clearSessionCache();
-    localStorage.setItem(TT_KEY, entry(LESSONS('Minulý týden'), { age: 60e3, week: '2026-10-26' }));
-    docs['timetables/Class_C2A_Actual'] = { data: LESSONS('Tento týden') };
-    assert.deepEqual(await api.fetchTimetable('Class', 'C2A', 'actual', WEEK), LESSONS('Minulý týden'));
+    localStorage.setItem(ttKey('X4'), entry(LESSONS('Minulý týden'), { age: 60e3, week: '2026-10-26' }));
+    docs['timetables/Class_X4_Actual'] = { data: LESSONS('Tento týden') };
+    assert.deepEqual(await api.fetchTimetable('Class', 'X4', 'actual', WEEK), LESSONS('Minulý týden'));
     await settle();
     assert.equal(reads.length, 1);
 });
 
 test('souběžné dotazy na prošlou kopii spustí jednu obnovu', async () => {
     const api = await import('../public/js/api.js');
-    api.clearSessionCache();
-    localStorage.setItem(TT_KEY, entry(LESSONS('Stará'), { age: 20 * 60e3 }));
-    docs['timetables/Class_C2A_Actual'] = { data: LESSONS('Čerstvá') };
-    await Promise.all([api.fetchTimetable('Class', 'C2A', 'actual', WEEK), api.fetchTimetable('Class', 'C2A', 'actual', WEEK)]);
+    localStorage.setItem(ttKey('X5'), entry(LESSONS('Stará'), { age: 20 * 60e3 }));
+    docs['timetables/Class_X5_Actual'] = { data: LESSONS('Čerstvá') };
+    await Promise.all([api.fetchTimetable('Class', 'X5', 'actual', WEEK), api.fetchTimetable('Class', 'X5', 'actual', WEEK)]);
     await settle();
     assert.equal(reads.length, 1, 'jedno čtení, ne dvě');
 });
 
 test('bez uložené kopie se čte Firestore a výsledek se uloží s týdnem', async () => {
     const api = await import('../public/js/api.js');
-    api.clearSessionCache();
-    docs['timetables/Class_C2A_Actual'] = { data: LESSONS('Z Firestore') };
-    assert.deepEqual(await api.fetchTimetable('Class', 'C2A', 'actual', WEEK), LESSONS('Z Firestore'));
-    const saved = JSON.parse(localStorage.getItem(TT_KEY));
+    docs['timetables/Class_X6_Actual'] = { data: LESSONS('Z Firestore') };
+    assert.deepEqual(await api.fetchTimetable('Class', 'X6', 'actual', WEEK), LESSONS('Z Firestore'));
+    const saved = JSON.parse(localStorage.getItem(ttKey('X6')));
     assert.equal(saved.week, WEEK);
 });
 
 test('předčtení (quiet) nehlásí chybu: chybějící rozvrh vyhodí, ale bez zápisu do konzole', async () => {
     const api = await import('../public/js/api.js');
-    api.clearSessionCache();
     await assert.rejects(api.fetchTimetable('Class', 'NEEXISTUJE', 'actual', WEEK, { quiet: true }), /zatím není k dispozici/);
 });
 
@@ -177,4 +170,26 @@ test('stav serveru: neúspěch se nepamatuje a clearSessionCache paměť smaže'
     await api.fetchBackendStatus();
     assert.equal(statusCalls, 3, 'po clearSessionCache jde nový dotaz');
     statusAnswer = () => new Response(JSON.stringify({ isHealthy: true, dataAgeMin: 3 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+});
+
+test('po clearSessionCache (ruční obnovení) se čte síť, ne uložená kopie v TTL', async () => {
+    const api = await import('../public/js/api.js');
+    api.clearSessionCache();
+    localStorage.setItem(ttKey('X8'), entry(LESSONS('Uložená'), { age: 60e3 }));
+    docs['timetables/Class_X8_Actual'] = { data: LESSONS('Čerstvá') };
+    // Kopie je v TTL, ale po vymazání se čte síť (ruční obnovení musí přinést čerstvá data)
+    assert.deepEqual(await api.fetchTimetable('Class', 'X8', 'actual', WEEK), LESSONS('Čerstvá'));
+    assert.equal(reads.length, 1, 'jedno čtení ze sítě');
+    // čerstvá odpověď platí až do dalšího vymazání
+    assert.deepEqual(await api.fetchTimetable('Class', 'X8', 'actual', WEEK), LESSONS('Čerstvá'));
+    assert.equal(reads.length, 1);
+});
+
+test('po clearSessionCache a výpadku sítě zůstane uložená kopie jako záchrana', async () => {
+    const api = await import('../public/js/api.js');
+    api.clearSessionCache();
+    localStorage.setItem(ttKey('X9'), entry(LESSONS('Záchranná'), { age: 60e3 }));
+    api.clearSessionCache();
+    // Dokument bez dat: čtení selže (chybí v docs), uložená kopie se vrátí
+    assert.deepEqual(await api.fetchTimetable('Class', 'X9', 'actual', WEEK, { quiet: true }), LESSONS('Záchranná'));
 });

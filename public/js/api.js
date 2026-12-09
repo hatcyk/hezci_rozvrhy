@@ -131,6 +131,13 @@ export async function fetchDefinitions() {
 
 /* Obnova rozvrhu na pozadí (B3): jedna běžící obnova na uložený klíč. */
 const timetableRefresh = new Map(); // persistKey -> Promise
+/*
+ * Po clearSessionCache() (ruční obnovení, návrat ze offline, auto-obnova) se
+ * čte síť, ne uložená kopie: generace se zvýší a klíč, jehož čerstvá odpověď
+ * patří starší generaci, se znovu načte ze sítě (s uloženou kopií jako záchranou).
+ */
+let cacheGeneration = 0;
+const networkGeneration = new Map(); // persistKey -> generace poslední čerstvé odpovědi ze sítě
 
 /**
  * Čerstvá kopie se liší od uložené: timetable.js překreslí rozvrh, pokud je
@@ -145,9 +152,11 @@ function refreshTimetableInBackground({ type, id, scheduleType, week, sessionKey
     if (timetableRefresh.has(persistKey)) return;
     const job = (async () => {
         if (signInGate) await signInGate;
+        const generation = cacheGeneration;
         const data = await fetchTimetableFromFirebase(type, id, scheduleType);
         sessionCache.timetables.set(sessionKey, data);
         setCache(persistKey, data, TTL.TIMETABLE, week);
+        networkGeneration.set(persistKey, generation);
         if (isOffline() && navigator.onLine) setOfflineMode(false);
         if (JSON.stringify(data) !== JSON.stringify(previous)) announceFreshTimetable({ type, id, scheduleType });
     })()
@@ -185,7 +194,9 @@ export async function fetchTimetable(type, id, scheduleType, date = null, { earl
     }
 
     // Uložená kopie: čtení z paměti prohlížeče nepotřebuje síť ani přihlášení
-    const saved = getCacheEntry(persistKey);
+    // (po clearSessionCache ne: viz cacheGeneration)
+    const mustRefetch = (networkGeneration.get(persistKey) ?? 0) < cacheGeneration;
+    const saved = mustRefetch ? null : getCacheEntry(persistKey);
     if (saved && saved.data) {
         const fresh = Date.now() - saved.timestamp < TTL.TIMETABLE && saved.week === week;
         if (fresh) {
@@ -206,16 +217,26 @@ export async function fetchTimetable(type, id, scheduleType, date = null, { earl
     try {
         // Note: Firebase stores data by scheduleType (Actual/Permanent/Next),
         // not by date. The backend prefetches all schedule types.
+        const generation = cacheGeneration;
         const data = await fetchTimetableFromFirebase(type, id, scheduleType);
 
         sessionCache.timetables.set(sessionKey, data);
         setCache(persistKey, data, TTL.TIMETABLE, week);
+        networkGeneration.set(persistKey, generation);
 
         if (isOffline() && navigator.onLine) setOfflineMode(false);
 
         return data;
     } catch (error) {
         if (!quiet) console.error(`Failed to fetch timetable:`, error);
+
+        // Network/Firebase failure — fall back to any cached copy
+        const cached = getCacheEvenExpired(persistKey);
+        if (cached) {
+            sessionCache.timetables.set(sessionKey, cached);
+            if (!quiet) setOfflineMode(true, getCacheAge(persistKey));
+            return cached;
+        }
         throw error;
     }
 }
@@ -361,6 +382,7 @@ export function clearSessionCache() {
     sessionCache.timetables.clear();
     aggregateSession.clear();
     statusSession = null;
+    cacheGeneration++;
     console.log('Session cache cleared');
 }
 
