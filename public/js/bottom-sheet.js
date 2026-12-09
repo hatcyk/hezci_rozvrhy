@@ -60,6 +60,10 @@ function stopVisibleArea() {
     visibleArea.stop();
     visibleArea = null;
 }
+/** Počet otevřených panelů pro ostatní části (živé pozadí pauzuje pod panelem, sky.js). */
+function notifySheets() {
+    document.dispatchEvent(new CustomEvent('sheetchange', { detail: { count: openSheets.size } }));
+}
 
 const prefersReducedMotion = () =>
     window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -111,6 +115,7 @@ function cleanup(sheet, id) {
         document.body.classList.remove('sheet-open');
         stopVisibleArea();
     }
+    notifySheets();
 }
 
 /**
@@ -155,6 +160,7 @@ export function openBottomSheet(id, options = {}) {
     openSheets.add(id);
     document.body.classList.add('sheet-open');
     startVisibleArea(); // i u dalšího (vnořeného) panelu: zapíše proměnné na něj
+    notifySheets();
 
     initSheetSwipe(sheet, id);
 }

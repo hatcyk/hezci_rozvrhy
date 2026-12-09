@@ -120,6 +120,30 @@ test('skrytá karta: pásy se pozastaví, po návratu pokračují (bez smyčky v
     assert.doesNotMatch(src, /requestAnimationFrame|setInterval|setTimeout/, 'animace běží jen v CSS');
 });
 
+test('otevřený panel nebo klávesnice pozastaví pásy; zavření a zavřená klávesnice je pustí', async () => {
+    const { initSky } = await import('../public/js/sky.js');
+    const sync = initSky();
+    document.hidden = false;
+    rootAttrs.delete('data-keyboard');
+    sync();
+    assert.equal(skyEl.hasAttribute('data-paused'), false, 'nic nepřekáží');
+
+    listeners.sheetchange.forEach(fn => fn({ detail: { count: 1 } }));
+    assert.equal(skyEl.hasAttribute('data-paused'), true, 'otevřený panel');
+    listeners.sheetchange.forEach(fn => fn({ detail: { count: 2 } }));
+    listeners.sheetchange.forEach(fn => fn({ detail: { count: 1 } }));
+    assert.equal(skyEl.hasAttribute('data-paused'), true, 'vnořený panel: zůstává stát, dokud je otevřený aspoň jeden');
+    listeners.sheetchange.forEach(fn => fn({ detail: { count: 0 } }));
+    assert.equal(skyEl.hasAttribute('data-paused'), false, 'po zavření pokračuje');
+
+    rootAttrs.set('data-keyboard', '');
+    sync();
+    assert.equal(skyEl.hasAttribute('data-paused'), true, 'otevřená klávesnice');
+    rootAttrs.delete('data-keyboard');
+    sync();
+    assert.equal(skyEl.hasAttribute('data-paused'), false, 'zavřená klávesnice');
+});
+
 /* ── HTML ───────────────────────────────────────────────────────────────── */
 
 test('Nastavení → Vzhled: přepínač „Animované pozadí“ (role switch, bez pevného stavu, popis)', () => {

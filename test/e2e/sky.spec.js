@@ -133,6 +133,25 @@ test.describe('Živé pozadí', () => {
     await expect.poll(states).toEqual(['running']);
   });
 
+  test('otevřený panel pozastaví pásy; po zavření pokračují ze stejného místa (bez skoku na začátek)', async ({ page, app }) => {
+    await app.open('/');
+    await app.timetableReady();
+    const states = async () => [...new Set((await bandAnimations(page)).map(a => a.state))];
+    const times = () => page.evaluate(() => document.getAnimations()
+      .filter(a => /^g-band-[abc]$/.test(a.animationName || '')).map(a => a.currentTime));
+    await expect.poll(states).toEqual(['running']);
+    await openSettings(page);
+    await expect.poll(states).toEqual(['paused']);
+    const whileOpen = await times();
+    await page.waitForTimeout(400);
+    expect(await times(), 'pod panelem se čas nemění').toEqual(whileOpen);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#settingsModal')).not.toHaveAttribute('open', '');
+    await expect.poll(states).toEqual(['running']);
+    const after = await times();
+    after.forEach((t, i) => expect(t, `pás ${i} pokračuje, nevrací se na začátek`).toBeGreaterThanOrEqual(whileOpen[i]));
+  });
+
   test('omezený pohyb: pásy stojí, přepínač zablokovaný s vysvětlením; po vypnutí omezení jde zapnout', async ({ page, app }) => {
     await app.open('/', { reducedMotion: 'reduce' });
     await app.timetableReady();
