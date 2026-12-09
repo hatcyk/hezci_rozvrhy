@@ -150,6 +150,47 @@ test.describe('Volné učebny: načítání a snímky', () => {
   });
 });
 
+test.describe('Volné učebny: start aplikace', () => {
+  const CACHE = (app, id) => JSON.stringify({ data: app.school.docs[`aggregates/${id}`], timestamp: Date.parse('2026-11-04T07:00:00+01:00'), ttl: 600000 });
+
+  test('zaseknuté přihlášení: uložená kopie je vidět do 2 s', async ({ page, app }) => {
+    await app.open('/?view=rooms', {
+      requireSignIn: true,
+      slow: { signIn: 'hang' },
+      storage: { bakalari_cache_aggregate_freeRooms_Actual: CACHE(app, 'freeRooms_Actual'), bakalari_cache_aggregate_freeRooms_Next: CACHE(app, 'freeRooms_Next') },
+    });
+    await expect(page.locator('#roomsResult .room-link').first()).toBeVisible({ timeout: 2_000 });
+  });
+
+  test('zaseknuté přihlášení bez kopie: do 11 s chybový stav se Zkusit znovu, ne prázdno a ne skeleton', async ({ page, app }) => {
+    await app.open('/?view=rooms', { requireSignIn: true, slow: { signIn: 'hang' } });
+    await expect(page.locator('#roomsResult [data-rooms-retry]')).toBeVisible({ timeout: 11_000 });
+    await expect(page.locator('#roomsResult .g-skel')).toHaveCount(0);
+    await expect(page.locator('#roomsResult')).not.toBeEmpty();
+  });
+
+  test('zaseknutý /api/status nebrzdí dlaždice', async ({ page, app }) => {
+    await page.route('**/api/status', () => {}); // odpověď nikdy nepřijde
+    await app.open('/?view=rooms');
+    await expect(page.locator('#roomsResult .room-link').first()).toBeVisible({ timeout: 2_000 });
+  });
+
+  test('klik na Volné učebny během startu (pomalé definice) přepne pohled bez znovunačtení a zůstane tam', async ({ page, app }) => {
+    await app.open('/', { slow: { 'definitions/current': 3000 } });
+    await page.waitForTimeout(1_500); // router se připojuje během startu, než se čeká na definice
+    await page.evaluate(() => { window.__marker = 'stay'; });
+    await page.click('#viewNav a[data-view="rooms"]');
+    await expect(page.locator('html')).toHaveAttribute('data-view', 'rooms');
+    await expect(page.locator('#roomsResult .room-link').first()).toBeVisible();
+    expect(await page.evaluate(() => window.__marker)).toBe('stay');
+    await page.waitForTimeout(4_000); // start dokončí (definice přišly)
+    await expect(page.locator('html')).toHaveAttribute('data-view', 'rooms');
+    await expect(page.locator('#roomsView')).toBeVisible();
+    expect(await page.evaluate(() => window.__marker)).toBe('stay');
+  });
+
+});
+
 test.describe('Společné volno', () => {
   test('odkaz se 3 vybranými spočítá volné hodiny', async ({ page, app }) => {
     await app.open('/?view=common&with=Teacher:T1,Teacher:T3,Class:C2A');
