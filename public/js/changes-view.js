@@ -131,18 +131,23 @@ export async function enterChangesView(params = {}) {
     filters = { date: params.date || null, class: params.class || '', teacher: params.teacher || '' };
     const seq = ++loadSeq;
     setBusy(true);
-    const [actual, next, status] = await Promise.all([
+    const [actual, next] = await Promise.all([
         fetchAggregate('changes_Actual').catch(() => null),
         fetchAggregate('changes_Next').catch(() => null),
-        fetchBackendStatus(),
     ]);
     if (seq !== loadSeq) return; // a newer load replaced this one
     model = {
-        actual, next, status,
+        actual, next, status: null, freshness: null,
         options: boardDayOptions({ Actual: actual && actual.data, Next: next && next.data }),
     };
     setBusy(false);
     render();
+    // Stav serveru doplní jen řádek aktuálnosti; pohled na něm nečeká (B2)
+    fetchBackendStatus().then((status) => {
+        if (seq !== loadSeq || !model) return;
+        model.status = status;
+        $('changesFreshness').textContent = model.freshness(status);
+    });
 }
 
 function fillDaySelect(select, options, date, now) {
@@ -247,7 +252,8 @@ function render() {
         $('changesQuickDays').innerHTML = '';
         $('changesQuickDays').hidden = true;
         summary.textContent = '';
-        $('changesFreshness').textContent = freshnessText({ lastSuccessAt: model.status && model.status.lastSuccessAt }, now);
+        model.freshness = (status) => freshnessText({ lastSuccessAt: status && status.lastSuccessAt }, now);
+        $('changesFreshness').textContent = model.freshness(model.status);
         list.innerHTML = `<div class="g-empty g-veil chg-empty">${icon('clock')}<strong>Přehled změn zatím není k dispozici.</strong>`
             + '<span>Vznikne po příštím stažení dat z Bakalářů – zkuste to prosím později.</span></div>';
         return;
@@ -268,12 +274,14 @@ function render() {
     const groups = groupByClass(shown);
 
     const src = option.source === 'Next' ? model.next : model.actual;
-    $('changesFreshness').textContent = freshnessText({
-        lastSuccessAt: model.status && model.status.lastSuccessAt,
+    // Řádek aktuálnosti: podle stavu serveru, až dorazí (fetchBackendStatus výše)
+    model.freshness = (status) => freshnessText({
+        lastSuccessAt: status && status.lastSuccessAt,
         generatedAt: src && src.data && src.data.generatedAt,
         fromCache: !!(src && src.fromCache),
         cacheAgeMs: src && src.cacheAgeMs,
     }, now);
+    $('changesFreshness').textContent = model.freshness(model.status);
 
     const when = onDayPhrase(date, now);
     const filtered = !!(filters.class || filters.teacher);

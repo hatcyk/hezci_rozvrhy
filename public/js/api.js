@@ -333,8 +333,13 @@ export function clearSessionCache() {
     sessionCache.definitions = null;
     sessionCache.timetables.clear();
     aggregateSession.clear();
+    statusSession = null;
     console.log('Session cache cleared');
 }
+
+/* Stav serveru (/api/status) se pamatuje 60 s; souběžné dotazy sdílejí jeden požadavek (B2). */
+const STATUS_SESSION_MS = 60 * 1000;
+let statusSession = null; // { value, at } nebo { promise } (právě probíhající dotaz)
 
 /**
  * Ask our backend how fresh the timetable data is (contract S4).
@@ -342,9 +347,29 @@ export function clearSessionCache() {
  * case, and a false outage alarm would only confuse.
  * `lastStatus` is the result of the last prefetch run; 'partial' means a part
  * of the timetables was not refreshed.
+ * The answer is kept for 60 s and concurrent callers share one request;
+ * `fresh: true` skips the memory (the periodic check in main.js).
+ * @param {{ fresh?: boolean }} [opts]
  * @returns {Promise<{ isHealthy: boolean, dataAgeMin: number|null, lastSuccessAt: string|null, lastStatus: string|null }>}
  */
-export async function fetchBackendStatus() {
+export function fetchBackendStatus({ fresh = false } = {}) {
+    if (!fresh && statusSession) {
+        if (statusSession.promise) return statusSession.promise;
+        if (Date.now() - statusSession.at < STATUS_SESSION_MS) return Promise.resolve(statusSession.value);
+    }
+    // Vlastní odkaz: odpověď staršího dotazu nesmí přepsat novější
+    const mine = {};
+    mine.promise = requestBackendStatus().then(({ value, ok }) => {
+        if (statusSession !== mine) return value;
+        statusSession = ok ? { value, at: Date.now() } : null;
+        return value;
+    });
+    statusSession = mine;
+    return mine.promise;
+}
+
+/** Jeden dotaz na /api/status; `ok` říká, zda přišla skutečná odpověď (jen ta se pamatuje). */
+async function requestBackendStatus() {
     // The start waits for this answer too: a hang counts as "unreachable"
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     try {
@@ -357,19 +382,22 @@ export async function fetchBackendStatus() {
 
         if (!response.ok) {
             console.error('⚠️ Failed to fetch backend status');
-            return { isHealthy: true, dataAgeMin: null, lastSuccessAt: null };
+            return { ok: false, value: { isHealthy: true, dataAgeMin: null, lastSuccessAt: null } };
         }
 
         return {
-            isHealthy: data.isHealthy !== false,
-            dataAgeMin: Number.isFinite(data.dataAgeMin) ? data.dataAgeMin : null,
-            lastSuccessAt: data.lastSuccessAt || null,
-            lastStatus: typeof data.lastStatus === 'string' ? data.lastStatus : null,
+            ok: true,
+            value: {
+                isHealthy: data.isHealthy !== false,
+                dataAgeMin: Number.isFinite(data.dataAgeMin) ? data.dataAgeMin : null,
+                lastSuccessAt: data.lastSuccessAt || null,
+                lastStatus: typeof data.lastStatus === 'string' ? data.lastStatus : null,
+            },
         };
     } catch (error) {
         if (controller && isTimeout(error)) controller.abort();
         console.error('⚠️ Backend status check failed:', error.message);
-        return { isHealthy: true, dataAgeMin: null, lastSuccessAt: null };
+        return { ok: false, value: { isHealthy: true, dataAgeMin: null, lastSuccessAt: null } };
     }
 }
 

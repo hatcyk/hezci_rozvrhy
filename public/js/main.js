@@ -334,7 +334,7 @@ async function init() {
         // Periodically check data freshness (every 2 minutes)
         setInterval(async () => {
             if (document.visibilityState === 'hidden') return; // no point polling a hidden tab
-            await applyBackendStatus(await fetchBackendStatus());
+            await applyBackendStatus(await fetchBackendStatus({ fresh: true }));
         }, 2 * 60 * 1000); // Check every 2 minutes
 
         // Expose state and dom to window for debugging (only in debug mode)
