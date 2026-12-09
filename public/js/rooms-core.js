@@ -73,6 +73,35 @@ export function defaultRoomSlots(now = new Date(), hours = lessonTimes.map(t => 
     };
 }
 
+/** Poslední hodina dne, kterou agregát zná (null, když den v datech není). */
+export function lastHourOfDay(agg, day) {
+    if (!agg || !agg.free) return null;
+    let last = null;
+    for (const hour of rasterHours(agg)) {
+        if (Array.isArray(agg.free[`${day}-${hour}`])) last = hour;
+    }
+    return last;
+}
+
+/**
+ * Do které hodiny učebna zůstane volná, počínaje `hour` (po sobě jdoucí hodiny
+ * stejného dne, ve kterých je v `free`). Null, když v `hour` volná není nebo
+ * slot v datech není.
+ * @returns {number|null}
+ */
+export function freeUntil(agg, day, hour, roomId) {
+    if (!agg || !agg.free) return null;
+    const id = String(roomId);
+    const freeIn = (h) => {
+        const ids = agg.free[`${day}-${h}`];
+        return Array.isArray(ids) && ids.map(String).includes(id);
+    };
+    if (!freeIn(hour)) return null;
+    let last = hour;
+    while (freeIn(last + 1)) last += 1;
+    return last;
+}
+
 /** "3. hodina (9:45–10:30)" */
 export function hourLabel(hour) {
     const t = lessonTimes.find(x => x.hour === hour);

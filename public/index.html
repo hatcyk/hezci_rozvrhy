@@ -373,20 +373,24 @@
                     <p class="view-meta" id="roomsFreshness"></p>
                 </div>
             </div>
-            <div class="rooms-top">
-                <p class="rooms-lead" id="roomsLead" role="status"></p>
+            <div class="view-controls rooms-controls">
+                <div class="view-fields rooms-fields">
+                    <label class="g-field"><span>Den</span><select id="roomsDay"></select></label>
+                    <label class="g-field"><span>Hodina</span><select id="roomsHour"></select></label>
+                </div>
                 <button type="button" class="g-chip view-now" id="roomsNow" aria-pressed="true">
                     <svg class="i" aria-hidden="true"><use href="icons.svg#clock"></use></svg>Teď
                 </button>
             </div>
-            <div class="view-controls">
-                <div class="view-fields view-fields--stack">
-                    <label class="g-field"><span>Den</span><select id="roomsDay"></select></label>
-                    <label class="g-field"><span>Hodina</span><select id="roomsHour"></select></label>
-                </div>
-            </div>
             <div class="view-note rooms-notice" id="roomsNotice" role="status" hidden></div>
+            <div class="view-note rooms-editbar" id="roomsEditBar" hidden>
+                <span>Vyberte učebny, které nechcete vidět.</span>
+                <button type="button" class="g-btn g-btn--small" id="roomsEditDone">Hotovo</button>
+            </div>
             <div class="rooms-grid" id="roomsResult"></div>
+            <div class="rooms-actions">
+                <button type="button" class="g-btn g-btn--small" id="roomsEdit" aria-pressed="false">Upravit seznam</button>
+            </div>
             <p class="view-note g-veil">
                 <svg class="i" aria-hidden="true"><use href="icons.svg#info"></use></svg>
                 <span>Učebna je volná <strong>podle rozvrhu, ne podle rezervace</strong>. Může v ní probíhat zkouška, akce nebo doučování, které v rozvrhu nejsou.</span>

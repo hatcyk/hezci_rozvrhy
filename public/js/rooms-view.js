@@ -4,13 +4,15 @@
  * free by the timetable can still be booked for something else, so the view
  * says so, and rooms that are no use (gym, lab with a key…) can be hidden.
  *
- * Loading: the saved copy shows first, the fresh data follow under one time
- * limit, and a failure says why and offers „Zkusit znovu“. The status line is
- * filled in when /api/status answers, never before the board.
+ * Loading (C1): the saved copy shows first, the fresh data follow under one
+ * time limit, and a failure says why and offers „Zkusit znovu“. The status
+ * line is filled in when /api/status answers, never before the board.
+ * Look (C2): the same modules as Změny (chg-class), a tile per room with how
+ * long it stays free, and „Upravit seznam“ for hiding rooms.
  */
 
 import { fetchAggregate, fetchBackendStatus, storedAggregate } from './api.js';
-import { rasterHours, freeRoomsAt, defaultRoomSlots, hourLabel, parseHiddenRooms, toggleHiddenRoom } from './rooms-core.js';
+import { rasterHours, freeRoomsAt, defaultRoomSlots, parseHiddenRooms, toggleHiddenRoom, freeUntil, lastHourOfDay } from './rooms-core.js';
 import { dayLabel, isoDate, mondayIso, addDaysIso, freshnessText, czPlural } from './changes-core.js';
 import { timetableUrl } from './view-route.js';
 import { esc, setPressed } from './utils.js';
@@ -29,18 +31,12 @@ const WHEN_LABEL = {
     next: 'Další hodina',
     picked: 'Vybraná hodina',
 };
-/** Start of the sentence on top ("Teď volné: 3"). */
-const LEAD_LABEL = {
-    now: 'Teď volné',
-    upcoming: 'Příští hodinu volné',
-    nextDay: 'Příští školní den volné',
-    picked: 'Volné',
-};
 
 let model = null; // { Actual, Next, failure }: agregáty (nebo null) a důvod, proč se něco nenačetlo
 let status = null; // /api/status, doplní se až dorazí
 let pick = null; // { week, day, hour } chosen by the user, null = by the clock
 let pendingParams = null; // parametry z adresy, dokud nedorazí data
+let editing = false; // režim „Upravit seznam“
 let lastPrimary = null; // slot nahoře, podle něj se píše řádek aktuálnosti
 let wired = false;
 let loadSeq = 0;
@@ -64,7 +60,7 @@ function usableStored(id) {
 
 const hasData = (m) => !!(m && ((m.Actual && m.Actual.data) || (m.Next && m.Next.data)));
 
-/** Krátký důvod pro uživatele. */
+/** Krátký důvod pro uživatele (a stavy, které se opravdu liší). */
 function reasonOf(error) {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'bez připojení';
     if (error && error.code === 'permission-denied') return 'přístup odepřen (permission-denied)';
@@ -134,6 +130,8 @@ function wire() {
     $('roomsNow').addEventListener('click', () => { pick = null; render(); });
     $('roomsResult').addEventListener('click', onRoomAction);
     $('roomsHiddenList').addEventListener('click', onRoomAction);
+    $('roomsEdit').addEventListener('click', () => { editing = !editing; render(); });
+    $('roomsEditDone').addEventListener('click', () => { editing = false; render(); $('roomsEdit').focus(); });
     // „Zkusit znovu“ v chybovém stavu i v hlášce nad seznamem
     $('roomsView').addEventListener('click', (e) => {
         if (!e.target.closest('[data-rooms-retry]')) return;
@@ -147,13 +145,18 @@ function onRoomAction(e) {
     const hide = e.target.closest('button[data-room]');
     if (hide) {
         const id = hide.dataset.room;
-        const list = toggleHiddenRoom(readHidden(), id);
-        writeHidden(list);
-        const nowHidden = list.includes(id);
+        const fromList = !!hide.closest('#roomsHiddenList');
+        const at = [...$('roomsResult').querySelectorAll('button.room-hide')].indexOf(hide);
+        writeHidden(toggleHiddenRoom(readHidden(), id));
         render();
-        // Keep the keyboard focus somewhere sensible after the row disappears
-        const target = nowHidden ? $('roomsHiddenSummary') : $('roomsResult').querySelector(`button[data-room="${CSS.escape(id)}"]`);
-        if (target) target.focus();
+        // Fokus zůstane u klávesnice: další přepínač v seznamu, jinak souhrn skrytých
+        if (fromList) {
+            const box = $('roomsHiddenBox');
+            (box.hidden ? $('roomsEdit') : $('roomsHiddenSummary')).focus();
+        } else {
+            const remaining = $('roomsResult').querySelectorAll('button.room-hide');
+            (remaining[Math.min(at, remaining.length - 1)] || $('roomsEditDone')).focus();
+        }
         return;
     }
     const link = e.target.closest('a[data-room]');
@@ -237,6 +240,7 @@ async function load({ fresh = false } = {}) {
 /** Show the view. Params from the URL: date (YYYY-MM-DD) and hour. */
 export async function enterRoomsView(params = {}) {
     wire();
+    editing = false;
     pick = null;
     pendingParams = params;
     await load({ fresh: false });
@@ -244,21 +248,48 @@ export async function enterRoomsView(params = {}) {
 
 function skeletonHtml() {
     const tiles = '<div class="g-skel rooms-skel-tile"></div>'.repeat(4);
-    return `<div class="rooms-slot g-veil g-mod" aria-hidden="true"><div class="g-skel rooms-skel-head"></div><div class="rooms-skel-tiles">${tiles}</div></div>`.repeat(2);
+    const mod = `<section class="rooms-slot chg-class chg-skel g-veil g-mod" aria-hidden="true"><div class="g-skel rooms-skel-head"></div><div class="rooms-skel-tiles">${tiles}</div></section>`;
+    return mod.repeat(2);
 }
 
-/** "8:00–8:45" of a lesson */
+/** "8:50–9:35" of a lesson */
 function timeRange(hour) {
     const t = lessonTimes.find(x => x.hour === hour);
     return t ? t.label.replace('-', '–') : '';
 }
 
-/** A tile: the big room code opens the room's timetable, the eye hides it from the list. */
-function roomItem(room, slot) {
+/** "2. hodina 8:50–9:35" */
+function hourText(hour) {
+    const t = timeRange(hour);
+    return t ? `${hour}. hodina ${t}` : `${hour}. hodina`;
+}
+
+/** „volná do konce dne“ / „volná do 4. hodiny“ / „jen tuto hodinu“ */
+function untilText(agg, slot, roomId) {
+    const last = freeUntil(agg, slot.day, slot.hour, roomId);
+    if (last === null) return '';
+    const end = lastHourOfDay(agg, slot.day);
+    if (end !== null && last >= end) return 'volná do konce dne';
+    if (last === slot.hour) return 'jen tuto hodinu';
+    return `volná do ${last}. hodiny`;
+}
+
+/** Dlaždice: celá je odkaz na rozvrh učebny. */
+function roomItem(room, slot, agg) {
     const href = timetableUrl({ type: 'Room', id: room.id, schedule: slot.week.toLowerCase(), day: slot.day });
+    const until = untilText(agg, slot, room.id);
     return `<li class="room-item">
-        <a class="room-link" href="${esc(href)}" data-room="${esc(room.id)}" data-week="${esc(slot.week)}" data-day="${esc(slot.day)}">${esc(room.name)}</a>
-        <button type="button" class="room-hide" data-room="${esc(room.id)}" aria-label="Skrýt ${esc(room.name)} ze seznamu" title="Skrýt ze seznamu">${icon('eye-off')}</button>
+        <a class="room-link" href="${esc(href)}" data-room="${esc(room.id)}" data-week="${esc(slot.week)}" data-day="${esc(slot.day)}">
+            <span class="room-code">${esc(room.name)}</span>${until ? `<span class="room-until">${esc(until)}</span>` : ''}
+        </a>
+    </li>`;
+}
+
+/** Dlaždice v režimu úprav: místo odkazu tlačítko Skrýt. */
+function editItem(room) {
+    return `<li class="room-item is-editing">
+        <span class="room-code">${esc(room.name)}</span>
+        <button type="button" class="room-hide g-btn g-btn--small" data-room="${esc(room.id)}" aria-label="Skrýt ${esc(room.name)}">${icon('eye-off')}Skrýt</button>
     </li>`;
 }
 
@@ -274,11 +305,11 @@ function slotSection(slot, idx, hidden, now) {
     const id = `roomsSlot${idx}`;
     const date = dateOf(slot.week, slot.day, now);
     const dayText = date === isoDate(now) ? '' : dayLabel(date, now);
-    const head = `<h3 class="rooms-slot-title" id="${id}"><span class="rooms-when">${esc(WHEN_LABEL[slot.when] || '')}</span>`
-        + `${dayText ? ` <span class="rooms-day">${esc(dayText)}</span>` : ''}`
-        + ` <span class="rooms-hour">${esc(hourLabel(slot.hour))}</span></h3>`;
+    const parts = [`<span class="rooms-when">${esc(WHEN_LABEL[slot.when] || '')}</span>`];
+    if (dayText) parts.push(`<span class="rooms-day">${esc(dayText)}</span>`);
+    parts.push(`<span class="rooms-hour">${esc(hourText(slot.hour))}</span>`);
     const { agg, res } = slotResult(slot, hidden);
-    const empty = (title, hint) => `<div class="g-empty rooms-empty">${icon('door-open')}<strong>${esc(title)}</strong><span>${esc(hint)}</span></div>`;
+    const empty = (title, hint) => `<div class="g-empty g-veil rooms-empty">${icon('door-open')}<strong>${esc(title)}</strong><span>${esc(hint)}</span></div>`;
     let count = '';
     let body;
     if (!agg) body = empty('Pro tento týden zatím data nejsou.', 'Zkuste jiný den.');
@@ -286,33 +317,29 @@ function slotSection(slot, idx, hidden, now) {
     else if (res.rooms.length === 0) {
         body = empty(`Žádná volná učebna${res.hiddenCount ? ' (kromě skrytých)' : ''}.`, 'Zkuste jinou hodinu nebo den.');
     } else {
-        count = `<p class="rooms-count">${czPlural(res.rooms.length, ['volná učebna', 'volné učebny', 'volných učeben'])}${res.hiddenCount ? `, ${res.hiddenCount} skrytých` : ''}</p>`;
-        body = `<ul class="room-list rooms-tiles" aria-labelledby="${id}">${res.rooms.map(r => roomItem(r, slot)).join('')}</ul>`;
+        const hiddenText = res.hiddenCount ? ` · ${czPlural(res.hiddenCount, ['skrytá', 'skryté', 'skrytých'])}` : '';
+        count = `<p class="chg-count">${czPlural(res.rooms.length, ['volná', 'volné', 'volných'])}${hiddenText}</p>`;
+        const tiles = res.rooms.map(r => (editing ? editItem(r) : roomItem(r, slot, agg))).join('');
+        body = `<ul class="room-list rooms-tiles" aria-labelledby="${id}">${tiles}</ul>`;
     }
-    return `<section class="rooms-slot g-veil g-mod${idx === 1 ? ' is-primary' : ''}"><div class="rooms-slot-head">${head}${count}</div>${body}</section>`;
+    const sep = ' <span class="rooms-sep" aria-hidden="true">·</span> ';
+    return `<section class="rooms-slot chg-class g-veil g-mod${idx === 1 ? ' is-primary' : ''}">`
+        + `<div class="chg-class-head"><h3 class="chg-class-title rooms-slot-title" id="${id}">${parts.join(sep)}</h3>${count}</div>${body}</section>`;
 }
 
-/** "Teď volné: 3" + "1. hodina, do 8:45" */
-function leadHtml(slot, hidden, now) {
-    if (!slot) return '';
-    const { res } = slotResult(slot, hidden);
-    if (!res || !res.known) return '';
-    const date = dateOf(slot.week, slot.day, now);
-    const t = lessonTimes.find(x => x.hour === slot.hour);
-    let when;
-    if (slot.when === 'now' && t) when = `${slot.hour}. hodina, do ${t.label.split('-')[1]}`;
-    else {
-        const day = date === isoDate(now) ? '' : `${dayLabel(date, now)}, `;
-        when = `${day}${slot.hour}. hodina ${timeRange(slot.hour)}`;
+/** Ovládání (den, hodina, Teď, Upravit seznam) jen s daty. */
+function setControls(enabled) {
+    ['roomsDay', 'roomsHour', 'roomsNow', 'roomsEdit'].forEach(id => { $(id).disabled = !enabled; });
+    if (!enabled) {
+        editing = false;
+        $('roomsEditBar').hidden = true;
+        $('roomsNotice').hidden = true;
     }
-    return `<strong class="rooms-lead-num">${esc(LEAD_LABEL[slot.when] || 'Volné')}: ${res.rooms.length}</strong> <span class="rooms-lead-when">${esc(when)}</span>`;
 }
 
 /** Chybový stav: důvod a Zkusit znovu. Data nejsou k dispozici, je to něco jiného. */
 function renderFailure(reason, now) {
-    ['roomsDay', 'roomsHour', 'roomsNow'].forEach(id => { $(id).disabled = true; });
-    $('roomsLead').innerHTML = '';
-    $('roomsNotice').hidden = true;
+    setControls(false);
     lastPrimary = null;
     $('roomsResult').innerHTML = `<div class="g-empty g-veil rooms-empty">${icon('wifi-off')}<strong>Volné učebny se nepodařilo načíst.</strong>`
         + `<span>Důvod: ${esc(reason)}.</span><button type="button" class="g-btn g-btn--small" data-rooms-retry>${icon('refresh-cw')}Zkusit znovu</button></div>`;
@@ -347,16 +374,14 @@ function renderBoard(now) {
     const hidden = readHidden();
     if (!hasData(model)) {
         if (model.failure) return renderFailure(model.failure, now);
-        ['roomsDay', 'roomsHour', 'roomsNow'].forEach(id => { $(id).disabled = true; });
-        $('roomsLead').innerHTML = '';
-        $('roomsNotice').hidden = true;
+        setControls(false);
         lastPrimary = null;
         $('roomsResult').innerHTML = `<div class="g-empty g-veil rooms-empty">${icon('clock')}<strong>Přehled volných učeben zatím není k dispozici.</strong><span>Vznikne po příštím stažení dat z Bakalářů – zkuste to prosím později.</span></div>`;
         renderFreshness(now);
         renderHidden([], hidden);
         return;
     }
-    ['roomsDay', 'roomsHour', 'roomsNow'].forEach(id => { $(id).disabled = false; });
+    setControls(true);
     if (pick && !(model[pick.week] && model[pick.week].data)) pick = null;
 
     let primary;
@@ -383,11 +408,12 @@ function renderBoard(now) {
     }
     $('roomsDay').innerHTML = days.join('');
     const raster = primary ? rasterHours(model[primary.week] && model[primary.week].data) : [];
-    $('roomsHour').innerHTML = raster.map(h => `<option value="${h}"${primary && primary.hour === h ? ' selected' : ''}>${esc(hourLabel(h))}</option>`).join('');
+    $('roomsHour').innerHTML = raster.map(h => `<option value="${h}"${primary && primary.hour === h ? ' selected' : ''}>${esc(hourText(h))}</option>`).join('');
     setPressed([$('roomsNow')], () => !pick);
 
-    $('roomsLead').innerHTML = leadHtml(primary, hidden, now);
     $('roomsResult').innerHTML = slotSection(primary, 1, hidden, now) + slotSection(secondary, 2, hidden, now);
+    $('roomsEditBar').hidden = !editing;
+    setPressed([$('roomsEdit')], () => editing);
     renderFreshness(now);
 
     const notice = $('roomsNotice');

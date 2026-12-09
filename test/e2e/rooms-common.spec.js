@@ -15,20 +15,48 @@ test.describe('Volné učebny', () => {
     await expect(page.locator('#roomsView p.view-note')).toContainText('rozvrhu');
   });
 
-  test('skrytí učebny přežije obnovení stránky, fokus přejde na „Skryté učebny“', async ({ page, app }) => {
+  test('skrytí přes Upravit seznam přežije obnovení stránky, fokus zůstane v seznamu úprav', async ({ page, app }) => {
     await app.open('/?view=rooms');
     const first = page.locator('#roomsResult .room-link').first();
     const id = await first.getAttribute('data-room');
-    await page.click(`#roomsResult button[data-room="${id}"]`);
+    await page.click('#roomsEdit');
+    await expect(page.locator('#roomsEdit')).toHaveAttribute('aria-pressed', 'true');
+    await page.click(`#roomsResult button.room-hide[data-room="${id}"]`);
 
-    await expect(page.locator(`#roomsResult .room-link[data-room="${id}"]`)).toHaveCount(0);
+    await expect(page.locator(`#roomsResult [data-room="${id}"]`)).toHaveCount(0);
     await expect(page.locator('#roomsHiddenCount')).toHaveText('1');
-    await expect(page.locator('#roomsHiddenSummary')).toBeFocused();
+    await expect(page.locator('#roomsResult button.room-hide').first()).toBeFocused();
     expect(await page.evaluate(() => localStorage.getItem('hiddenRooms'))).toBe(JSON.stringify([id]));
 
     await page.reload();
     await expect(page.locator('#roomsResult .room-link').first()).toBeVisible();
     await expect(page.locator(`#roomsResult .room-link[data-room="${id}"]`)).toHaveCount(0);
+  });
+
+  test('Upravit seznam: hláška nahoře, Hotovo ukončí, mimo úpravy žádný přepínač Skrýt', async ({ page, app }) => {
+    await app.open('/?view=rooms');
+    await expect(page.locator('#roomsResult .room-hide')).toHaveCount(0);
+    await expect(page.locator('#roomsEditBar')).toBeHidden();
+    await page.click('#roomsEdit');
+    await expect(page.locator('#roomsEditBar')).toContainText('Vyberte učebny, které nechcete vidět');
+    const hide = page.locator('#roomsResult button.room-hide').first();
+    await expect(hide).toHaveAttribute('aria-label', /^Skrýt .+/);
+    await expect(hide).toHaveText(/Skrýt/);
+    await page.click('#roomsEditDone');
+    await expect(page.locator('#roomsEdit')).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('#roomsEdit')).toBeFocused();
+    await expect(page.locator('#roomsEditBar')).toBeHidden();
+    await expect(page.locator('#roomsResult .room-hide')).toHaveCount(0);
+  });
+
+  test('vzhled: nadpis slotu s hodinou a časem, počet volných vpravo, „volná do …“ na dlaždici, žádné „Teď volné“', async ({ page, app }) => {
+    await app.open('/?view=rooms');
+    await expect(page.locator('#roomsLead')).toHaveCount(0);
+    await expect(slotTitles(page).first()).toHaveText(/^Teď · 1\. hodina \d{1,2}:\d{2}–\d{1,2}:\d{2}$/);
+    await expect(page.locator('#roomsResult .chg-count').first()).toHaveText(/^\d+ (volná|volné|volných)$/);
+    await expect(page.locator('#roomsResult .room-until').first()).toHaveText(/^(volná do|jen tuto hodinu)/);
+    await expect(page.locator('#roomsResult .room-code').first()).toBeVisible();
+    await expect(page.locator('#roomsResult .room-link').first()).toHaveAttribute('data-room', /.+/);
   });
 
   test('výběr dne a hodiny se propíše do adresy, proklik otevře rozvrh učebny a Zpět vrátí pohled', async ({ page, app }) => {
@@ -41,7 +69,7 @@ test.describe('Volné učebny', () => {
     await expect(slotTitles(page).first()).toHaveText(/Vybraná hodina.*4\. hodina/s);
 
     const link = page.locator('#roomsResult .room-link').first();
-    const name = (await link.innerText()).trim();
+    const name = (await link.locator('.room-code').innerText()).trim();
     await link.click();
     await app.timetableReady(name);
     // Návrh G nemá typové záložky (typy řeší hledání): otevřený rozvrh je rozvrh učebny
@@ -57,7 +85,7 @@ test.describe('Volné učebny', () => {
   });
 });
 
-test.describe('Volné učebny: načítání', () => {
+test.describe('Volné učebny: načítání a snímky', () => {
   const CACHE = (app, id) => JSON.stringify({ data: app.school.docs[`aggregates/${id}`], timestamp: Date.parse('2026-11-04T07:00:00+01:00'), ttl: 600000 });
 
   test('bez uložené kopie a s nedoběhlým čtením: do 11 s chybový stav s Zkusit znovu, ne skeleton', async ({ page, app }) => {
@@ -103,6 +131,23 @@ test.describe('Volné učebny: načítání', () => {
     await expect(page.locator('#roomsNotice [data-rooms-retry]')).toBeVisible();
   });
 
+  // Snímky pro kontrolu vzhledu (test-results/k6-rooms-<projekt>-*.png; projekt mobil = 390×844, desktop = 1440×900)
+  test('snímek: data a režim úprav', async ({ page, app }, testInfo) => {
+    const project = testInfo.project.name;
+    await app.open('/?view=rooms');
+    await expect(page.locator('#roomsResult .room-link').first()).toBeVisible();
+    await expect(page.locator('#roomsFreshness')).not.toBeEmpty();
+    await page.screenshot({ path: `test-results/k6-rooms-${project}-data.png`, fullPage: true });
+    await page.click('#roomsEdit');
+    await expect(page.locator('#roomsEditBar')).toBeVisible();
+    await page.screenshot({ path: `test-results/k6-rooms-${project}-upravit.png`, fullPage: true });
+  });
+
+  test('snímek: chybový stav', async ({ page, app }, testInfo) => {
+    await app.open('/?view=rooms', { stalled: ['aggregates/freeRooms_Actual', 'aggregates/freeRooms_Next'] });
+    await expect(page.locator('#roomsResult [data-rooms-retry]')).toBeVisible({ timeout: 11_000 });
+    await page.screenshot({ path: `test-results/k6-rooms-${testInfo.project.name}-chyba.png`, fullPage: true });
+  });
 });
 
 test.describe('Společné volno', () => {
