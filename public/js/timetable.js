@@ -200,7 +200,8 @@ export function initTimetableFreshness() {
 
 /**
  * Load timetable
- * @param {{ early?: boolean, keepShown?: boolean }} [opts]
+ * @param {{ early?: boolean, keepShown?: boolean, network?: boolean }} [opts]
+ *   network: ruční obnovení – čekat na data ze serveru, ne na uloženou kopii;
  *   early: start of the app - the saved copy is fine until the sign-in is over;
  *   keepShown: refresh of the timetable already on screen - it stays there
  *   (no skeleton, no empty grid) and is re-rendered only when the data changed.
@@ -208,7 +209,7 @@ export function initTimetableFreshness() {
  * Přepnutí na rozvrh z paměti: starý rozvrh zůstane na místě (ztlumený, aria-busy)
  * a zástupné bloky se ukážou až po SKELETON_DELAY_MS, pokud data nedorazí.
  */
-export async function loadTimetable({ early = false, keepShown = false } = {}) {
+export async function loadTimetable({ early = false, keepShown = false, network = false } = {}) {
     if (!dom.errorDiv || !dom.timetableGrid) {
         console.error('Required DOM elements not found');
         return;
@@ -252,7 +253,7 @@ export async function loadTimetable({ early = false, keepShown = false } = {}) {
         // open over a weekend does not keep serving last week's timetable.
         const dateParam = weekParam(); // Format: YYYY-MM-DD
 
-        const data = await fetchTimetable(state.selectedType, id, state.selectedScheduleType, dateParam, { early });
+        const data = await fetchTimetable(state.selectedType, id, state.selectedScheduleType, dateParam, { early, network });
         if (superseded()) return;
 
         // Filter out "empty" absent lessons (placeholders)

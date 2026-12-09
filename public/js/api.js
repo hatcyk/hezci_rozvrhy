@@ -168,7 +168,7 @@ function refreshTimetableInBackground({ type, id, scheduleType, week, sessionKey
  *   early/noWait: bez uložené kopie se nečeká na přihlášení (viz níže);
  *   quiet: předčtení – nemění stav offline režimu a nehlásí chyby (predictive prefetch)
  */
-export async function fetchTimetable(type, id, scheduleType, date = null, { early = false, noWait = false, quiet = false } = {}) {
+export async function fetchTimetable(type, id, scheduleType, date = null, { early = false, noWait = false, quiet = false, network = false } = {}) {
     const sessionKey = `${type}_${id}_${scheduleType}_${date || 'current'}`;
     const persistKey = timetableKey(type, id, scheduleType);
     const week = date || null;
@@ -188,7 +188,8 @@ export async function fetchTimetable(type, id, scheduleType, date = null, { earl
 
     // Uložená kopie téhož týdne se ukáže hned, bez čekání na síť či přihlášení, a čerstvá
     // se načte na pozadí. Session cache (plní se až z odpovědi Firestore) brání dalším čtením v relaci.
-    const saved = getCacheEntry(persistKey);
+    // network: ruční obnovení – čeká se na Firestore (uložená kopie jen jako záloha při chybě)
+    const saved = network ? null : getCacheEntry(persistKey);
     if (saved && saved.data && saved.week === week) {
         refreshTimetableInBackground({ type, id, scheduleType, week, sessionKey, persistKey, previous: saved.data });
         return saved.data;

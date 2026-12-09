@@ -202,3 +202,15 @@ test('po clearSessionCache se kopie vrátí hned a obnova na pozadí proběhne z
     await settle();
     assert.equal(reads.length, 2);
 });
+
+test('ruční obnovení (network): čeká na Firestore, ne na uloženou kopii; při chybě kopie jako záloha', async () => {
+    const api = await import('../public/js/api.js');
+    localStorage.setItem(ttKey('X10'), entry(LESSONS('Uložená'), { age: 60e3 }));
+    docs['timetables/Class_X10_Actual'] = { data: LESSONS('Ze serveru') };
+    assert.deepEqual(await api.fetchTimetable('Class', 'X10', 'actual', WEEK, { network: true }), LESSONS('Ze serveru'));
+    assert.equal(reads.length, 1);
+    api.clearSessionCache();
+    delete docs['timetables/Class_X10_Actual'];
+    localStorage.setItem(ttKey('X10'), entry(LESSONS('Uložená'), { age: 60e3 }));
+    assert.deepEqual(await api.fetchTimetable('Class', 'X10', 'actual', WEEK, { network: true }), LESSONS('Uložená'));
+});
