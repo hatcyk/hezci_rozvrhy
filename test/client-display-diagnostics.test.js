@@ -9,13 +9,12 @@ const assert = require('node:assert/strict');
 const mod = () => import('../public/js/display-diagnostics.js');
 
 function fakeEnv({ keyboard = false, standalone = true, vv = true } = {}) {
-    const rootStyle = new Map([['--vv-h', keyboard ? '471px' : '874px']]);
+    const rootStyle = new Map([['--vv-h', keyboard ? '471px' : '874px']]); // proměnná je na otevřeném panelu
     const root = {
         clientHeight: 812,
         hasAttribute: (name) => name === 'data-keyboard' && keyboard,
-        style: { getPropertyValue: (name) => rootStyle.get(name) ?? '' },
     };
-    const panel = { id: 'settingsModal', getBoundingClientRect: () => ({ top: 400.4, bottom: 874 }) };
+    const panel = { id: 'settingsModal', style: { getPropertyValue: (name) => rootStyle.get(name) ?? '' }, getBoundingClientRect: () => ({ top: 400.4, bottom: 874 }) };
     const win = {
         innerHeight: 874,
         devicePixelRatio: 3,

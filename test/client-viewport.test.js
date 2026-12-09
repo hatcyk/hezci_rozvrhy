@@ -46,65 +46,133 @@ test('visibleArea: keyboard closed, keyboard open, panned by iOS, pinch zoom, no
     assert.equal(visibleArea({ innerHeight: 874, clientHeight: 812, vvHeight: undefined, vvTop: 0, scale: 1 }), null);
 });
 
-test('watchVisibleArea: CSS variables and data-keyboard follow visualViewport resize and scroll', async () => {
+/** Atrapa okna s visualViewport a řízeným requestAnimationFrame (frame() spustí čekající zápisy). */
+function fakeWindowRaf({ innerHeight, vv }) {
+    const win = fakeWindow({ innerHeight, vv });
+    const queue = [];
+    win.requestAnimationFrame = (fn) => { queue.push(fn); return queue.length; };
+    win.frame = () => queue.splice(0).forEach((fn) => fn());
+    win.pending = () => queue.length;
+    return win;
+}
+
+/** Atrapa otevřeného panelu: počítá zápisy vlastností (každý zápis = přepočet stylů). */
+function fakeSheet() {
+    const props = new Map();
+    const sheet = { props, writes: 0, style: {
+        setProperty: (k, v) => { sheet.writes++; props.set(k, v); },
+        removeProperty: (k) => props.delete(k),
+    } };
+    return sheet;
+}
+
+test('watchVisibleArea: proměnné jdou na otevřený panel, data-keyboard na <html>', async () => {
     const { watchVisibleArea } = await mod();
     const root = fakeRoot(812);
-    const win = fakeWindow({ innerHeight: 874, vv: { height: 874, offsetTop: 0, scale: 1 } });
-    const stop = watchVisibleArea(win, root);
-    assert.equal(root.props.get('--vv-top'), '0px');
-    assert.equal(root.props.get('--vv-h'), '874px');
+    const sheet = fakeSheet();
+    const win = fakeWindowRaf({ innerHeight: 874, vv: { height: 874, offsetTop: 0, scale: 1 } });
+    const watch = watchVisibleArea(win, root, () => [sheet]);
+    assert.equal(sheet.props.get('--vv-top'), '0px');
+    assert.equal(sheet.props.get('--vv-h'), '874px');
+    assert.equal(root.props.has('--vv-h'), false, '<html> nedostane proměnné');
     assert.equal(root.attrs.has('data-keyboard'), false);
 
     win.visualViewport.height = 471;
     win.visualViewport.dispatchEvent(new Event('resize'));
-    assert.equal(root.props.get('--vv-h'), '471px');
+    win.frame();
+    assert.equal(sheet.props.get('--vv-h'), '471px');
     assert.equal(root.attrs.has('data-keyboard'), true);
 
     win.visualViewport.offsetTop = 350;
     win.visualViewport.dispatchEvent(new Event('scroll'));
-    assert.equal(root.props.get('--vv-top'), '350px');
+    win.frame();
+    assert.equal(sheet.props.get('--vv-top'), '350px', 'iOS panned the visible part');
 
     win.visualViewport.height = 874;
     win.visualViewport.offsetTop = 0;
     win.visualViewport.dispatchEvent(new Event('resize'));
+    win.frame();
     assert.equal(root.attrs.has('data-keyboard'), false);
-    assert.equal(root.props.get('--vv-h'), '874px');
 
     win.visualViewport.scale = 2;
     win.visualViewport.dispatchEvent(new Event('resize'));
-    assert.equal(root.props.has('--vv-h'), false, 'pinch zoom drops the variables (CSS falls back to the layout)');
-
-    stop();
-    win.visualViewport.scale = 1;
-    win.visualViewport.height = 400;
-    win.visualViewport.dispatchEvent(new Event('resize'));
-    assert.equal(root.attrs.has('data-keyboard'), false, 'stopped');
-    assert.equal(typeof watchVisibleArea({ innerHeight: 800 }, fakeRoot(800)), 'function', 'no visualViewport: no-op');
+    win.frame();
+    assert.equal(sheet.props.has('--vv-h'), false, 'pinch zoom drops the variables (CSS falls back to the layout)');
+    watch.stop();
 });
 
-test('watchVisibleArea: keyboard closed while only the window changed: the flag and the shortened height go', async () => {
+test('watchVisibleArea: události v jednom snímku = jeden zápis, stejné hodnoty = žádný', async () => {
+    const { watchVisibleArea } = await mod();
+    const sheet = fakeSheet();
+    const win = fakeWindowRaf({ innerHeight: 874, vv: { height: 874, offsetTop: 0, scale: 1 } });
+    const watch = watchVisibleArea(win, fakeRoot(812), () => [sheet]);
+    const start = sheet.writes;
+    for (let i = 0; i < 10; i++) {
+        win.visualViewport.height = 874 - 15 * (i + 1);
+        win.visualViewport.dispatchEvent(new Event('resize'));
+        win.visualViewport.dispatchEvent(new Event('scroll'));
+    }
+    assert.equal(win.pending(), 1, 'jeden čekající zápis pro celý snímek');
+    win.frame();
+    assert.equal(sheet.writes - start, 2, 'jeden zápis top a výšky na panel');
+    assert.equal(sheet.props.get('--vv-h'), `${874 - 150}px`, 'ukázka poslední hodnoty');
+
+    const before = sheet.writes;
+    for (let i = 0; i < 10; i++) win.visualViewport.dispatchEvent(new Event('scroll'));
+    win.frame();
+    assert.equal(sheet.writes, before, 'stejné hodnoty: žádný zápis');
+    watch.stop();
+});
+
+test('watchVisibleArea: zavření klávesnice bez události visualViewport (jen window) vrátí výšku a příznak', async () => {
     const { watchVisibleArea } = await mod();
     const root = fakeRoot(812);
-    const win = fakeWindow({ innerHeight: 874, vv: { height: 874, offsetTop: 0, scale: 1 } });
-    const stop = watchVisibleArea(win, root);
+    const sheet = fakeSheet();
+    const win = fakeWindowRaf({ innerHeight: 874, vv: { height: 874, offsetTop: 0, scale: 1 } });
+    const watch = watchVisibleArea(win, root, () => [sheet]);
     win.visualViewport.height = 471;
     win.visualViewport.dispatchEvent(new Event('resize'));
+    win.frame();
     assert.equal(root.attrs.has('data-keyboard'), true, 'keyboard open');
 
-    // klávesnice se zavře: innerHeight i visualViewport mají stejnou výšku, ale iOS pošle jen změnu okna
     win.innerHeight = 874;
     win.visualViewport.height = 874;
     win.dispatchEvent(new Event('resize'));
-    assert.equal(root.attrs.has('data-keyboard'), false, 'no visualViewport event came: the window resize must count too');
-    assert.equal(root.props.get('--vv-h'), '874px', 'the panel gets the full height back');
+    win.frame();
+    assert.equal(root.attrs.has('data-keyboard'), false, 'the window resize must count too');
+    assert.equal(sheet.props.get('--vv-h'), '874px', 'the panel gets the full height back');
+    watch.stop();
+});
 
-    // innerHeight rovná výšce visualViewport, klávesnice zavřená (klientská výška z instalované aplikace je větší)
-    win.innerHeight = 812;
-    win.visualViewport.height = 812;
+test('watchVisibleArea: refresh zapíše na panel, který přibyl; stop uklidí všechno a dál nic nezapisuje', async () => {
+    const { watchVisibleArea } = await mod();
+    const root = fakeRoot(812);
+    const first = fakeSheet();
+    const second = fakeSheet();
+    let open = [first];
+    const win = fakeWindowRaf({ innerHeight: 874, vv: { height: 471, offsetTop: 0, scale: 1 } });
+    const watch = watchVisibleArea(win, root, () => open);
+    assert.equal(first.props.get('--vv-h'), '471px');
+    open = [first, second];
+    watch.refresh();
+    assert.equal(second.props.get('--vv-h'), '471px', 'vnořený panel dostane oblast hned');
+
+    watch.stop();
+    assert.equal(first.props.has('--vv-h'), false, 'stop vyčistí panely');
+    assert.equal(second.props.has('--vv-h'), false);
+    assert.equal(root.attrs.has('data-keyboard'), false);
+    win.visualViewport.height = 300;
     win.visualViewport.dispatchEvent(new Event('resize'));
-    assert.equal(root.attrs.has('data-keyboard'), false, 'innerHeight = visualViewport height, keyboard closed');
-    assert.equal(root.props.get('--vv-h'), '812px');
-    stop();
+    win.frame();
+    assert.equal(root.attrs.has('data-keyboard'), false, 'po stop se nic nezapisuje');
+});
+
+test('watchVisibleArea: bez visualViewport nic nedělá', async () => {
+    const { watchVisibleArea } = await mod();
+    const watch = watchVisibleArea({ innerHeight: 800, addEventListener() {}, removeEventListener() {} }, fakeRoot(800), () => [fakeSheet()]);
+    assert.equal(typeof watch.stop, 'function');
+    watch.refresh();
+    watch.stop();
 });
 
 test('scroll lock: the page behind a sheet keeps its place and returns to it, nested locks count', async () => {

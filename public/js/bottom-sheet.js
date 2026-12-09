@@ -12,8 +12,8 @@
  *
  * On a phone the page behind an open sheet is locked in place, and with the
  * on-screen keyboard open the sheet keeps to the visible area above it
- * (viewport.js sets --vv-top, --vv-h and data-keyboard, sheets.css places
- * the sheet).
+ * (viewport.js watches the keyboard while a sheet is open and sets --vv-top,
+ * --vv-h on the sheet and data-keyboard on <html>; sheets.css places the sheet).
  */
 
 import { watchVisibleArea, createScrollLock } from './viewport.js';
@@ -48,9 +48,18 @@ export function watchWidthResize(win = window, body = document.body) {
 // v prohlížeči hned při načtení; testy s atrapou okna bez dokumentu se nic nepřipojí
 if (typeof window !== 'undefined' && typeof document !== 'undefined') watchWidthResize();
 
-// Visible area above the on-screen keyboard (it used to set an inline bottom from
-// innerHeight - visualViewport.height, which ignored how far iOS panned the view)
-watchVisibleArea();
+// Viditelná oblast nad klávesnicí se sleduje jen při otevřeném panelu (počítadlo otevřených panelů).
+// Dřív běžela pořád a při každé události visualViewport přepisovala proměnné na <html>.
+let visibleArea = null;
+function startVisibleArea() {
+    if (visibleArea) visibleArea.refresh();
+    else visibleArea = watchVisibleArea();
+}
+function stopVisibleArea() {
+    if (!visibleArea) return;
+    visibleArea.stop();
+    visibleArea = null;
+}
 
 const prefersReducedMotion = () =>
     window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -100,6 +109,7 @@ function cleanup(sheet, id) {
     openSheets.delete(id);
     if (openSheets.size === 0) {
         document.body.classList.remove('sheet-open');
+        stopVisibleArea();
     }
 }
 
@@ -144,6 +154,7 @@ export function openBottomSheet(id, options = {}) {
     sheet.classList.add('active');
     openSheets.add(id);
     document.body.classList.add('sheet-open');
+    startVisibleArea(); // i u dalšího (vnořeného) panelu: zapíše proměnné na něj
 
     initSheetSwipe(sheet, id);
 }

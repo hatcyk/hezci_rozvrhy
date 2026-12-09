@@ -8,11 +8,11 @@
  * behind the keyboard, slid under the status bar, or out of sight entirely
  * (photos 7805, 7807). Chrome on Android behaves the same by default.
  *
- * watchVisibleArea() keeps the visible area in CSS variables on <html>
+ * watchVisibleArea() keeps the visible area in CSS variables on the open sheets
  *   --vv-top  how far the visible area is panned from the top of the layout viewport
  *   --vv-h    its height
- * and sets data-keyboard while the keyboard is open; sheets.css and shell.css
- * use them. createScrollLock() keeps the page behind an open sheet in place.
+ * and sets data-keyboard on <html> while the keyboard is open; sheets.css and shell.css
+ * use them. It runs only while a sheet is open (bottom-sheet.js). createScrollLock() keeps the page behind an open sheet in place.
  */
 
 /** A visual viewport this much shorter than the layout viewport is a keyboard, not a toolbar. */
@@ -31,38 +31,81 @@ export function visibleArea({ innerHeight, clientHeight = 0, vvHeight, vvTop = 0
     return { top: Math.max(0, vvTop || 0), height: vvHeight, keyboard: layout - vvHeight > KEYBOARD_MIN_PX };
 }
 
+/** Otevřené panely (dialog.g-sheet[open]): na ně se zapisují --vv-top a --vv-h, ne na <html>. */
+const openSheetEls = () => (typeof document !== 'undefined' ? [...document.querySelectorAll('dialog.g-sheet[open]')] : []);
+
 /**
- * Follow visualViewport resize and scroll, and window resize too: when the keyboard
- * closes, iOS may change innerHeight without a visualViewport event, and the flag
- * and the shortened height would stay.
+ * Sleduje visualViewport (resize, scroll) a window (resize: když se klávesnice zavře, iOS nemusí poslat
+ * událost visualViewport, a příznak i zkrácená výška by zůstaly).
+ *  - --vv-top a --vv-h se zapisují na otevřené panely; CSS je čte na samotném dialogu (sheets.css).
+ *    Dědičná vlastnost na <html> by přepočítala styly celého dokumentu při každém snímku klávesnice.
+ *  - data-keyboard se přepíná na <html> (shell.css schovává lištu a lupu).
+ *  - Zápis je nejvýš jednou za snímek (requestAnimationFrame) a jen když se hodnota změnila.
+ * Volá se jen při otevřeném panelu (bottom-sheet.js startVisibleArea / stopVisibleArea).
  * @param {Window} [win]
  * @param {HTMLElement} [root] - default document.documentElement
- * @returns {() => void} stop
+ * @param {() => Element[]} [sheetsOf] - otevřené panely
+ * @returns {{ refresh: () => void, stop: () => void }} refresh zapíše hned (nový panel), stop vše uklidí
  */
-export function watchVisibleArea(win = globalThis.window, root = null) {
+export function watchVisibleArea(win = globalThis.window, root = null, sheetsOf = openSheetEls) {
     const vv = win && win.visualViewport;
-    if (!vv) return () => {};
+    if (!vv) return { refresh() {}, stop() {} };
     root = root || document.documentElement;
-    const apply = () => {
+    let queued = false;
+    let stopped = false;
+    let last = null;                 // poslední zapsané hodnoty: top, height, keyboard
+    const touched = new Set();       // panely, na které jsme něco zapsali
+
+    const clear = (el) => {
+        el.style.removeProperty('--vv-top');
+        el.style.removeProperty('--vv-h');
+        touched.delete(el);
+    };
+    const write = () => {
+        queued = false;
+        if (stopped) return;
         const area = visibleArea({ innerHeight: win.innerHeight, clientHeight: root.clientHeight, vvHeight: vv.height, vvTop: vv.offsetTop, scale: vv.scale });
-        if (area) {
-            root.style.setProperty('--vv-top', `${area.top}px`);
-            root.style.setProperty('--vv-h', `${area.height}px`);
-        } else {
-            root.style.removeProperty('--vv-top');
-            root.style.removeProperty('--vv-h');
+        const top = area ? Math.round(area.top) : null;
+        const height = area ? Math.round(area.height) : null;
+        const keyboard = !!(area && area.keyboard);
+        const sheets = sheetsOf();
+        for (const el of [...touched]) if (!sheets.includes(el)) clear(el);
+        if (last && last.top === top && last.height === height && last.keyboard === keyboard) return;
+        last = { top, height, keyboard };
+        for (const el of sheets) {
+            if (area) {
+                el.style.setProperty('--vv-top', `${top}px`);
+                el.style.setProperty('--vv-h', `${height}px`);
+                touched.add(el);
+            } else {
+                clear(el);
+            }
         }
-        if (area && area.keyboard) root.setAttribute('data-keyboard', '');
+        if (keyboard) root.setAttribute('data-keyboard', '');
         else root.removeAttribute('data-keyboard');
     };
-    vv.addEventListener('resize', apply);
-    vv.addEventListener('scroll', apply);
-    win.addEventListener('resize', apply);
-    apply();
-    return () => {
-        vv.removeEventListener('resize', apply);
-        vv.removeEventListener('scroll', apply);
-        win.removeEventListener('resize', apply);
+    const schedule = () => {
+        if (queued || stopped) return;
+        if (typeof win.requestAnimationFrame !== 'function') { write(); return; }
+        queued = true;
+        win.requestAnimationFrame(write);
+    };
+    vv.addEventListener('resize', schedule);
+    vv.addEventListener('scroll', schedule);
+    win.addEventListener('resize', schedule);
+    const refresh = () => { last = null; write(); };
+    refresh();
+    return {
+        refresh,
+        stop() {
+            if (stopped) return;
+            stopped = true;
+            vv.removeEventListener('resize', schedule);
+            vv.removeEventListener('scroll', schedule);
+            win.removeEventListener('resize', schedule);
+            for (const el of [...touched]) clear(el);
+            root.removeAttribute('data-keyboard');
+        },
     };
 }
 
