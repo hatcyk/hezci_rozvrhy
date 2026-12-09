@@ -147,3 +147,24 @@ test('načtení ze serveru se zastaralé: změna během dotazu (i už odeslaná)
     sync.set([], [{ type: 'Class', id: 'A' }]);
     assert.equal(sync.version(), afterSet + 1, 'každé set() verzi zvýší');
 });
+
+test('visící odeslání má časový limit: po něm se stav vrátí na potvrzený seznam a chyba se ohlásí', async () => {
+    const { createFavoriteSync } = await import('../public/js/favorites-sync.js');
+    const applied = [];
+    const errors = [];
+    const sync = createFavoriteSync({
+        send: () => new Promise(() => {}), // POST nikdy neodpoví
+        apply: (list) => applied.push(list),
+        onFail: (error) => errors.push(error),
+        sendLimit: 20,
+    });
+    const confirmed = [{ type: 'Class', id: 'K' }];
+    const changed = [{ type: 'Class', id: 'A' }];
+    sync.set(changed, confirmed);
+    assert.deepEqual(applied, [changed], 'změna se projeví hned');
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(sync.idle(), true, 'visící požadavek už nedrží frontu');
+    assert.equal(errors.length, 1, 'chyba se ohlásí jednou');
+    assert.equal(errors[0].code, 'timeout');
+    assert.deepEqual(applied.at(-1), confirmed, 'stav se vrátí na poslední potvrzený seznam');
+});
