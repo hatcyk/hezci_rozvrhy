@@ -5,6 +5,7 @@
 import { fetchDefinitionsFromFirebase, fetchTimetableFromFirebase, fetchAggregateFromFirebase, watchAggregateFromFirebase, authenticateWithFirebase, getIdToken, getCurrentUserId, withTimeout, isTimeout, STEP_LIMITS } from './firebase-client.js';
 import { setCache, getCacheEvenExpired, getCacheEntry, getCacheAge, TTL } from './cache.js';
 import { setOfflineMode, isOffline } from './offline.js';
+import { weekKeyOf } from './utils.js';
 
 /**
  * Call a per-user API endpoint with `Authorization: Bearer <Firebase ID token>`
@@ -140,6 +141,13 @@ function announceFreshTimetable(detail) {
     if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('timetablefresh', { detail }));
 }
 
+/** Týden uložené kopie: pole `week`, a když chybí (kopie před jeho zavedením), den uložení. */
+function savedWeekOf(saved) {
+    if (saved.week) return saved.week;
+    if (!Number.isFinite(saved.timestamp)) return null;
+    return weekKeyOf(new Date(saved.timestamp));
+}
+
 /** Načte čerstvý rozvrh na pozadí; při změně oznámí `timetablefresh`. Chyba je tichá (zůstane uložená kopie). */
 function refreshTimetableInBackground({ type, id, scheduleType, week, sessionKey, persistKey, previous }) {
     if (timetableRefresh.has(persistKey)) return;
@@ -189,8 +197,9 @@ export async function fetchTimetable(type, id, scheduleType, date = null, { earl
     // Uložená kopie téhož týdne se ukáže hned, bez čekání na síť či přihlášení, a čerstvá
     // se načte na pozadí. Session cache (plní se až z odpovědi Firestore) brání dalším čtením v relaci.
     // network: ruční obnovení – čeká se na Firestore (uložená kopie jen jako záloha při chybě)
+    // Kopie uložené před zavedením pole week nemá týden: odvodí se z jejího data uložení
     const saved = network ? null : getCacheEntry(persistKey);
-    if (saved && saved.data && saved.week === week) {
+    if (saved && saved.data && savedWeekOf(saved) === (week || weekKeyOf(new Date()))) {
         refreshTimetableInBackground({ type, id, scheduleType, week, sessionKey, persistKey, previous: saved.data });
         return saved.data;
     }

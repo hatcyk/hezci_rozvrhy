@@ -89,6 +89,18 @@ test.describe('Časové limity kroků startu', () => {
     await expect(page.locator('#timetable')).toContainText('Z99');
   });
 
+  test('přihlášení se zasekne, uložená kopie bez pole week z dneška: rozvrh je hned, bez čekání na přihlášení', async ({ page, app }) => {
+    // kopie uložená před zavedením pole week: týden se odvodí z jejího data uložení (pondělí 2. 11. → 1. 11.)
+    const weekless = {
+      bakalari_cache_definitions: saved(school.docs['definitions/current']),
+      bakalari_cache_timetable_Class_C2A_actual: JSON.stringify({ data: OLD_COPY, timestamp: SAVED_AT, ttl: 1 }),
+    };
+    await page.clock.install({ time: NOW });
+    await app.open('/', { time: null, storage: weekless, slow: { signIn: 'hang' }, requireSignIn: true });
+    await expect(page.locator('#timetable')).toContainText('Z99');
+    await expect(page.locator('#valueDropdownLabel')).toHaveText('2.A');
+  });
+
   test('čtení rozvrhu z Firestore se zasekne, nic uloženého: po limitu hláška se „Zkusit znovu“', async ({ page, app }) => {
     await page.clock.install({ time: NOW });
     await app.open('/', { time: null, slow: { 'timetables/Class_C2A_Actual': 'hang' } });
