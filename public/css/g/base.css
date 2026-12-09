@@ -179,6 +179,10 @@
     box-shadow: inset 0 1px 0 var(--hi), var(--shadow-float);
   }
   .g-glass-strong { background: var(--glass-strong); }
+  /* na telefonu lehčí rozostření (tokens.css --glass-blur-phone): posouvají se pod ním pásy oblohy */
+  @media (max-width: 1079px) {
+    .g-glass { -webkit-backdrop-filter: var(--glass-blur-phone); backdrop-filter: var(--glass-blur-phone); }
+  }
   /* závoj: obsah (moduly, seznamy, časová osa) — bez rozostření */
   .g-veil {
     background: var(--veil);
@@ -328,6 +332,11 @@
     max-width: min(560px, calc(100vw - 24px)); max-height: min(86dvh, 820px); overflow: auto;
   }
   .g-sheet::backdrop { background: var(--backdrop); }
+  /* na telefonu panel bez rozostření: plocha --sheet-phone je skoro neprůhledná (text přes pásy ≥ 4,5 : 1);
+     omezená průhlednost dává plnou plochu stejně (--sheet-phone = --solid-strong) */
+  @media (max-width: 1079px) {
+    .g-sheet { background: var(--sheet-phone); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  }
   .g-sheet-handle { width: 40px; height: 5px; border-radius: 3px; background: var(--handle); margin: 8px auto 0; }
   .g-sheet-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px 8px; }
   .g-sheet-head h2 { font-size: var(--fs-title3); font-weight: 700; }

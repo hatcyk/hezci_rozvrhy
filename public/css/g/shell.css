@@ -89,6 +89,11 @@
     body:has(dialog.g-sheet[open]) :is(.view-nav, .search-fab), :root[data-keyboard] :is(.view-nav, .search-fab) { visibility: hidden; }
   }
 
+  /* na telefonu lehčí rozostření lišty a kulatého hledání (tokens.css --glass-blur-phone) */
+  @media (max-width: 1079px) {
+    .view-nav, .search-fab { -webkit-backdrop-filter: var(--glass-blur-phone); backdrop-filter: var(--glass-blur-phone); }
+  }
+
   /* ---------- horní lišta (mobil) ---------- */
   .topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 52px; margin-bottom: 4px; }
   :root[data-screen="day"] .topbar { margin-bottom: 12px; }
@@ -153,6 +158,10 @@
     display: grid; min-width: 240px; padding: 6px; border-radius: var(--r-card);
     background: var(--sheet); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
     border: 1px solid var(--rim); box-shadow: inset 0 1px 0 var(--hi), var(--shadow-sheet);
+  }
+  /* nabídka na telefonu bez rozostření, jako spodní panel (--sheet-phone) */
+  @media (max-width: 1079px) {
+    .menu { background: var(--sheet-phone); -webkit-backdrop-filter: none; backdrop-filter: none; }
   }
   .menu-item {
     display: flex; align-items: center; gap: 12px; min-height: var(--tap); padding: 0 14px 0 12px;
