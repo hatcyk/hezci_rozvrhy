@@ -204,27 +204,24 @@ test('timetable / definitions read without an answer and nothing saved: Czech ti
     }
 });
 
-test('while signing in: the first paint takes the saved copy at once, other reads wait for the sign-in', async () => {
+test('while signing in: a saved copy is shown at once; the refresh waits for the sign-in', async () => {
     const api = await import('../public/js/api.js');
     api.clearSessionCache();
     localStorage.setItem('bakalari_cache_timetable_Class_C2A_actual', saved([{ day: 0, hour: 1, subject: 'Uložená' }]));
     let signedIn;
     const gate = api.holdReadsUntil(new Promise((r) => { signedIn = r; }));
     reads.length = 0;
-
+    // stale-while-revalidate (B3): the saved copy is on screen at once, also for a normal read
     assert.deepEqual(await api.fetchTimetable('Class', 'C2A', 'actual', '2026-11-02', { early: true }), [{ day: 0, hour: 1, subject: 'Uložená' }]);
-    let waiting = 'pending';
-    const later = api.fetchTimetable('Class', 'C2A', 'actual', '2026-11-02').then((d) => { waiting = d; });
+    assert.deepEqual(await api.fetchTimetable('Class', 'C2A', 'actual', '2026-11-02'), [{ day: 0, hour: 1, subject: 'Uložená' }]);
     await settle();
-    assert.equal(waiting, 'pending', 'a normal read waits for the sign-in');
     assert.deepEqual(reads, [], 'Firestore is not read before the sign-in');
 
     signedIn();
     await gate;
-    await later;
-    assert.deepEqual(waiting, [{ day: 0, hour: 1, subject: 'Čerstvá' }]);
-    assert.deepEqual(reads, ['timetables/Class_C2A_Actual']);
-    // the saved copy did not end up in the session cache: the refresh after the sign-in got the fresh one
+    await settle();
+    assert.deepEqual(reads, ['timetables/Class_C2A_Actual'], 'the background refresh reads after the sign-in');
+    // the fresh copy replaces the saved one; the saved copy did not end up in the session cache
     assert.deepEqual(await api.fetchTimetable('Class', 'C2A', 'actual', '2026-11-02', { early: true }), [{ day: 0, hour: 1, subject: 'Čerstvá' }]);
 });
 

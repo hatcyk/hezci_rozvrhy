@@ -182,12 +182,30 @@ export function renderTimetable() {}
 let loadSeq = 0;
 let shownKey = ''; // type|id|týden vykresleného rozvrhu
 
+/** Zástupné bloky se ukážou, jen když rozvrh nedorazí do této doby (B3). */
+const SKELETON_DELAY_MS = 150;
+
+/**
+ * Čerstvá kopie se liší od zobrazené (api.js, obnova na pozadí): překreslit, když je
+ * rozvrh na obrazovce. Ostatní výběry se nemění (novější výběr se zpracuje sám).
+ */
+export function initTimetableFreshness() {
+    document.addEventListener('timetablefresh', (e) => {
+        const { type, id, scheduleType } = e.detail || {};
+        if (type !== state.selectedType || id !== getDropdownValue() || scheduleType !== state.selectedScheduleType) return;
+        loadTimetable({ keepShown: true });
+    });
+}
+
 /**
  * Load timetable
  * @param {{ early?: boolean, keepShown?: boolean }} [opts]
  *   early: start of the app - the saved copy is fine until the sign-in is over;
  *   keepShown: refresh of the timetable already on screen - it stays there
  *   (no skeleton, no empty grid) and is re-rendered only when the data changed.
+ *
+ * Přepnutí na rozvrh z paměti: starý rozvrh zůstane na místě (ztlumený, aria-busy)
+ * a zástupné bloky se ukážou až po SKELETON_DELAY_MS, pokud data nedorazí.
  */
 export async function loadTimetable({ early = false, keepShown = false } = {}) {
     if (!dom.errorDiv || !dom.timetableGrid) {
@@ -214,18 +232,24 @@ export async function loadTimetable({ early = false, keepShown = false } = {}) {
     const inPlace = keepShown && shownKey === key && dom.timetableGrid.childElementCount > 0;
 
     dom.errorDiv.classList.add('hidden');
+    let skeletonTimer = null;
     if (!inPlace) {
-        shownKey = '';
-        dom.timetableGrid.innerHTML = '';
-        showSkeleton();
+        // Mřížka zůstane, dokud data nedorazí; ztlumí se až po krátké prodlevě (CSS .is-loading)
+        dom.timetableGrid.classList.add('is-loading');
+        dom.timetableGrid.setAttribute('aria-busy', 'true');
         document.dispatchEvent(new CustomEvent('timetableloading'));
+        skeletonTimer = setTimeout(() => {
+            if (superseded()) return;
+            shownKey = '';
+            dom.timetableGrid.innerHTML = '';
+            showSkeleton();
+        }, SKELETON_DELAY_MS);
     }
 
     try {
         // The current Monday is only part of the session-cache key, so a tab left
         // open over a weekend does not keep serving last week's timetable.
-        const monday = getMondayOfWeek(0);
-        const dateParam = monday.toISOString().split('T')[0]; // Format: YYYY-MM-DD
+        const dateParam = getMondayOfWeek(0).toISOString().split('T')[0]; // Format: YYYY-MM-DD
 
         const data = await fetchTimetable(state.selectedType, id, state.selectedScheduleType, dateParam, { early });
         if (superseded()) return;
@@ -265,7 +289,12 @@ export async function loadTimetable({ early = false, keepShown = false } = {}) {
         dom.errorDiv.classList.remove('hidden');
         document.dispatchEvent(new CustomEvent('timetableloaded', { detail: { error: e.message } }));
     } finally {
-        // Zástupné bloky patří novějšímu požadavku, dokud ten neskončí
-        if (!superseded()) hideSkeleton();
+        clearTimeout(skeletonTimer);
+        // Stav načítání patří poslednímu požadavku; ten ho vždy uklidí (i když ho přebil starší)
+        if (!superseded()) {
+            hideSkeleton();
+            dom.timetableGrid.classList.remove('is-loading');
+            dom.timetableGrid.removeAttribute('aria-busy');
+        }
     }
 }

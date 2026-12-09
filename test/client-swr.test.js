@@ -77,6 +77,80 @@ test.beforeEach(() => {
     statusCalls = 0;
 });
 
+test('platná kopie (do 10 min, stejný týden) se vrátí bez čtení z Firestore', async () => {
+    const api = await import('../public/js/api.js');
+    api.clearSessionCache();
+    localStorage.setItem(TT_KEY, entry(LESSONS('Uložená'), { age: 60e3 }));
+    docs['timetables/Class_C2A_Actual'] = { data: LESSONS('Čerstvá') };
+    assert.deepEqual(await api.fetchTimetable('Class', 'C2A', 'actual', WEEK), LESSONS('Uložená'));
+    await settle();
+    assert.deepEqual(reads, [], 'žádné čtení, kopie je čerstvá');
+    assert.deepEqual(events, []);
+});
+
+test('prošlá kopie se vrátí hned a na pozadí se načte čerstvá; změna vyvolá timetablefresh', async () => {
+    const api = await import('../public/js/api.js');
+    api.clearSessionCache();
+    localStorage.setItem(TT_KEY, entry(LESSONS('Stará'), { age: 20 * 60e3 }));
+    docs['timetables/Class_C2A_Actual'] = { data: LESSONS('Čerstvá') };
+    assert.deepEqual(await api.fetchTimetable('Class', 'C2A', 'actual', WEEK), LESSONS('Stará'), 'hned, bez čekání na síť');
+    await settle();
+    assert.deepEqual(reads, ['timetables/Class_C2A_Actual'], 'na pozadí jedno čtení');
+    assert.equal(events.length, 1);
+    assert.equal(events[0].type, 'timetablefresh');
+    assert.deepEqual(events[0].detail, { type: 'Class', id: 'C2A', scheduleType: 'actual' });
+    // Čerstvá kopie je teď uložená a v session cache: další čtení nejde na síť
+    assert.deepEqual(await api.fetchTimetable('Class', 'C2A', 'actual', WEEK), LESSONS('Čerstvá'));
+    await settle();
+    assert.equal(reads.length, 1);
+});
+
+test('prošlá kopie, jejíž data se nezměnila: žádné timetablefresh (bez smyčky)', async () => {
+    const api = await import('../public/js/api.js');
+    api.clearSessionCache();
+    localStorage.setItem(TT_KEY, entry(LESSONS('Stejná'), { age: 20 * 60e3 }));
+    docs['timetables/Class_C2A_Actual'] = { data: LESSONS('Stejná') };
+    await api.fetchTimetable('Class', 'C2A', 'actual', WEEK);
+    await settle();
+    assert.equal(reads.length, 1);
+    assert.deepEqual(events, []);
+});
+
+test('kopie z jiného týdne je prošlá, i když je v TTL', async () => {
+    const api = await import('../public/js/api.js');
+    api.clearSessionCache();
+    localStorage.setItem(TT_KEY, entry(LESSONS('Minulý týden'), { age: 60e3, week: '2026-10-26' }));
+    docs['timetables/Class_C2A_Actual'] = { data: LESSONS('Tento týden') };
+    assert.deepEqual(await api.fetchTimetable('Class', 'C2A', 'actual', WEEK), LESSONS('Minulý týden'));
+    await settle();
+    assert.equal(reads.length, 1);
+});
+
+test('souběžné dotazy na prošlou kopii spustí jednu obnovu', async () => {
+    const api = await import('../public/js/api.js');
+    api.clearSessionCache();
+    localStorage.setItem(TT_KEY, entry(LESSONS('Stará'), { age: 20 * 60e3 }));
+    docs['timetables/Class_C2A_Actual'] = { data: LESSONS('Čerstvá') };
+    await Promise.all([api.fetchTimetable('Class', 'C2A', 'actual', WEEK), api.fetchTimetable('Class', 'C2A', 'actual', WEEK)]);
+    await settle();
+    assert.equal(reads.length, 1, 'jedno čtení, ne dvě');
+});
+
+test('bez uložené kopie se čte Firestore a výsledek se uloží s týdnem', async () => {
+    const api = await import('../public/js/api.js');
+    api.clearSessionCache();
+    docs['timetables/Class_C2A_Actual'] = { data: LESSONS('Z Firestore') };
+    assert.deepEqual(await api.fetchTimetable('Class', 'C2A', 'actual', WEEK), LESSONS('Z Firestore'));
+    const saved = JSON.parse(localStorage.getItem(TT_KEY));
+    assert.equal(saved.week, WEEK);
+});
+
+test('předčtení (quiet) nehlásí chybu: chybějící rozvrh vyhodí, ale bez zápisu do konzole', async () => {
+    const api = await import('../public/js/api.js');
+    api.clearSessionCache();
+    await assert.rejects(api.fetchTimetable('Class', 'NEEXISTUJE', 'actual', WEEK, { quiet: true }), /zatím není k dispozici/);
+});
+
 test('stav serveru: souběžné dotazy sdílejí jeden požadavek a pamatuje se 60 s', async () => {
     const api = await import('../public/js/api.js');
     api.clearSessionCache();

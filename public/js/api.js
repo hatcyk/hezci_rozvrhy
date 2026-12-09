@@ -3,7 +3,7 @@
  */
 
 import { fetchDefinitionsFromFirebase, fetchTimetableFromFirebase, fetchAggregateFromFirebase, watchAggregateFromFirebase, authenticateWithFirebase, getIdToken, getCurrentUserId, withTimeout, isTimeout, STEP_LIMITS } from './firebase-client.js';
-import { setCache, getCacheEvenExpired, getCacheAge, TTL } from './cache.js';
+import { setCache, getCacheEvenExpired, getCacheEntry, getCacheAge, TTL } from './cache.js';
 import { setOfflineMode, isOffline } from './offline.js';
 
 /**
@@ -130,35 +130,75 @@ export async function fetchDefinitions() {
     }
 }
 
+/* Obnova rozvrhu na pozadí (B3): jedna běžící obnova na uložený klíč. */
+const timetableRefresh = new Map(); // persistKey -> Promise
+
 /**
- * Fetch timetable from Firebase
- * Falls back to localStorage cache when offline.
+ * Čerstvá kopie se liší od uložené: timetable.js překreslí rozvrh, pokud je
+ * na obrazovce (bez něj by prošlá kopie zůstala až do dalšího výběru).
  */
-export async function fetchTimetable(type, id, scheduleType, date = null, { early = false, noWait = false } = {}) {
+function announceFreshTimetable(detail) {
+    if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('timetablefresh', { detail }));
+}
+
+/** Načte čerstvý rozvrh na pozadí; při změně oznámí `timetablefresh`. Chyba je tichá (zůstane uložená kopie). */
+function refreshTimetableInBackground({ type, id, scheduleType, week, sessionKey, persistKey, previous }) {
+    if (timetableRefresh.has(persistKey)) return;
+    const job = (async () => {
+        if (signInGate) await signInGate;
+        const data = await fetchTimetableFromFirebase(type, id, scheduleType);
+        sessionCache.timetables.set(sessionKey, data);
+        setCache(persistKey, data, TTL.TIMETABLE, week);
+        if (isOffline() && navigator.onLine) setOfflineMode(false);
+        if (JSON.stringify(data) !== JSON.stringify(previous)) announceFreshTimetable({ type, id, scheduleType });
+    })()
+        .catch((error) => console.warn(`Background refresh of timetable failed: ${persistKey}`, error?.message || error))
+        .finally(() => timetableRefresh.delete(persistKey));
+    timetableRefresh.set(persistKey, job);
+}
+
+/**
+ * Fetch timetable from Firebase (stale-while-revalidate, B3):
+ *  - session cache → hned;
+ *  - uložená kopie platná (do TTL, stejný týden) → hned, bez Firestore;
+ *  - uložená kopie prošlá → hned, a na pozadí se načte čerstvá (timetablefresh při změně);
+ *  - jinak Firestore (po přihlášení). Offline: uložená kopie v jakémkoli stáří.
+ * @param {{ early?: boolean, noWait?: boolean, quiet?: boolean }} [opts]
+ *   early/noWait: bez uložené kopie se nečeká na přihlášení (viz níže);
+ *   quiet: předčtení – nemění stav offline režimu a nehlásí chyby (predictive prefetch)
+ */
+export async function fetchTimetable(type, id, scheduleType, date = null, { early = false, noWait = false, quiet = false } = {}) {
     const sessionKey = `${type}_${id}_${scheduleType}_${date || 'current'}`;
     const persistKey = timetableKey(type, id, scheduleType);
+    const week = date || null;
 
     // Check session cache first
-    if (sessionCache.timetables.has(sessionKey)) {
-        console.log(`Using session-cached timetable: ${sessionKey}`);
-        return sessionCache.timetables.get(sessionKey);
-    }
+    if (sessionCache.timetables.has(sessionKey)) return sessionCache.timetables.get(sessionKey);
 
     // If browser reports offline, prefer cached data immediately
     if (!navigator.onLine) {
         const cached = getCacheEvenExpired(persistKey);
         if (cached) {
-            console.log(`📴 Offline — using cached timetable: ${persistKey}`);
             sessionCache.timetables.set(sessionKey, cached);
-            setOfflineMode(true, getCacheAge(persistKey));
+            if (!quiet) setOfflineMode(true, getCacheAge(persistKey));
             return cached;
         }
     }
 
+    // Uložená kopie: čtení z paměti prohlížeče nepotřebuje síť ani přihlášení
+    const saved = getCacheEntry(persistKey);
+    if (saved && saved.data) {
+        const fresh = Date.now() - saved.timestamp < TTL.TIMETABLE && saved.week === week;
+        if (fresh) {
+            // Při přihlašování kopie do session nejde: po přihlášení se načte čerstvá
+            if (!signInGate) sessionCache.timetables.set(sessionKey, saved.data);
+            return saved.data;
+        }
+        refreshTimetableInBackground({ type, id, scheduleType, week, sessionKey, persistKey, previous: saved.data });
+        return saved.data;
+    }
+
     if (signInGate) {
-        // Not kept in the session cache: the refresh after the sign-in reads Firestore
-        const saved = early ? getCacheEvenExpired(persistKey) : null;
-        if (saved) return saved;
         // noWait: an optional extra of the first paint (next week in the overview) - not now
         if (early && noWait) throw new Error('Rozvrh se načte po přihlášení.');
         await signInGate;
@@ -170,25 +210,13 @@ export async function fetchTimetable(type, id, scheduleType, date = null, { earl
         const data = await fetchTimetableFromFirebase(type, id, scheduleType);
 
         sessionCache.timetables.set(sessionKey, data);
-        setCache(persistKey, data, TTL.TIMETABLE);
+        setCache(persistKey, data, TTL.TIMETABLE, week);
 
         if (isOffline() && navigator.onLine) setOfflineMode(false);
 
-        console.log(`Loaded timetable from Firebase: ${sessionKey} (${data.length} lessons)`);
-
         return data;
     } catch (error) {
-        console.error(`Failed to fetch timetable:`, error);
-
-        // Network/Firebase failure — fall back to any cached copy
-        const cached = getCacheEvenExpired(persistKey);
-        if (cached) {
-            console.warn(`⚠️ Using cached timetable (fetch failed): ${persistKey}`);
-            sessionCache.timetables.set(sessionKey, cached);
-            setOfflineMode(true, getCacheAge(persistKey));
-            return cached;
-        }
-
+        if (!quiet) console.error(`Failed to fetch timetable:`, error);
         throw error;
     }
 }
