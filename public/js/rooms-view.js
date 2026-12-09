@@ -181,6 +181,11 @@ async function loadOne(id, fresh) {
         if (value && !isWellFormed(value.data)) {
             throw Object.assign(new Error(`${id}: poškozená data`), { code: 'invalid' });
         }
+        // Při chybě čtení fetchAggregate vrátí uloženou kopii bez výjimky: když je online, je to selhání (kopie s poznámkou)
+        if (value && value.fromCache && navigator.onLine !== false) {
+            console.error('[učebny]', id, 'čtení selhalo, ukazuji uloženou kopii');
+            return { value: { ...value, fromCache: false }, error: new Error('spojení se nezdařilo') };
+        }
         return { value };
     } catch (error) {
         console.error('[učebny]', id, error?.message || error);
@@ -224,8 +229,9 @@ async function load({ fresh = false } = {}) {
         if (seq !== loadSeq) return; // novější načtení tohle nahradilo
         const failed = [actual, next].find((r) => r.error);
         setModel({
-            Actual: actual.value !== undefined ? actual.value : usableStored('freeRooms_Actual'),
-            Next: next.value !== undefined ? next.value : usableStored('freeRooms_Next'),
+            // Bez čerstvých dat se drží uložená kopie, a když ani ta není, to, co už je na obrazovce
+            Actual: actual.value !== undefined ? actual.value : (usableStored('freeRooms_Actual') ?? (model && model.Actual) ?? null),
+            Next: next.value !== undefined ? next.value : (usableStored('freeRooms_Next') ?? (model && model.Next) ?? null),
             failure: failed ? reasonOf(failed.error) : null,
         });
     } catch (error) {
@@ -243,6 +249,11 @@ export async function enterRoomsView(params = {}) {
     editing = false;
     pick = null;
     pendingParams = params;
+    // Něco je už na obrazovce: parametry z adresy se uplatní hned na starý model, čerstvá data pak překreslí
+    if (hasData(model)) {
+        setModel(model);
+        render();
+    }
     await load({ fresh: false });
 }
 
@@ -341,7 +352,7 @@ function setControls(enabled) {
 function renderFailure(reason, now) {
     setControls(false);
     lastPrimary = null;
-    $('roomsResult').innerHTML = `<div class="g-empty g-veil rooms-empty">${icon('wifi-off')}<strong>Volné učebny se nepodařilo načíst.</strong>`
+    $('roomsResult').innerHTML = `<div class="g-empty g-veil rooms-empty" role="alert">${icon('wifi-off')}<strong>Volné učebny se nepodařilo načíst.</strong>`
         + `<span>Důvod: ${esc(reason)}.</span><button type="button" class="g-btn g-btn--small" data-rooms-retry>${icon('refresh-cw')}Zkusit znovu</button></div>`;
     renderFreshness(now);
     renderHidden([], readHidden());
@@ -419,7 +430,7 @@ function renderBoard(now) {
     const notice = $('roomsNotice');
     notice.hidden = !model.failure;
     notice.innerHTML = model.failure
-        ? `${icon('wifi-off')}<span>Data se nepodařilo obnovit (${esc(model.failure)}).</span>`
+        ? `${icon('wifi-off')}<span>Nepodařilo se načíst nová data (${esc(model.failure)}).</span>`
             + `<button type="button" class="g-btn g-btn--small" data-rooms-retry>${icon('refresh-cw')}Zkusit znovu</button>`
         : '';
 

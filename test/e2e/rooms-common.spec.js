@@ -111,8 +111,9 @@ test.describe('Volné učebny: načítání a snímky', () => {
     });
     await expect(slotTitles(page).first()).toBeVisible();
     await expect(page.locator('#roomsResult .room-link').first()).toBeVisible();
-    await expect(page.locator('#roomsFreshness')).toContainText('uložená data');
-    await expect(page.locator('#roomsResult [data-rooms-retry]')).toHaveCount(0);
+    // čtení nedoběhlo: kopie zůstane, ale je to selhání, které se dá zkusit znovu
+    await expect(page.locator('#roomsNotice')).toContainText('Nepodařilo se načíst nová data', { timeout: 11_000 });
+    await expect(page.locator('#roomsNotice [data-rooms-retry]')).toBeVisible({ timeout: 11_000 });
   });
 
   test('poškozený agregát (free není objekt): chybový stav, ne skeleton', async ({ page, app }) => {
