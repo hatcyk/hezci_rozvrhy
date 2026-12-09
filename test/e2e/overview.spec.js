@@ -184,7 +184,7 @@ test.describe('Výběr rozvrhu', () => {
     const now = page.locator(isMobile ? '#ovHero' : '#nowCard');
     await expect(now).toContainText('A101');
 
-    await page.click('#valueDropdownTrigger');
+    if (isMobile) await page.click('#valueDropdownTrigger');
     await page.fill('#searchInput', 'ukaz');
     await page.locator('.sr-pick').first().click();
     await expect(page.locator('#valueDropdownLabel')).toHaveText('Mgr. Jana Ukázková');

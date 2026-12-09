@@ -123,6 +123,8 @@
   .who-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .who-kind[hidden] { display: none; }
   .who-chev { --is: 16px; }
+  /* nápis rozvrhu na počítači (místo tlačítka): nic se neklikne ani nevznítí, jen se ukazuje; mimo počítač skrytý */
+  .who--static { display: none; margin: 0; }
   .tb-head { min-width: 0; flex: 1; }
   .tb-title { font-size: var(--fs-title); font-weight: 700; letter-spacing: -.01em; line-height: 1.1; }
   /* podtitul (datum a rozvrh) se na úzkém telefonu zalomí, nezkrátí: jméno rozvrhu je v Dni jen tady */
@@ -371,6 +373,9 @@
     :root[data-screen="day"] .topbar { margin-bottom: 14px; }
     .tb-back { display: none; }
     .who { grid-area: who; min-height: var(--tap); font-size: var(--fs-body); }
+    .topbar > #valueDropdownTrigger { display: none; }
+    .topbar .who--static { display: inline-flex; }
+    .topbar .who--static:hover { background: var(--bar-fill); }
     .tb-head { grid-area: head; position: static; width: auto; height: auto; clip-path: none; overflow: visible; }
     :root[data-screen] .tb-head { position: static; width: auto; height: auto; clip-path: none; overflow: visible; white-space: normal; }
     :root[data-screen="day"] .who { display: inline-flex; }

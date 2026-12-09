@@ -4,7 +4,7 @@ import { initTheme, initThemeToggle } from './theme.js';
 import { initModalListeners } from './modal.js';
 import { loadTimetable, populateValueSelect, showLoadingSkeleton, hideLoadingSkeleton } from './timetable.js';
 import { fetchDefinitions, fetchBackendStatus, holdReadsUntil, cachedDefinitions, cachedTimetable } from './api.js';
-import { initCustomDropdown, setDropdownValue, getDropdownValue, refreshDropdownHeartIndicator } from './dropdown.js';
+import { initCustomDropdown, setDropdownValue, getDropdownValue, refreshDropdownHeartIndicator, syncWhoStatic } from './dropdown.js';
 import { buildTeacherAbbreviationMap, shouldAutoSwitchToNextWeek, setPressed } from './utils.js';
 import { initSunData } from './suntime.js';
 import { initializeFirebase, authenticateWithFirebase, getLastUpdateTime, isFirebaseSdkLoaded, FIREBASE_UNAVAILABLE_MESSAGE, withTimeout, isTimeout, STEP_LIMITS, TIMEOUT_MESSAGE } from './firebase-client.js';
@@ -414,6 +414,7 @@ async function init() {
         }
         // No endless "Načítám…" or skeleton next to the error
         if (dom.valueDropdownLabel && !getDropdownValue()) dom.valueDropdownLabel.textContent = 'Nenačteno';
+        syncWhoStatic();
         hideLoadingSkeleton();
         const ov = document.getElementById('overview');
         if (ov && ov.querySelector('.ov-hero--skel')) ov.innerHTML = '';

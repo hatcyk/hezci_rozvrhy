@@ -5,7 +5,7 @@ const { test, expect } = require('./support/fixtures');
 
 const WANT = [25, 42, 79]; // #192A4F, reference #182A4F – #1A2B50
 const TOL = 12;
-const CONTROLS = ['#valueDropdownTrigger', '#layoutSeg', '.tt-sched', '#todayBtn', '#prevBtn', '#nextBtn', '#settingsToggle', '#notificationBell'];
+const CONTROLS = ['#whoStatic', '#layoutSeg', '.tt-sched', '#todayBtn', '#prevBtn', '#nextBtn', '#settingsToggle', '#notificationBell'];
 
 test.describe('Horní lišta bez světlých obrysů (tmavý motiv, počítač)', () => {
     test('ovládání lišty má výplň #192A4F ±12 a tmavou hranu, bez bílého rámečku', async ({ page, app, isMobile }) => {

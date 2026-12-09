@@ -343,7 +343,7 @@ function closeAll({ focusTrigger = false } = {}) {
         closeBottomSheet('searchSheet');
     } else {
         closeMenu();
-        if (focusTrigger) dom.valueDropdownTrigger?.focus();
+        if (focusTrigger) $('searchInput')?.focus(); // tlačítko rozvrhu je na počítači skryté
     }
 }
 
@@ -540,6 +540,27 @@ function updateWho() {
         kind.textContent = t.prefix;
         kind.hidden = !t.prefix;
     }
+    syncWhoStatic();
+}
+
+/**
+ * Nápis rozvrhu na počítači (#whoStatic) zrcadlí druh, ikonu a jméno z tlačítka,
+ * které na počítači není vidět. Volá se i tam, kde se popisek píše přímo.
+ */
+export function syncWhoStatic() {
+    const p = $('whoStatic');
+    if (!p) return;
+    const kindEl = p.querySelector('.who-kind');
+    const nameEl = p.querySelector('.who-name');
+    const iconUse = p.querySelector('use');
+    const kind = $('whoKind');
+    const use = $('whoIconUse');
+    if (kindEl) {
+        kindEl.textContent = kind ? kind.textContent : '';
+        kindEl.hidden = kind ? kind.hidden : true;
+    }
+    if (nameEl) nameEl.textContent = dom.valueDropdownLabel ? dom.valueDropdownLabel.textContent : '';
+    if (iconUse && use) iconUse.setAttribute('href', use.getAttribute('href'));
 }
 
 /** Označí vybraný rozvrh ve výsledcích a v oblíbených. */
