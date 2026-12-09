@@ -280,6 +280,12 @@ function hourText(hour) {
     return t ? `${hour}. hodina ${t}` : `${hour}. hodina`;
 }
 
+/** Krátký popisek hodiny pro výběr („1. hodina 8:00“); rozsah je v hlavičce slotu. */
+function hourOptionText(hour) {
+    const t = lessonTimes.find(x => x.hour === hour);
+    return t ? `${hour}. hodina ${t.label.split('-')[0]}` : `${hour}. hodina`;
+}
+
 /** „volná do konce dne“ / „volná do 4. hodiny“ / „jen tuto hodinu“ */
 function untilText(agg, slot, roomId) {
     const last = freeUntil(agg, slot.day, slot.hour, roomId);
@@ -424,7 +430,7 @@ function renderBoard(now) {
     }
     $('roomsDay').innerHTML = days.join('');
     const raster = primary ? rasterHours(model[primary.week] && model[primary.week].data) : [];
-    $('roomsHour').innerHTML = raster.map(h => `<option value="${h}"${primary && primary.hour === h ? ' selected' : ''}>${esc(hourText(h))}</option>`).join('');
+    $('roomsHour').innerHTML = raster.map(h => `<option value="${h}"${primary && primary.hour === h ? ' selected' : ''}>${esc(hourOptionText(h))}</option>`).join('');
     setPressed([$('roomsNow')], () => !pick);
 
     $('roomsResult').innerHTML = slotSection(primary, 1, hidden, now) + slotSection(secondary, 2, hidden, now);

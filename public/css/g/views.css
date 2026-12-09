@@ -156,6 +156,7 @@
   .rooms-grid > .g-empty { grid-column: 1 / -1; }
   .rooms-slot { min-width: 0; }
   .rooms-slot-title { display: block; }
+  .chg-class.rooms-slot .chg-class-head { padding-bottom: 10px; }
   .rooms-when { font-weight: 700; }
   .rooms-sep { color: var(--tx-2); font-weight: 400; }
   .rooms-day, .rooms-hour { font-weight: 500; color: var(--tx-2); }
@@ -164,7 +165,7 @@
   .rooms-tiles { list-style: none; margin: 0; padding: 0 12px 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); gap: 8px; }
   .room-item { position: relative; min-width: 0; border-radius: var(--r-card); background: var(--blk); box-shadow: inset 0 1px 0 var(--hi); }
   .room-link {
-    display: flex; flex-direction: column; justify-content: space-between; gap: 6px; min-height: 5.5rem; padding: 10px 12px 9px;
+    display: flex; flex-direction: column; justify-content: flex-start; gap: 2px; min-height: 4.25rem; padding: 10px 12px 9px;
     border-radius: inherit; color: var(--tx); text-decoration: none; overflow-wrap: anywhere;
   }
   .room-link:hover { background: var(--solid-strong); }
@@ -179,6 +180,12 @@
   .rooms-skel-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); gap: 8px; padding: 0 12px 12px; }
   .rooms-skel-tile { height: 88px; border-radius: var(--r-card); }
 
+  /* telefon (<1080): Den přes celou šířku, pod ním Hodina a vpravo vedle ní Teď */
+  @media (max-width: 1079px) {
+    .rooms-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; }
+    .view-fields.rooms-fields { display: contents; }
+    .rooms-fields .g-field:first-child { grid-column: 1 / -1; }
+  }
   .rooms-hidden { border-radius: var(--r-mod); overflow: hidden; }
   .rooms-hidden > summary {
     display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 4px 16px;
