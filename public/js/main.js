@@ -22,7 +22,7 @@ import { debug } from './debug.js';
 import { initNextLessonWidget, refreshNextLessonWidget } from './next-lesson.js';
 import { initLessonStatusUpdates } from './lesson-status.js';
 import { parseRoute } from './view-route.js';
-import { initViewRouter, onViewEnter, onViewReselect, showView } from './view-router.js';
+import { initViewRouter, onViewEnter, onViewReselect, showView, getCurrentView, getViewParams } from './view-router.js';
 import { initTimetableTools } from './timetable-tools.js';
 import { applyLayout } from './layout-manager.js';
 import { initShell, syncScreenFromHistory, backToOverview } from './shell.js';
@@ -35,7 +35,11 @@ import { initInputMode } from './input-mode.js';
  * the code is in the same bundle, but nothing of it runs for a user who only
  * ever looks at the timetable.
  */
-function initViews() {
+/**
+ * Routing of the views. Registered before the start waits for anything, so a
+ * link clicked during the start switches the view without a page reload.
+ */
+function initViewNavigation() {
     onViewEnter('timetable', async (params, { from } = {}) => {
         // Phones: overview or day, as the history entry says (Back from a day)
         syncScreenFromHistory();
@@ -52,6 +56,10 @@ function initViews() {
     onViewEnter('rooms', async (params) => (await import('./rooms-view.js')).enterRoomsView(params));
     onViewEnter('common', async (params) => (await import('./common-view.js')).enterCommonView(params));
     initViewRouter();
+}
+
+/** Timetable toolbar (the views are wired by initViewNavigation). */
+function initViews() {
     initTimetableTools({ applyLayout });
 }
 
@@ -283,11 +291,14 @@ async function init() {
 
         initModalListeners();
         initCustomDropdown(loadTimetable);
+        initViewNavigation();
 
         // A notification deep link opens its own timetable and week; otherwise
         // the saved one, on Friday afternoon already the next week
         const deepLink = parseDeepLinkParams();
         let painted = false;
+        // /?view=rooms shows at once: its saved copy first, the fresh data when they come (no wait for the start)
+        if (!deepLink && route.view === 'rooms') showView('rooms', route.params, { history: 'replace', focus: false });
         if (!deepLink) {
             if (shouldAutoSwitchToNextWeek() && state.selectedScheduleType === 'actual') {
                 console.log('Friday afternoon detected - auto-switching to next week');
@@ -326,6 +337,9 @@ async function init() {
         ]);
 
         updateState('definitions', definitions);
+        // Class and teacher names arrived just now: a board or common free time already on screen shows them again
+        const shownView = getCurrentView();
+        if (shownView === 'changes' || shownView === 'common') showView(shownView, getViewParams(), { history: 'none', focus: false });
         // Favourites (search, sidebar) now that the names are known
         refreshDropdownHeartIndicator();
 
@@ -381,7 +395,7 @@ async function init() {
         // /?view=changes|rooms|common (manifest shortcuts, shared links): show
         // that view right away; the saved timetable still loads below so the
         // "Rozvrh" tab is ready when the user switches to it.
-        await showView(route.view, route.params, { history: route.view === 'timetable' ? 'none' : 'replace', focus: false });
+        if (getCurrentView() === null) await showView(route.view, route.params, { history: route.view === 'timetable' ? 'none' : 'replace', focus: false });
 
         // Restore saved selection
         const { type: savedType, value: savedValue } = savedSelection();
@@ -418,6 +432,10 @@ async function init() {
         hideLoadingSkeleton();
         const ov = document.getElementById('overview');
         if (ov && ov.querySelector('.ov-hero--skel')) ov.innerHTML = '';
+        // Nothing shown yet: the view of the URL shows its own state (saved copy or error) instead of an empty page
+        if (getCurrentView() === null && route.view !== 'timetable') {
+            try { await showView(route.view, route.params, { history: 'replace', focus: false }); } catch (viewErr) { console.error('View after failed start:', viewErr); }
+        }
     }
 }
 

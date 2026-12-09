@@ -328,7 +328,7 @@ test.describe('Historie Dne (mobil)', () => {
   test('učebna z Volných učeben: „‹“ ukáže Přehled učebny na místě, Zpět pak vrátí do Volných učeben', async ({ page, app }) => {
     await app.open('/?view=rooms');
     const link = page.locator('#roomsResult .room-link').first();
-    const name = (await link.innerText()).trim();
+    const name = (await link.locator('.room-code').innerText()).trim();
     await link.click();
     await app.timetableReady(name);
     await expect(page.locator('html')).toHaveAttribute('data-screen', 'day');

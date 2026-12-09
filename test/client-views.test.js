@@ -273,6 +273,33 @@ test('free rooms: now / next lesson by the clock, cancelled lesson frees the roo
     assert.deepEqual(toggleHiddenRoom(['R1', 'R2'], 'R1'), ['R2']);
 });
 
+test('free rooms: freeUntil = last lesson of a free run from the given hour; lastHourOfDay', async () => {
+    const { freeUntil, lastHourOfDay } = await rooms();
+    const agg = roomsAgg();
+    // středa: U12 volná 0, 2, 4–8 · U15 volná 0–3, 5–8 · LAB2 volná 0, 4–8
+    assert.equal(freeUntil(agg, 2, 0, 'R1'), 0, 'next lesson is busy');
+    assert.equal(freeUntil(agg, 2, 2, 'R1'), 2);
+    assert.equal(freeUntil(agg, 2, 5, 'R1'), 8, 'free to the end of the day');
+    assert.equal(freeUntil(agg, 2, 0, 'R2'), 3, 'removed lesson counts as free');
+    assert.equal(freeUntil(agg, 2, 0, 'R3'), 0);
+    assert.equal(freeUntil(agg, 2, 3, 'R1'), null, 'busy in that lesson');
+    assert.equal(freeUntil(agg, 2, 4, 'R2'), null);
+    assert.equal(freeUntil(agg, 2, 0, 'NEZNAMA'), null);
+    assert.equal(freeUntil(agg, 2, 11, 'R1'), null, 'lesson outside the raster');
+    assert.equal(freeUntil(null, 2, 0, 'R1'), null);
+    assert.equal(lastHourOfDay(agg, 2), 8);
+    assert.equal(lastHourOfDay(null, 2), null);
+});
+
+test('free rooms: freeUntil steps along the raster, so a gap in the day is not a free lesson', async () => {
+    const { freeUntil } = await rooms();
+    // rozvrh dne má hodiny 0, 1, 3, 4 (2 chybí); R1 volná 0, 1, 3, v 4 obsazená
+    const agg = { free: { '2-0': ['R1'], '2-1': ['R1'], '2-3': ['R1'], '2-4': [] } };
+    assert.equal(freeUntil(agg, 2, 0, 'R1'), 3, 'after lesson 1 comes lesson 3');
+    assert.equal(freeUntil(agg, 2, 3, 'R1'), 3);
+    assert.equal(freeUntil(agg, 2, 0, 'R2'), null, 'not free at the start');
+});
+
 /* ── common free time ────────────────────────────────────────────────── */
 
 test('common free time: busy if anyone teaches; cancelled lesson frees; absent stays busy', async () => {
