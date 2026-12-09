@@ -84,7 +84,6 @@ export function cachedTimetable(type, id, scheduleType) {
 export async function fetchDefinitions() {
     // Check session cache first
     if (sessionCache.definitions) {
-        console.log('Using session-cached definitions');
         return sessionCache.definitions;
     }
 

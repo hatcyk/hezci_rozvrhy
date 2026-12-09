@@ -98,8 +98,6 @@ export async function switchLayout(layoutId) {
     }
     layoutId = layout.id;
 
-    console.log(`Switching to layout: ${layoutId}`);
-
     // Update state
     updateState('layoutMode', layoutId);
 
@@ -141,8 +139,6 @@ export async function applyLayout() {
         console.warn('Timetable container not found');
         return;
     }
-
-    console.log('Applying layout:', layout.id);
 
     // Remove all layout mode classes
     container.classList.remove(...MODE_CLASSES);
@@ -205,7 +201,6 @@ function saveLayoutPreference(layoutId) {
         localStorage.setItem('layoutPreferences', JSON.stringify(state.layoutPreferences));
         // (layoutUpdatedAt was written here but never read - removed)
         localStorage.removeItem('layoutUpdatedAt');
-        console.log('Layout preference saved to localStorage');
     } catch (error) {
         console.error('Failed to save layout preference:', error);
     }
