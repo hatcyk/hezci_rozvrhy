@@ -23,15 +23,30 @@ const scrollLock = createScrollLock();
 const isPhoneLayout = () => !!(window.matchMedia && window.matchMedia('(max-width: 1079px)').matches);
 let openSeq = 0;
 
-// Disable CSS transitions during viewport resize to prevent cross-breakpoint sliding
-let resizeTimer = null;
-window.addEventListener('resize', () => {
-    document.body.classList.add('no-transitions');
-    clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => {
-        document.body.classList.remove('no-transitions');
-    }, 150);
-}, { passive: true });
+/**
+ * Při změně ŠÍŘKY okna se na chvíli vypnou přechody (jinak panel přejíždí přes breakpoint 1080 px).
+ * Změna výšky se nesleduje: iOS ji posílá při skrytí lišty Safari během rolování a při vyjetí klávesnice,
+ * a ta nesmí přerušit animaci otevření ani zavření panelu.
+ * @returns {() => void} stop
+ */
+export function watchWidthResize(win = window, body = document.body) {
+    let lastWidth = win.innerWidth;
+    let resizeTimer = null;
+    const onResize = () => {
+        if (win.innerWidth === lastWidth) return;
+        lastWidth = win.innerWidth;
+        body.classList.add('no-transitions');
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => body.classList.remove('no-transitions'), 150);
+    };
+    win.addEventListener('resize', onResize, { passive: true });
+    return () => {
+        clearTimeout(resizeTimer);
+        win.removeEventListener('resize', onResize);
+    };
+}
+// v prohlížeči hned při načtení; testy s atrapou okna bez dokumentu se nic nepřipojí
+if (typeof window !== 'undefined' && typeof document !== 'undefined') watchWidthResize();
 
 // Visible area above the on-screen keyboard (it used to set an inline bottom from
 // innerHeight - visualViewport.height, which ignored how far iOS panned the view)
