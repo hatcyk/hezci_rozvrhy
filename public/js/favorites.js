@@ -20,12 +20,16 @@ export async function loadFavorites() {
     try {
         if (!localStorage.getItem('userId')) return;
 
+        const version = sync.version();
         const response = await apiFetch((userId) => [`/api/favorites/${encodeURIComponent(userId)}`]);
         if (!response.ok) throw new Error('Failed to load favorites');
 
         const data = await response.json();
-        // Čekají-li na odeslání změny, serverový seznam je starší a přepsal by je
-        if (sync.idle()) updateState('favoriteTimetables', data.favoriteTimetables || []);
+        // Serverový seznam je starší, když mezitím přišla změna (čeká nebo už proběhla) – ta platí
+        if (sync.version() === version && sync.idle()) {
+            updateState('favoriteTimetables', data.favoriteTimetables || []);
+            document.dispatchEvent(new CustomEvent('favoriteschanged'));
+        }
     } catch (error) {
         console.error('Failed to load favorites:', error);
     }

@@ -127,3 +127,23 @@ test('po úspěchu je novým návratným bodem potvrzený seznam', async () => {
     await tick();
     assert.deepEqual(applied.at(-1), A);
 });
+
+test('načtení ze serveru se zastaralé: změna během dotazu (i už odeslaná) verzi posune', async () => {
+    const { createFavoriteSync } = await import('../public/js/favorites-sync.js');
+    const reply = deferred();
+    const sync = createFavoriteSync({
+        send: () => reply.promise,
+        apply: () => {},
+        onFail: () => assert.fail('nemělo selhat'),
+    });
+    const before = sync.version();
+    assert.equal(sync.version(), before, 'bez změny se verze nemění');
+    sync.set([{ type: 'Class', id: 'A' }], []);
+    assert.notEqual(sync.version(), before, 'změna verzi posune');
+    reply.resolve();
+    await tick();
+    assert.equal(sync.idle(), true, 'fronta je prázdná, ale verze je jiná – starý dotaz se nesmí použít');
+    const afterSet = sync.version();
+    sync.set([], [{ type: 'Class', id: 'A' }]);
+    assert.equal(sync.version(), afterSet + 1, 'každé set() verzi zvýší');
+});
