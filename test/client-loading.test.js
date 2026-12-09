@@ -174,7 +174,7 @@ test('signInWithCustomToken without an answer ends after its limit', async () =>
     assert.equal((await outcome).code, 'timeout');
 });
 
-const saved = (data, at = Date.now() - 5 * 60e3) => JSON.stringify({ data, timestamp: at, ttl: 1 });
+const saved = (data, at = Date.now() - 5 * 60e3) => JSON.stringify({ data, timestamp: at, ttl: 1, week: '2026-11-02' });
 
 test('timetable read without an answer: after the limit the saved copy is used', async () => {
     const { fetchTimetable, clearSessionCache } = await import('../public/js/api.js');

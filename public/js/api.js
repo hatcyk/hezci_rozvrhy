@@ -131,13 +131,6 @@ export async function fetchDefinitions() {
 
 /* Obnova rozvrhu na pozadí (B3): jedna běžící obnova na uložený klíč. */
 const timetableRefresh = new Map(); // persistKey -> Promise
-/*
- * Po clearSessionCache() (ruční obnovení, návrat ze offline, auto-obnova) se
- * čte síť, ne uložená kopie: generace se zvýší a klíč, jehož čerstvá odpověď
- * patří starší generaci, se znovu načte ze sítě (s uloženou kopií jako záchranou).
- */
-let cacheGeneration = 0;
-const networkGeneration = new Map(); // persistKey -> generace poslední čerstvé odpovědi ze sítě
 
 /**
  * Čerstvá kopie se liší od uložené: timetable.js překreslí rozvrh, pokud je
@@ -152,11 +145,10 @@ function refreshTimetableInBackground({ type, id, scheduleType, week, sessionKey
     if (timetableRefresh.has(persistKey)) return;
     const job = (async () => {
         if (signInGate) await signInGate;
-        const generation = cacheGeneration;
         const data = await fetchTimetableFromFirebase(type, id, scheduleType);
+        // Session cache se plní až z odpovědi Firestore (ne z uložené kopie): jinak by se obnova nespustila
         sessionCache.timetables.set(sessionKey, data);
         setCache(persistKey, data, TTL.TIMETABLE, week);
-        networkGeneration.set(persistKey, generation);
         if (isOffline() && navigator.onLine) setOfflineMode(false);
         if (JSON.stringify(data) !== JSON.stringify(previous)) announceFreshTimetable({ type, id, scheduleType });
     })()
@@ -168,9 +160,10 @@ function refreshTimetableInBackground({ type, id, scheduleType, week, sessionKey
 /**
  * Fetch timetable from Firebase (stale-while-revalidate, B3):
  *  - session cache → hned;
- *  - uložená kopie platná (do TTL, stejný týden) → hned, bez Firestore;
- *  - uložená kopie prošlá → hned, a na pozadí se načte čerstvá (timetablefresh při změně);
- *  - jinak Firestore (po přihlášení). Offline: uložená kopie v jakémkoli stáří.
+ *  - offline → uložená kopie v jakémkoli stáří;
+ *  - uložená kopie téhož týdne (any age) → hned, a na pozadí se načte čerstvá
+ *    (jednou za relaci; timetablefresh při změně);
+ *  - jinak Firestore (po přihlášení).
  * @param {{ early?: boolean, noWait?: boolean, quiet?: boolean }} [opts]
  *   early/noWait: bez uložené kopie se nečeká na přihlášení (viz níže);
  *   quiet: předčtení – nemění stav offline režimu a nehlásí chyby (predictive prefetch)
@@ -193,18 +186,10 @@ export async function fetchTimetable(type, id, scheduleType, date = null, { earl
         }
     }
 
-    // Uložená kopie: čtení z paměti prohlížeče nepotřebuje síť ani přihlášení.
-    // Po clearSessionCache se bez přihlášení čte síť (viz cacheGeneration); během přihlašování
-    // síť ještě není, takže se ukáže uložená kopie a obnova přijde po přihlášení.
-    const mustRefetch = (networkGeneration.get(persistKey) ?? 0) < cacheGeneration;
+    // Uložená kopie téhož týdne se ukáže hned, bez čekání na síť či přihlášení, a čerstvá
+    // se načte na pozadí. Session cache (plní se až z odpovědi Firestore) brání dalším čtením v relaci.
     const saved = getCacheEntry(persistKey);
-    if (saved && saved.data && (signInGate || !mustRefetch)) {
-        const fresh = !mustRefetch && Date.now() - saved.timestamp < TTL.TIMETABLE && saved.week === week;
-        if (fresh) {
-            // Při přihlašování kopie do session nejde: po přihlášení se načte čerstvá
-            if (!signInGate) sessionCache.timetables.set(sessionKey, saved.data);
-            return saved.data;
-        }
+    if (saved && saved.data && saved.week === week) {
         refreshTimetableInBackground({ type, id, scheduleType, week, sessionKey, persistKey, previous: saved.data });
         return saved.data;
     }
@@ -218,12 +203,10 @@ export async function fetchTimetable(type, id, scheduleType, date = null, { earl
     try {
         // Note: Firebase stores data by scheduleType (Actual/Permanent/Next),
         // not by date. The backend prefetches all schedule types.
-        const generation = cacheGeneration;
         const data = await fetchTimetableFromFirebase(type, id, scheduleType);
 
         sessionCache.timetables.set(sessionKey, data);
         setCache(persistKey, data, TTL.TIMETABLE, week);
-        networkGeneration.set(persistKey, generation);
 
         if (isOffline() && navigator.onLine) setOfflineMode(false);
 
@@ -383,7 +366,6 @@ export function clearSessionCache() {
     sessionCache.timetables.clear();
     aggregateSession.clear();
     statusSession = null;
-    cacheGeneration++;
     console.log('Session cache cleared');
 }
 

@@ -7,7 +7,8 @@ const { test, expect, school, NOW, LESSON } = require('./support/fixtures');
 
 const LIMIT = { authFetch: 6000, signIn: 8000, read: 8000 };
 const SAVED_AT = Date.parse('2026-11-04T08:15:00+01:00');
-const saved = (data) => JSON.stringify({ data, timestamp: SAVED_AT, ttl: 1 });
+/* Uložená kopie téhož týdne: week je datum pondělí tak, jak ho čte weekParam() (pondělí 2. 11. v Praze o půlnoci = 1. 11. v ISO/UTC). */
+const saved = (data) => JSON.stringify({ data, timestamp: SAVED_AT, ttl: 1, week: '2026-11-01' });
 /** Uložená kopie 2.A z minula: 1. hodina ve středu v učebně Z99 (čerstvá data mají A101). */
 const OLD_COPY = school.docs['timetables/Class_C2A_Actual'].data.map(l => (l.day === 2 && l.hour === 1 ? { ...l, room: 'Z99' } : l));
 const SAVED = {
