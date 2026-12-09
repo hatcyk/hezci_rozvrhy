@@ -239,7 +239,8 @@
   }
   .ev.is-split .ev-w { flex: 1 1 0; }
   .ev.current-time { --bar: var(--now); }
-  .ev.is-cancelled { background: var(--blk-off-fill); box-shadow: inset 0 0 0 1.5px var(--off-line); }
+  /* odpadlá hodina: stejný odlesk a tmavá hrana jako běžná, navíc vlastní obrys (ve světlém motivu je vidět) */
+  .ev.is-cancelled { background: var(--blk-off-fill); box-shadow: inset 0 0 0 1.5px var(--off-line), inset 0 2px 0 var(--blk-gloss), inset 0 0 0 1px var(--blk-rim), 0 0 0 1px var(--blk-edge); }
   .ev.is-cancelled .ev-s, .ev.is-cancelled .ev-r { text-decoration: line-through; text-decoration-thickness: 2px; }
   .ev.deep-highlight, .ls-row.deep-highlight, .card-main.deep-highlight, .card-half.deep-highlight {
     box-shadow: 0 0 0 3px var(--now);
@@ -403,7 +404,9 @@
   .card-split { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .card-half .card-s { font-size: var(--fs-title3); }
   .card-half .card-r { font-size: min(2.5rem, 12.5vw); }
-  .card-main.is-cancelled, .card-half.is-cancelled { background: var(--blk-off-fill); box-shadow: inset 0 0 0 1.5px var(--off-line); }
+  .card-main.is-cancelled, .card-half.is-cancelled { background: var(--blk-off-fill); box-shadow: inset 0 0 0 1.5px var(--off-line), inset 0 2px 0 var(--blk-gloss), inset 0 0 0 1px var(--blk-rim), 0 0 0 1px var(--blk-edge); }
+  /* vnější kroužek zvýraznění musí přebít obrys odpadlé karty (pravidlo výše má stejnou specifičnost a je později) */
+  .card-main.is-cancelled.deep-highlight, .card-half.is-cancelled.deep-highlight { box-shadow: 0 0 0 3px var(--now); }
   .is-cancelled .card-s, .is-cancelled .card-r { text-decoration: line-through; text-decoration-thickness: 2px; }
   .card-main:focus-visible, .card-half:focus-visible { outline-offset: 2px; }
   .card-free { flex: 1; display: grid; place-content: center; justify-items: center; gap: 8px; font-size: var(--fs-title3); font-weight: 600; color: var(--tx-2); --is: 32px; }
@@ -425,6 +428,9 @@
 
   /* ---------- načítání ---------- */
   .timetable-skeleton.hidden { display: none; }
+  /* rozvrh se načítá na místě (B3): ztlumí se až po 150 ms, takže rychlé přepnutí z paměti nebliká;
+     při uklizení třídy se vrací hned (přechod jen při zapnutí) */
+  .timetable-grid.is-loading, #overview.is-loading { opacity: .6; transition: opacity var(--t-fast) ease 150ms; }
   .timetable-container { position: relative; min-width: 0; }
   .sk-line { display: block; width: var(--w, 100%); height: 12px; border-radius: 6px; }
   .sk-tl, .sk-list, .sk-card, .sk-cal { border-radius: var(--r-mod); padding: 14px; display: grid; gap: 12px; }

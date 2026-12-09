@@ -27,8 +27,8 @@ export async function manualRefresh() {
         // Clear session cache to force fresh data fetch
         clearSessionCache();
 
-        // Reload current timetable
-        await loadTimetable();
+        // Reload current timetable: wait for the server (not the saved copy), keep the grid on screen
+        await loadTimetable({ keepShown: true, network: true });
 
         lastRefreshTime = Date.now();
         debug.log('✅ Manual refresh completed');
@@ -59,7 +59,8 @@ function autoRefresh() {
 
         // Clear session cache and reload
         clearSessionCache();
-        loadTimetable().then(() => {
+        // The saved copy stays on screen; the fresh one re-renders it when it differs (timetablefresh)
+        loadTimetable({ keepShown: true }).then(() => {
             lastRefreshTime = Date.now();
             debug.log('✅ Auto-refresh completed');
         }).catch(error => {

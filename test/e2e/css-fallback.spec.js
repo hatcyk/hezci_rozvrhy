@@ -10,7 +10,10 @@ const PROPS = ['color', 'background-color', 'background-image', 'border-top-colo
 /** Barvy všech prvků (a pseudoprvků ::before / ::after, kde něco kreslí). */
 function snapshot(props) {
   const out = [];
-  const els = [document.documentElement, ...document.querySelectorAll('body, body *')];
+  // Zástupné bloky načítání vynechat: se zpožděným skeletonem (kolo 6) se při načtení z uložené
+  // kopie vůbec nevytvoří, při prvním načtení zůstanou skryté v DOM – počet prvků by se lišil.
+  const els = [document.documentElement, ...document.querySelectorAll('body, body *')]
+    .filter(el => !el.closest('.timetable-skeleton'));
   for (const [i, el] of els.entries()) {
     for (const pseudo of [null, '::before', '::after']) {
       const cs = getComputedStyle(el, pseudo);

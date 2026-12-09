@@ -67,7 +67,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Rozvrhy">
-    <link rel="stylesheet" href="css/app.css?v=3ed85a97a3">
+    <link rel="stylesheet" href="css/app.css?v=11cc793936">
 </head>
 <body>
     <!-- Svítivá vlna vlevo dole (base.css .g-wave): návrh vlna-navrh.svg, hřbet je hladká Bézierova křivka.
@@ -220,6 +220,8 @@
                 <span class="who-name" id="valueDropdownLabel">Načítám…</span><span class="vh">, změnit rozvrh</span>
                 <svg class="i who-chev" aria-hidden="true"><use href="icons.svg#chevron-down"></use></svg>
             </button>
+            <!-- počítač (≥ 1080 px): místo tlačítka jen nápis, výběr je v postranním panelu (dropdown.js syncWhoStatic) -->
+            <p class="who who--static" id="whoStatic"><svg class="i who-icon" aria-hidden="true"><use href="icons.svg#graduation-cap"></use></svg><span class="who-kind">Třída</span> <span class="who-name">Načítám…</span></p>
             <!-- Pořadí v DOM = pořadí fokusu na počítači po řádcích lišty: rozvrh, týden a „Jen změny“, akce;
                  pak nadpis, Den / Týden a Dnes ‹ › (na mobilu je nástrojová část skrytá) -->
             <div class="tb-tools" id="ttTools">
@@ -373,19 +375,24 @@
                     <p class="view-meta" id="roomsFreshness"></p>
                 </div>
             </div>
-            <div class="rooms-top">
-                <p class="rooms-lead" id="roomsLead" role="status"></p>
+            <div class="view-controls rooms-controls">
+                <div class="view-fields rooms-fields">
+                    <label class="g-field"><span>Den</span><select id="roomsDay"></select></label>
+                    <label class="g-field"><span>Hodina</span><select id="roomsHour"></select></label>
+                </div>
                 <button type="button" class="g-chip view-now" id="roomsNow" aria-pressed="true">
                     <svg class="i" aria-hidden="true"><use href="icons.svg#clock"></use></svg>Teď
                 </button>
             </div>
-            <div class="view-controls">
-                <div class="view-fields view-fields--stack">
-                    <label class="g-field"><span>Den</span><select id="roomsDay"></select></label>
-                    <label class="g-field"><span>Hodina</span><select id="roomsHour"></select></label>
-                </div>
+            <div class="view-note rooms-notice" id="roomsNotice" role="status" hidden></div>
+            <div class="view-note rooms-editbar" id="roomsEditBar" hidden>
+                <span>Vyberte učebny, které nechcete vidět.</span>
+                <button type="button" class="g-btn g-btn--small" id="roomsEditDone">Hotovo</button>
             </div>
             <div class="rooms-grid" id="roomsResult"></div>
+            <div class="rooms-actions">
+                <button type="button" class="g-btn g-btn--small" id="roomsEdit" aria-pressed="false">Upravit seznam</button>
+            </div>
             <p class="view-note g-veil">
                 <svg class="i" aria-hidden="true"><use href="icons.svg#info"></use></svg>
                 <span>Učebna je volná <strong>podle rozvrhu, ne podle rezervace</strong>. Může v ní probíhat zkouška, akce nebo doučování, které v rozvrhu nejsou.</span>
@@ -752,6 +759,6 @@
         });
     </script>
 
-    <script type="module" src="js/app.js?v=5b6f31e0df"></script>
+    <script type="module" src="js/app.js?v=4336084da0"></script>
 </body>
 </html>

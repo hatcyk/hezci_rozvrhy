@@ -22,10 +22,15 @@ const reducedMotion = () => !!window.matchMedia && window.matchMedia('(prefers-r
 
 /* ── přechody ──────────────────────────────────────────────────────────── */
 
+/** Běžící přechod: nový ho přebije (skipTransition), aby se klikání nečekalo na animaci (B5). */
+let activeTransition = null;
+
 /**
  * Změna obrazovky s View Transitions (kde je prohlížeč umí a pohyb není
- * omezený). view-transition-name dostane jen nadpis a jen na dobu přechodu,
- * nikdy skleněný prvek (pojmenovaný prvek by ztratil rozostření).
+ * omezený). Kořen se neprolíná (jen nadpis dne, nejvýš 200 ms), aby přechod
+ * nezdržoval kliknutí. view-transition-name dostane jen nadpis a jen na dobu
+ * přechodu, nikdy skleněný prvek (pojmenovaný prvek by ztratil rozostření).
+ * Nečeká se na konec animace: obsah se vymění hned, animace doběhne na pozadí.
  * @param {() => (void|Promise<void>)} update
  * @param {Element|null} [from] - prvek, ze kterého se nadpis „přelije“
  */
@@ -34,25 +39,34 @@ async function transition(update, from = null) {
         await update();
         return;
     }
+    if (activeTransition) activeTransition.skipTransition();
     const title = $('ttTitle');
     const source = from && from.querySelector ? (from.querySelector('.wr-d') || null) : null;
+    // Jméno nadpisu patří jen jednomu přechodu: předchozí se před novým uklidí
+    if (title) title.style.viewTransitionName = '';
     if (source) source.style.viewTransitionName = 'day-title';
     const vt = document.startViewTransition(async () => {
         if (source) source.style.viewTransitionName = '';
         await update();
         if (source && title) title.style.viewTransitionName = 'day-title';
     });
+    activeTransition = vt;
     // ready odmítne, kdykoli se animace nespustí: přeskočený přechod (další začal dřív, AbortError),
     // přerušený přechod (změna velikosti okna, třeba otočení telefonu nebo lišta prohlížeče: InvalidStateError)
     // i chyba v update. Obsah se ale vymění vždy, chybí jen animace, takže ready spolkneme celé.
     // Skutečná chyba v update se ukáže jednou, přes updateCallbackDone (nezachycené odmítnutí v konzoli);
-    // AbortError a InvalidStateError tam znamenají jen přeskočení. finished se nesmí přerušit.
+    // AbortError a InvalidStateError tam znamenají jen přeskočení.
     const skipped = (e) => { if (e?.name !== 'AbortError' && e?.name !== 'InvalidStateError') throw e; };
     vt.ready.catch(() => {});
     vt.updateCallbackDone.catch(skipped);
-    try { await vt.finished; } catch { /* pro jistotu: await se nesmí přerušit */ }
-    if (title) title.style.viewTransitionName = '';
-    if (source) source.style.viewTransitionName = '';
+    // Uklidit jen když je to pořád poslední přechod (jinak už jméno patří novému)
+    vt.finished.catch(() => {}).then(() => {
+        if (activeTransition !== vt) return;
+        activeTransition = null;
+        if (title) title.style.viewTransitionName = '';
+        if (source) source.style.viewTransitionName = '';
+    });
+    await vt.updateCallbackDone.catch(() => {}); // obsah je na místě; animace už neblokuje
 }
 
 /* ── obrazovky (mobil) ─────────────────────────────────────────────────── */

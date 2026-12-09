@@ -7,7 +7,8 @@ const { test, expect, school, NOW, LESSON } = require('./support/fixtures');
 
 const LIMIT = { authFetch: 6000, signIn: 8000, read: 8000 };
 const SAVED_AT = Date.parse('2026-11-04T08:15:00+01:00');
-const saved = (data) => JSON.stringify({ data, timestamp: SAVED_AT, ttl: 1 });
+/* Uložená kopie téhož týdne: week je datum pondělí tak, jak ho čte weekParam() (pondělí 2. 11. v Praze o půlnoci = 1. 11. v ISO/UTC). */
+const saved = (data) => JSON.stringify({ data, timestamp: SAVED_AT, ttl: 1, week: '2026-11-01' });
 /** Uložená kopie 2.A z minula: 1. hodina ve středu v učebně Z99 (čerstvá data mají A101). */
 const OLD_COPY = school.docs['timetables/Class_C2A_Actual'].data.map(l => (l.day === 2 && l.hour === 1 ? { ...l, room: 'Z99' } : l));
 const SAVED = {
@@ -86,6 +87,18 @@ test.describe('Časové limity kroků startu', () => {
     await expect.poll(() => page.evaluate(() => window.__beforeRetry)).toBeUndefined();
     // po obnovení je uložený rozvrh zase hned na obrazovce
     await expect(page.locator('#timetable')).toContainText('Z99');
+  });
+
+  test('přihlášení se zasekne, uložená kopie bez pole week z dneška: rozvrh je hned, bez čekání na přihlášení', async ({ page, app }) => {
+    // kopie uložená před zavedením pole week: týden se odvodí z jejího data uložení (pondělí 2. 11. → 1. 11.)
+    const weekless = {
+      bakalari_cache_definitions: saved(school.docs['definitions/current']),
+      bakalari_cache_timetable_Class_C2A_actual: JSON.stringify({ data: OLD_COPY, timestamp: SAVED_AT, ttl: 1 }),
+    };
+    await page.clock.install({ time: NOW });
+    await app.open('/', { time: null, storage: weekless, slow: { signIn: 'hang' }, requireSignIn: true });
+    await expect(page.locator('#timetable')).toContainText('Z99');
+    await expect(page.locator('#valueDropdownLabel')).toHaveText('2.A');
   });
 
   test('čtení rozvrhu z Firestore se zasekne, nic uloženého: po limitu hláška se „Zkusit znovu“', async ({ page, app }) => {
@@ -169,5 +182,54 @@ test.describe('Uložený rozvrh hned, kostra při první návštěvě', () => {
     await app.open('/', { time: null, slow: { signIn: 3000 }, reducedMotion: 'reduce' });
     await expect(page.locator(isMobile ? '#overview .ov-hero--skel' : '#timetableSkeleton .g-skel').first()).toBeVisible();
     expect(await page.evaluate(() => document.getAnimations().filter(a => a.animationName === 'g-skel-breathe' && a.playState === 'running').length)).toBe(0);
+  });
+});
+
+/** Vybere třídu v hledání (mobil: spodní panel, počítač nemá tlačítko). */
+async function pickClass(page, label) {
+  await page.click('#valueDropdownTrigger');
+  await page.locator('#searchResults .sr-pick').filter({ hasText: label }).first().click();
+}
+
+/**
+ * Hlídá, jestli se během přepnutí objeví kostra přehledu (.ov-hero--skel) nebo
+ * kostra mřížky (#timetableSkeleton bez .hidden): MutationObserver zapíše každý výskyt.
+ */
+function watchSkeletons() {
+  window.__skelSeen = [];
+  const check = () => {
+    if (document.querySelector('#overview .ov-hero--skel')) window.__skelSeen.push('přehled');
+    const grid = document.getElementById('timetableSkeleton');
+    if (grid && !grid.classList.contains('hidden')) window.__skelSeen.push('mřížka');
+  };
+  new MutationObserver(check).observe(document, { childList: true, subtree: true, attributes: true });
+  check();
+}
+
+test.describe('Přepnutí rozvrhu na telefonu: bez blikání kostry (B3, kolo 6)', () => {
+  test('podruhé do paměti: přepnutí na rozvrh v paměti neukáže kostru přehledu ani mřížky', async ({ page, app, isMobile }) => {
+    test.skip(!isMobile, 'přehled je na telefonu');
+    await app.open('/');
+    await app.timetableReady();
+    await pickClass(page, '2.B');
+    await app.timetableReady('2.B');
+    await pickClass(page, '2.A');
+    await app.timetableReady('2.A');
+    await page.evaluate(watchSkeletons);
+    await pickClass(page, '2.B');
+    await app.timetableReady('2.B');
+    await expect(page.locator('#overview .ov-hero:not(.ov-hero--skel)')).toBeVisible();
+    expect(await page.evaluate(() => window.__skelSeen), 'kostra se nesmí objevit').toEqual([]);
+  });
+
+  test('pomalé čtení bez kopie: kostra přehledu se ukáže a zmizí, až dorazí data', async ({ page, app, isMobile }) => {
+    test.skip(!isMobile, 'přehled je na telefonu');
+    await app.open('/', { slow: { 'timetables/Class_C2B_Actual': 300 } });
+    await app.timetableReady();
+    await pickClass(page, '2.B');
+    await expect(page.locator('#overview .ov-hero--skel')).toBeVisible();
+    await app.timetableReady('2.B');
+    await expect(page.locator('#overview .ov-hero--skel')).toHaveCount(0);
+    await expect(page.locator('#overview')).not.toHaveClass(/is-loading/);
   });
 });

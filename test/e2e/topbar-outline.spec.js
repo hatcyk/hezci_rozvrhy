@@ -5,7 +5,7 @@ const { test, expect } = require('./support/fixtures');
 
 const WANT = [25, 42, 79]; // #192A4F, reference #182A4F – #1A2B50
 const TOL = 12;
-const CONTROLS = ['#valueDropdownTrigger', '#layoutSeg', '.tt-sched', '#todayBtn', '#prevBtn', '#nextBtn', '#settingsToggle', '#notificationBell'];
+const CONTROLS = ['#layoutSeg', '.tt-sched', '#todayBtn', '#prevBtn', '#nextBtn', '#settingsToggle', '#notificationBell'];
 
 test.describe('Horní lišta bez světlých obrysů (tmavý motiv, počítač)', () => {
     test('ovládání lišty má výplň #192A4F ±12 a tmavou hranu, bez bílého rámečku', async ({ page, app, isMobile }) => {
@@ -30,5 +30,21 @@ test.describe('Horní lišta bez světlých obrysů (tmavý motiv, počítač)',
             if (Math.min(...edge) > 60) bad.push(`${st.s}: světlý obrys ${st.edge}`);
         }
         expect(bad, bad.join('\n')).toEqual([]);
+    });
+
+    test('rozvrh je na počítači jen nápis: bez výplně, obrysu a stínu', async ({ page, app, isMobile }) => {
+        test.skip(isMobile, 'mobil má tlačítko rozvrhu');
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await app.open('/', { theme: 'dark', layout: 'week-view' });
+        await app.timetableReady();
+        const st = await page.locator('#whoStatic').evaluate((el) => {
+            const cs = getComputedStyle(el);
+            return { bg: cs.backgroundColor, border: cs.borderTopColor, shadow: cs.boxShadow, tag: el.tagName, role: el.getAttribute('role') };
+        });
+        expect(st.tag).toBe('P');
+        expect(st.role).toBeNull();
+        expect(st.bg).toBe('rgba(0, 0, 0, 0)');
+        expect(st.border).toBe('rgba(0, 0, 0, 0)');
+        expect(st.shadow).toBe('none');
     });
 });

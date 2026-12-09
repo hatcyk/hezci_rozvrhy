@@ -184,7 +184,7 @@ test.describe('Výběr rozvrhu', () => {
     const now = page.locator(isMobile ? '#ovHero' : '#nowCard');
     await expect(now).toContainText('A101');
 
-    await page.click('#valueDropdownTrigger');
+    if (isMobile) await page.click('#valueDropdownTrigger');
     await page.fill('#searchInput', 'ukaz');
     await page.locator('.sr-pick').first().click();
     await expect(page.locator('#valueDropdownLabel')).toHaveText('Mgr. Jana Ukázková');
@@ -328,7 +328,7 @@ test.describe('Historie Dne (mobil)', () => {
   test('učebna z Volných učeben: „‹“ ukáže Přehled učebny na místě, Zpět pak vrátí do Volných učeben', async ({ page, app }) => {
     await app.open('/?view=rooms');
     const link = page.locator('#roomsResult .room-link').first();
-    const name = (await link.innerText()).trim();
+    const name = (await link.locator('.room-code').innerText()).trim();
     await link.click();
     await app.timetableReady(name);
     await expect(page.locator('html')).toHaveAttribute('data-screen', 'day');

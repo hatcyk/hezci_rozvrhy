@@ -55,13 +55,6 @@ export function isNightTime() {
 
     const isNight = now < sunrise || now > sunset;
 
-    console.log('isNightTime check:', {
-        currentTime: now.toLocaleTimeString('cs-CZ'),
-        sunrise: sunrise.toLocaleTimeString('cs-CZ'),
-        sunset: sunset.toLocaleTimeString('cs-CZ'),
-        isNight: isNight
-    });
-
     // It's night if current time is before sunrise OR after sunset
     return isNight;
 }

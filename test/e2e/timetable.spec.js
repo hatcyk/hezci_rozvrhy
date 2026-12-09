@@ -139,7 +139,7 @@ test.describe('Rozvrh', () => {
     await app.timetableReady();
 
     // Tlačítko s názvem rozvrhu otevře hledání s fokusem v poli (mobil panel, počítač nabídka v panelu)
-    await page.click('#valueDropdownTrigger');
+    await (isMobile ? page.click('#valueDropdownTrigger') : page.locator('#searchInput').focus()); // počítač: hledání je v panelu
     if (isMobile) await expect(page.locator('#searchSheet')).toHaveAttribute('open', '');
     await expect(page.locator('#searchInput')).toBeFocused();
     await page.keyboard.type('ukaz');
@@ -170,7 +170,7 @@ test.describe('Rozvrh', () => {
   test('hvězdička oblíbených je samostatné tlačítko vedle položky', async ({ page, app, isMobile }) => {
     await app.open('/');
     await app.timetableReady();
-    await page.click('#valueDropdownTrigger');
+    await (isMobile ? page.click('#valueDropdownTrigger') : page.locator('#searchInput').focus()); // počítač: hledání je v panelu
     const row = page.locator('#searchResults .sr-row').filter({ hasText: '2.B' }).first();
     const star = row.locator('.sr-fav');
     await expect(star).toHaveAttribute('aria-pressed', 'false');
@@ -183,14 +183,14 @@ test.describe('Rozvrh', () => {
     if (!isMobile) await expect(page.locator('#sideFavs .side-item')).toContainText('Třída 2.B');
   });
 
-  test('oblíbené nad limitem nových uživatelů (429): hvězdička se vrátí, toast řekne česky proč', async ({ page, app }) => {
+  test('oblíbené nad limitem nových uživatelů (429): hvězdička se vrátí, toast řekne česky proč', async ({ page, app, isMobile }) => {
     const LIMIT = { error: 'Příliš mnoho nových uživatelů z této sítě, zkuste to později.', retryAfterSec: 300 };
     await page.route('**/api/favorites/**', (route) => (route.request().method() === 'POST'
       ? route.fulfill({ status: 429, headers: { 'Retry-After': '300' }, json: LIMIT })
       : route.fulfill({ json: { favoriteTimetables: [] } })));
     await app.open('/');
     await app.timetableReady();
-    await page.click('#valueDropdownTrigger');
+    await (isMobile ? page.click('#valueDropdownTrigger') : page.locator('#searchInput').focus()); // počítač: hledání je v panelu
     const star = page.locator('#searchResults .sr-row').filter({ hasText: '2.B' }).first().locator('.sr-fav');
     await star.click();
     const toast = page.locator('.toast').filter({ hasText: 'Oblíbené se nepodařilo uložit.' });
@@ -291,4 +291,20 @@ test('detail hodiny (320 px): čas hodiny se nerozdělí na dva řádky', async 
     await expect(page.locator('#lessonModal')).not.toHaveAttribute('open', '');
   }
   expect(fails, 'čas hodiny na dvou řádcích').toEqual([]);
+});
+
+test.describe('Přepnutí na rozvrh, který se nenačte', () => {
+  test('učitel s odmítnutým čtením: starý rozvrh nezůstane pod jeho jménem, je vidět chyba', async ({ page, app, isMobile }) => {
+    await app.open('/', { denied: ['timetables/Teacher_T9_Actual'] });
+    await app.timetableReady('2.A');
+    await expect(page.locator('#timetable')).toContainText('A101');
+    if (isMobile) await page.click('#valueDropdownTrigger');
+    else await page.click('#searchInput');
+    await page.fill('#searchInput', 'Cvičná');
+    await page.locator('#searchResults .sr-pick').filter({ hasText: 'Cvičná' }).first().click();
+    await expect(page.locator('#error')).toBeVisible();
+    await expect(page.locator('#timetable')).not.toContainText('A101');
+    await expect(page.locator('#timetable .lesson')).toHaveCount(0);
+    await expect(page.locator('html')).not.toHaveAttribute('data-loading', 'true');
+  });
 });

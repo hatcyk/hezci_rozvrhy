@@ -123,6 +123,8 @@
   .who-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .who-kind[hidden] { display: none; }
   .who-chev { --is: 16px; }
+  /* nápis rozvrhu na počítači (místo tlačítka): nic se neklikne ani nevznítí, jen se ukazuje; mimo počítač skrytý */
+  .who--static { display: none; margin: 0; }
   .tb-head { min-width: 0; flex: 1; }
   .tb-title { font-size: var(--fs-title); font-weight: 700; letter-spacing: -.01em; line-height: 1.1; }
   /* podtitul (datum a rozvrh) se na úzkém telefonu zalomí, nezkrátí: jméno rozvrhu je v Dni jen tady */
@@ -371,6 +373,11 @@
     :root[data-screen="day"] .topbar { margin-bottom: 14px; }
     .tb-back { display: none; }
     .who { grid-area: who; min-height: var(--tap); font-size: var(--fs-body); }
+    .topbar > #valueDropdownTrigger { display: none; }
+    /* jen nápis, ne tlačítko: bez výplně, obrysu a stínu, aby nesváděl ke kliknutí */
+    .topbar .who--static, .topbar .who--static:hover {
+      display: inline-flex; padding-inline: 2px; background: none; border-color: transparent; box-shadow: none;
+    }
     .tb-head { grid-area: head; position: static; width: auto; height: auto; clip-path: none; overflow: visible; }
     :root[data-screen] .tb-head { position: static; width: auto; height: auto; clip-path: none; overflow: visible; white-space: normal; }
     :root[data-screen="day"] .who { display: inline-flex; }
@@ -415,7 +422,7 @@
     @media (min-width: 1080px) {
       dialog.g-sheet[data-closing] { transform: scale(.97); }
     }
-    ::view-transition-old(day-title), ::view-transition-new(day-title) { animation-duration: var(--t-slow); animation-timing-function: var(--ease-out); }
+    ::view-transition-old(day-title), ::view-transition-new(day-title) { animation-duration: .2s; animation-timing-function: var(--ease-out); }
   }
   @media (prefers-reduced-motion: reduce) {
     .menu-item.refreshing svg { animation: none; }

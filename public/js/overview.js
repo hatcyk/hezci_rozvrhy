@@ -542,6 +542,34 @@ export function showOverviewSkeleton() {
     if (ov && !ov.firstElementChild) ov.innerHTML = skeletonHtml();
 }
 
+/* Skeleton přehledu až po 150 ms, když data nedorazí (stejně jako u mřížky rozvrhu, B3):
+   z paměti se přehled vykreslí dřív a nebliká. */
+const SKELETON_DELAY_MS = 150;
+let skeletonTimer = null;
+
+/** Přehled čeká na data: ztlumí se a kostra se ukáže, jen když data nedorazí do 150 ms. */
+function awaitOverviewData() {
+    const ov = $('overview');
+    if (!ov) return;
+    clearTimeout(skeletonTimer);
+    ov.classList.add('is-loading');
+    ov.setAttribute('aria-busy', 'true');
+    skeletonTimer = setTimeout(() => {
+        skeletonTimer = null;
+        ov.innerHTML = skeletonHtml();
+    }, SKELETON_DELAY_MS);
+}
+
+/** Data přišla (nebo selhala): časovač pryč, přehled už není ztlumený. */
+function overviewDataDone() {
+    clearTimeout(skeletonTimer);
+    skeletonTimer = null;
+    const ov = $('overview');
+    if (!ov) return;
+    ov.classList.remove('is-loading');
+    ov.removeAttribute('aria-busy');
+}
+
 function skeletonHtml() {
     return `<div class="ov-hero ov-hero--skel" aria-hidden="true">
             <span class="g-skel sk-line" style="--w:30%"></span><span class="g-skel sk-line" style="--w:45%"></span>
@@ -616,7 +644,7 @@ function wire() {
     document.addEventListener('timetableloading', () => {
         if (!model.dataKey || model.dataKey === dataKeyOf()) return;
         invalidateOverview();
-        ov.innerHTML = skeletonHtml();
+        awaitOverviewData();
     });
     // Zúžení okna na mobil: přehled (a dlaždice učeben) hned, ne až za 15 s
     const mq = window.matchMedia && window.matchMedia('(max-width: 1079px)');
@@ -669,8 +697,13 @@ export async function tickOverview({ force = false } = {}) {
     // Obnovená data stejná jako vykreslená (uložená kopie při startu, pak čerstvá): nepřekreslovat
     let changed = fresh;
     if (fresh) {
-        if (ov && (!model.actual || !ov.querySelector('.ov-hero'))) ov.innerHTML = skeletonHtml();
-        const ok = await loadData(force);
+        if (ov && (!model.actual || !ov.querySelector('.ov-hero'))) awaitOverviewData();
+        let ok;
+        try {
+            ok = await loadData(force);
+        } finally {
+            overviewDataDone();
+        }
         changed = ok !== 'same';
         if (!ok) {
             if (keyOf() !== key) return; // mezitím se vybral jiný rozvrh, vykreslí ho jeho vlastní obnovení

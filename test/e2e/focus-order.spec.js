@@ -39,11 +39,14 @@ test.describe('Fokus nad plovoucí lištou (mobil)', () => {
 
 test.describe('Pořadí fokusu v liště (počítač)', () => {
   test.skip(({ isMobile }) => isMobile, 'dvouřádková lišta je jen na počítači');
-  test('Tab prochází lištu po řádcích: rozvrh, týden, Jen změny, akce, pak Den / Týden a Dnes ‹ ›', async ({ page, app }) => {
+  test('Tab prochází lištu po řádcích: týden, Jen změny, akce, pak Den / Týden a Dnes ‹ ›', async ({ page, app }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await app.open('/', { reducedMotion: 'reduce' });
     await app.timetableReady();
-    await page.locator('#valueDropdownTrigger').focus();
+    // rozvrh je na počítači jen nápis (#whoStatic), tlačítko je skryté a fokus ho nenavštíví
+    await expect(page.locator('#valueDropdownTrigger')).toBeHidden();
+    await expect(page.locator('#whoStatic')).toBeVisible();
+    await page.locator('.tt-sched .schedule-type-btn').first().focus();
     const stops = [];
     for (let i = 0; i < 16; i++) {
       const s = await page.evaluate(() => {
@@ -56,10 +59,39 @@ test.describe('Pořadí fokusu v liště (počítač)', () => {
       stops.push(s);
       await page.keyboard.press('Tab');
     }
-    expect(stops.length).toBeGreaterThanOrEqual(12);
+    expect(stops.length).toBeGreaterThanOrEqual(11);
+    expect(stops.some(s => s.name.startsWith('Třída')), 'tlačítko rozvrhu se nesmí objevit').toBe(false);
     // řádek se smí změnit jen jednou (z prvního na druhý), nikdy zpět nahoru
     const rows = stops.map(s => (s.top < stops[0].top + 30 ? 1 : 2));
     const back = rows.findIndex((r, i) => i > 0 && r < rows[i - 1]);
     expect(back, `pořadí: ${stops.map((s, i) => `${s.name} (${rows[i]})`).join(' → ')}`).toBe(-1);
+  });
+});
+
+test.describe('Rozvrh v horní liště: nápis na počítači, tlačítko na mobilu', () => {
+  test('na počítači je nápis s názvem rozvrhu a tlačítko je skryté i pro klávesnici', async ({ page, app, isMobile }) => {
+    test.skip(isMobile, 'mobil má tlačítko, viz další test');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await app.open('/', { reducedMotion: 'reduce' });
+    await app.timetableReady();
+    const who = page.locator('#whoStatic');
+    await expect(who).toBeVisible();
+    await expect(who.locator('.who-name')).toHaveText('2.A');
+    await expect(who.locator('.who-kind')).toHaveText('Třída');
+    await expect(page.locator('#valueDropdownTrigger')).toBeHidden();
+    await page.locator('#searchInput').focus();
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.press('Tab');
+      const onTrigger = await page.evaluate(() => document.activeElement && document.activeElement.id === 'valueDropdownTrigger');
+      expect(onTrigger, `Tab č. ${i + 1} skončil na skrytém tlačítku rozvrhu`).toBe(false);
+    }
+  });
+
+  test('na mobilu je tlačítko rozvrhu viditelné a nápis skrytý', async ({ page, app, isMobile }) => {
+    test.skip(!isMobile, 'počítač má nápis, viz předchozí test');
+    await app.open('/', { reducedMotion: 'reduce' });
+    await app.timetableReady();
+    await expect(page.locator('#valueDropdownTrigger')).toBeVisible();
+    await expect(page.locator('#whoStatic')).toBeHidden();
   });
 });

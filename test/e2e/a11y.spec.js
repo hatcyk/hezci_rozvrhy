@@ -47,9 +47,9 @@ const STATES = [
     await app.openDay(true);
     await expect(page.locator('.card').first()).toBeVisible();
   }],
-  ['hledání s výsledky', '/', async (page, app) => {
+  ['hledání s výsledky', '/', async (page, app, isMobile) => {
     await app.timetableReady();
-    await page.click('#valueDropdownTrigger');
+    await (isMobile ? page.click('#valueDropdownTrigger') : page.locator('#searchInput').focus()); // počítač: hledání je v panelu
     await page.keyboard.type('a');
     await expect(page.locator('#searchResults .sr-row').first()).toBeVisible();
   }],

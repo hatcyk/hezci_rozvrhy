@@ -3,8 +3,9 @@
  */
 
 import { fetchDefinitionsFromFirebase, fetchTimetableFromFirebase, fetchAggregateFromFirebase, watchAggregateFromFirebase, authenticateWithFirebase, getIdToken, getCurrentUserId, withTimeout, isTimeout, STEP_LIMITS } from './firebase-client.js';
-import { setCache, getCacheEvenExpired, getCacheAge, TTL } from './cache.js';
+import { setCache, getCacheEvenExpired, getCacheEntry, getCacheAge, TTL } from './cache.js';
 import { setOfflineMode, isOffline } from './offline.js';
+import { weekKeyOf } from './utils.js';
 
 /**
  * Call a per-user API endpoint with `Authorization: Bearer <Firebase ID token>`
@@ -84,7 +85,6 @@ export function cachedTimetable(type, id, scheduleType) {
 export async function fetchDefinitions() {
     // Check session cache first
     if (sessionCache.definitions) {
-        console.log('Using session-cached definitions');
         return sessionCache.definitions;
     }
 
@@ -130,35 +130,95 @@ export async function fetchDefinitions() {
     }
 }
 
+/* Obnova rozvrhu na pozadí (B3): jedna běžící obnova na uložený klíč. */
+const timetableRefresh = new Map(); // persistKey -> Promise
+// Rozpracovaná čtení Firestore podle persistKey: souběžní volající (předčtení + Enter, obnova) čekají na jedno
+const networkReads = new Map();
+
 /**
- * Fetch timetable from Firebase
- * Falls back to localStorage cache when offline.
+ * Čerstvá kopie se liší od uložené: timetable.js překreslí rozvrh, pokud je
+ * na obrazovce (bez něj by prošlá kopie zůstala až do dalšího výběru).
  */
-export async function fetchTimetable(type, id, scheduleType, date = null, { early = false, noWait = false } = {}) {
+function announceFreshTimetable(detail) {
+    if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('timetablefresh', { detail }));
+}
+
+/** Týden uložené kopie: pole `week`, a když chybí (kopie před jeho zavedením), den uložení. */
+function savedWeekOf(saved) {
+    if (saved.week) return saved.week;
+    if (!Number.isFinite(saved.timestamp)) return null;
+    return weekKeyOf(new Date(saved.timestamp));
+}
+
+/** Čtení rozvrhu z Firestore; souběžný dotaz na stejný rozvrh dostane tentýž Promise (jedno čtení). */
+function readTimetableNetwork(type, id, scheduleType, persistKey) {
+    let read = networkReads.get(persistKey);
+    if (!read) {
+        read = (async () => {
+            if (signInGate) await signInGate;
+            return fetchTimetableFromFirebase(type, id, scheduleType);
+        })().finally(() => networkReads.delete(persistKey));
+        networkReads.set(persistKey, read);
+    }
+    return read;
+}
+
+/** Načte čerstvý rozvrh na pozadí; při změně oznámí `timetablefresh`. Chyba je tichá (zůstane uložená kopie). */
+function refreshTimetableInBackground({ type, id, scheduleType, week, sessionKey, persistKey, previous }) {
+    if (timetableRefresh.has(persistKey)) return;
+    const job = (async () => {
+        const data = await readTimetableNetwork(type, id, scheduleType, persistKey);
+        // Session cache se plní až z odpovědi Firestore (ne z uložené kopie): jinak by se obnova nespustila
+        sessionCache.timetables.set(sessionKey, data);
+        setCache(persistKey, data, TTL.TIMETABLE, week);
+        if (isOffline() && navigator.onLine) setOfflineMode(false);
+        if (JSON.stringify(data) !== JSON.stringify(previous)) announceFreshTimetable({ type, id, scheduleType });
+    })()
+        .catch((error) => console.warn(`Background refresh of timetable failed: ${persistKey}`, error?.message || error))
+        .finally(() => timetableRefresh.delete(persistKey));
+    timetableRefresh.set(persistKey, job);
+}
+
+/**
+ * Fetch timetable from Firebase (stale-while-revalidate, B3):
+ *  - session cache → hned;
+ *  - offline → uložená kopie v jakémkoli stáří;
+ *  - uložená kopie téhož týdne (any age) → hned, a na pozadí se načte čerstvá
+ *    (jednou za relaci; timetablefresh při změně);
+ *  - jinak Firestore (po přihlášení).
+ * @param {{ early?: boolean, noWait?: boolean, quiet?: boolean }} [opts]
+ *   early/noWait: bez uložené kopie se nečeká na přihlášení (viz níže);
+ *   quiet: předčtení – nemění stav offline režimu a nehlásí chyby (predictive prefetch)
+ */
+export async function fetchTimetable(type, id, scheduleType, date = null, { early = false, noWait = false, quiet = false, network = false } = {}) {
     const sessionKey = `${type}_${id}_${scheduleType}_${date || 'current'}`;
     const persistKey = timetableKey(type, id, scheduleType);
+    const week = date || null;
 
     // Check session cache first
-    if (sessionCache.timetables.has(sessionKey)) {
-        console.log(`Using session-cached timetable: ${sessionKey}`);
-        return sessionCache.timetables.get(sessionKey);
-    }
+    if (sessionCache.timetables.has(sessionKey)) return sessionCache.timetables.get(sessionKey);
 
     // If browser reports offline, prefer cached data immediately
     if (!navigator.onLine) {
         const cached = getCacheEvenExpired(persistKey);
         if (cached) {
-            console.log(`📴 Offline — using cached timetable: ${persistKey}`);
             sessionCache.timetables.set(sessionKey, cached);
-            setOfflineMode(true, getCacheAge(persistKey));
+            if (!quiet) setOfflineMode(true, getCacheAge(persistKey));
             return cached;
         }
     }
 
+    // Uložená kopie téhož týdne se ukáže hned, bez čekání na síť či přihlášení, a čerstvá
+    // se načte na pozadí. Session cache (plní se až z odpovědi Firestore) brání dalším čtením v relaci.
+    // network: ruční obnovení – čeká se na Firestore (uložená kopie jen jako záloha při chybě)
+    // Kopie uložené před zavedením pole week nemá týden: odvodí se z jejího data uložení
+    const saved = network ? null : getCacheEntry(persistKey);
+    if (saved && saved.data && savedWeekOf(saved) === (week || weekKeyOf(new Date()))) {
+        refreshTimetableInBackground({ type, id, scheduleType, week, sessionKey, persistKey, previous: saved.data });
+        return saved.data;
+    }
+
     if (signInGate) {
-        // Not kept in the session cache: the refresh after the sign-in reads Firestore
-        const saved = early ? getCacheEvenExpired(persistKey) : null;
-        if (saved) return saved;
         // noWait: an optional extra of the first paint (next week in the overview) - not now
         if (early && noWait) throw new Error('Rozvrh se načte po přihlášení.');
         await signInGate;
@@ -167,28 +227,24 @@ export async function fetchTimetable(type, id, scheduleType, date = null, { earl
     try {
         // Note: Firebase stores data by scheduleType (Actual/Permanent/Next),
         // not by date. The backend prefetches all schedule types.
-        const data = await fetchTimetableFromFirebase(type, id, scheduleType);
+        const data = await readTimetableNetwork(type, id, scheduleType, persistKey);
 
         sessionCache.timetables.set(sessionKey, data);
-        setCache(persistKey, data, TTL.TIMETABLE);
+        setCache(persistKey, data, TTL.TIMETABLE, week);
 
         if (isOffline() && navigator.onLine) setOfflineMode(false);
 
-        console.log(`Loaded timetable from Firebase: ${sessionKey} (${data.length} lessons)`);
-
         return data;
     } catch (error) {
-        console.error(`Failed to fetch timetable:`, error);
+        if (!quiet) console.error(`Failed to fetch timetable:`, error);
 
         // Network/Firebase failure — fall back to any cached copy
         const cached = getCacheEvenExpired(persistKey);
         if (cached) {
-            console.warn(`⚠️ Using cached timetable (fetch failed): ${persistKey}`);
             sessionCache.timetables.set(sessionKey, cached);
-            setOfflineMode(true, getCacheAge(persistKey));
+            if (!quiet) setOfflineMode(true, getCacheAge(persistKey));
             return cached;
         }
-
         throw error;
     }
 }
@@ -333,8 +389,13 @@ export function clearSessionCache() {
     sessionCache.definitions = null;
     sessionCache.timetables.clear();
     aggregateSession.clear();
+    statusSession = null;
     console.log('Session cache cleared');
 }
+
+/* Stav serveru (/api/status) se pamatuje 60 s; souběžné dotazy sdílejí jeden požadavek (B2). */
+const STATUS_SESSION_MS = 60 * 1000;
+let statusSession = null; // { value, at } nebo { promise } (právě probíhající dotaz)
 
 /**
  * Ask our backend how fresh the timetable data is (contract S4).
@@ -342,9 +403,29 @@ export function clearSessionCache() {
  * case, and a false outage alarm would only confuse.
  * `lastStatus` is the result of the last prefetch run; 'partial' means a part
  * of the timetables was not refreshed.
+ * The answer is kept for 60 s and concurrent callers share one request;
+ * `fresh: true` skips the memory (the periodic check in main.js).
+ * @param {{ fresh?: boolean }} [opts]
  * @returns {Promise<{ isHealthy: boolean, dataAgeMin: number|null, lastSuccessAt: string|null, lastStatus: string|null }>}
  */
-export async function fetchBackendStatus() {
+export function fetchBackendStatus({ fresh = false } = {}) {
+    if (!fresh && statusSession) {
+        if (statusSession.promise) return statusSession.promise;
+        if (Date.now() - statusSession.at < STATUS_SESSION_MS) return Promise.resolve(statusSession.value);
+    }
+    // Vlastní odkaz: odpověď staršího dotazu nesmí přepsat novější
+    const mine = {};
+    mine.promise = requestBackendStatus().then(({ value, ok }) => {
+        if (statusSession !== mine) return value;
+        statusSession = ok ? { value, at: Date.now() } : null;
+        return value;
+    });
+    statusSession = mine;
+    return mine.promise;
+}
+
+/** Jeden dotaz na /api/status; `ok` říká, zda přišla skutečná odpověď (jen ta se pamatuje). */
+async function requestBackendStatus() {
     // The start waits for this answer too: a hang counts as "unreachable"
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     try {
@@ -357,19 +438,22 @@ export async function fetchBackendStatus() {
 
         if (!response.ok) {
             console.error('⚠️ Failed to fetch backend status');
-            return { isHealthy: true, dataAgeMin: null, lastSuccessAt: null };
+            return { ok: false, value: { isHealthy: true, dataAgeMin: null, lastSuccessAt: null } };
         }
 
         return {
-            isHealthy: data.isHealthy !== false,
-            dataAgeMin: Number.isFinite(data.dataAgeMin) ? data.dataAgeMin : null,
-            lastSuccessAt: data.lastSuccessAt || null,
-            lastStatus: typeof data.lastStatus === 'string' ? data.lastStatus : null,
+            ok: true,
+            value: {
+                isHealthy: data.isHealthy !== false,
+                dataAgeMin: Number.isFinite(data.dataAgeMin) ? data.dataAgeMin : null,
+                lastSuccessAt: data.lastSuccessAt || null,
+                lastStatus: typeof data.lastStatus === 'string' ? data.lastStatus : null,
+            },
         };
     } catch (error) {
         if (controller && isTimeout(error)) controller.abort();
         console.error('⚠️ Backend status check failed:', error.message);
-        return { isHealthy: true, dataAgeMin: null, lastSuccessAt: null };
+        return { ok: false, value: { isHealthy: true, dataAgeMin: null, lastSuccessAt: null } };
     }
 }
 
