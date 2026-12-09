@@ -22,13 +22,14 @@ test.describe('Změny dnes', () => {
     expect(classRows.find(r => r.startsWith('3.'))).toMatch(/Suplování/i);
 
     // Tabule čte dva souhrnné dokumenty, ne rozvrhy všech tříd. Na pozadí se
-    // načte jen uložený rozvrh, aby byla záložka „Rozvrh“ hned připravená
-    // (návrh G: rám aplikace ukazuje v přehledu i počet volných učeben, proto smí číst freeRooms).
+    // načte uložený rozvrh a jeho ostatní týdny (předčtení, B4), aby byla záložka „Rozvrh“
+    // hned připravená (návrh G: rám aplikace ukazuje v přehledu i počet volných učeben, proto smí číst freeRooms).
     const reads = await page.evaluate(() => window.__reads.filter(p => p.startsWith('aggregates/') || p.startsWith('timetables/')));
     const aggs = new Set(reads.filter(p => p.startsWith('aggregates/')));
     expect(aggs.has('aggregates/changes_Actual') && aggs.has('aggregates/changes_Next')).toBe(true);
     expect([...aggs].filter(p => !/^aggregates\/(changes|freeRooms)_(Actual|Next)$/.test(p))).toEqual([]);
-    expect(reads.filter(p => p.startsWith('timetables/') && p !== 'timetables/Class_C2A_Actual')).toEqual([]);
+    // jen rozvrh uložené třídy (C2A) ve všech týdnech; rozvrhy ostatních tříd se nečtou
+    expect(reads.filter(p => p.startsWith('timetables/') && !p.startsWith('timetables/Class_C2A_'))).toEqual([]);
   });
 
   test('filtr třídy a vyučujícího se propíše do adresy', async ({ page, app }) => {
