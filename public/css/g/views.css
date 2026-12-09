@@ -172,7 +172,7 @@
   .room-until { font-size: var(--fs-caption); font-weight: 500; line-height: 1.25; color: var(--tx-2); }
   .room-item.is-editing { display: grid; gap: 8px; padding: 12px; }
   .room-item.is-editing .room-code { align-self: center; }
-  .room-item.is-editing .room-hide { width: 100%; min-height: var(--tap); justify-content: center; }
+  .room-item.is-editing .room-hide { width: 100%; min-height: var(--tap); justify-content: center; background: var(--solid); }
   .room-hide:hover { color: var(--tx); background: var(--solid-strong); }
   .rooms-empty { padding: 18px 12px; }
   .rooms-skel-head { height: 22px; width: 45%; margin: 14px 16px 12px; }

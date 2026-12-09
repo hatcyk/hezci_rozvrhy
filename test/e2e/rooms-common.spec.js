@@ -1,6 +1,6 @@
 // Volné učebny (agregát freeRooms, smlouva S3) a Společné volno (výpočet
 // z rozvrhů vybraných vyučujících a tříd).
-const { test, expect } = require('./support/fixtures');
+const { test, expect, axeViolations } = require('./support/fixtures');
 
 const slotTitles = (page) => page.locator('.rooms-slot-title');
 
@@ -190,6 +190,13 @@ test.describe('Volné učebny: start aplikace', () => {
     expect(await page.evaluate(() => window.__marker)).toBe('stay');
   });
 
+  test('režim úprav ve světlém motivu: fokus na první Skrýt a axe bez porušení', async ({ page, app }) => {
+    await app.open('/?view=rooms', { theme: 'light' });
+    await expect(page.locator('#roomsResult .room-link').first()).toBeVisible();
+    await page.click('#roomsEdit');
+    await expect(page.locator('#roomsResult button.room-hide').first()).toBeFocused();
+    expect(await axeViolations(page)).toEqual([]);
+  });
 });
 
 test.describe('Společné volno', () => {

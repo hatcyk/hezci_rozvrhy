@@ -130,7 +130,12 @@ function wire() {
     $('roomsNow').addEventListener('click', () => { pick = null; render(); });
     $('roomsResult').addEventListener('click', onRoomAction);
     $('roomsHiddenList').addEventListener('click', onRoomAction);
-    $('roomsEdit').addEventListener('click', () => { editing = !editing; render(); });
+    $('roomsEdit').addEventListener('click', () => {
+        editing = !editing;
+        render();
+        // Fokus na první přepínač Skrýt (bez dlaždic na Hotovo)
+        if (editing) ($('roomsResult').querySelector('button.room-hide') || $('roomsEditDone')).focus();
+    });
     $('roomsEditDone').addEventListener('click', () => { editing = false; render(); $('roomsEdit').focus(); });
     // „Zkusit znovu“ v chybovém stavu i v hlášce nad seznamem
     $('roomsView').addEventListener('click', (e) => {
