@@ -4,6 +4,7 @@ import { days } from './constants.js';
 import { getTodayIndex, getMondayOfWeek, setPressed } from './utils.js';
 import { fetchTimetable } from './api.js';
 import { populateDropdown, getDropdownValue } from './dropdown.js';
+import { weekParam, prefetchSiblingWeeksWhenIdle } from './timetable-prefetch.js';
 import { refreshNextLessonWidget } from './next-lesson.js';
 import { DAY_SHORT, addDays, czDate, weekMonday, dayChangeEntries, isThisWeek } from './rozvrh-core.js';
 import { czPlural } from './changes-core.js';
@@ -249,7 +250,7 @@ export async function loadTimetable({ early = false, keepShown = false } = {}) {
     try {
         // The current Monday is only part of the session-cache key, so a tab left
         // open over a weekend does not keep serving last week's timetable.
-        const dateParam = getMondayOfWeek(0).toISOString().split('T')[0]; // Format: YYYY-MM-DD
+        const dateParam = weekParam(); // Format: YYYY-MM-DD
 
         const data = await fetchTimetable(state.selectedType, id, state.selectedScheduleType, dateParam, { early });
         if (superseded()) return;
@@ -282,6 +283,8 @@ export async function loadTimetable({ early = false, keepShown = false } = {}) {
         // Overview, "now" card and the counts for the freshly loaded timetable
         refreshNextLessonWidget();
         document.dispatchEvent(new CustomEvent('timetableloaded'));
+        // Ostatní týdny téhož rozvrhu se předčtou, až bude prohlížeč v klidu (B4)
+        prefetchSiblingWeeksWhenIdle(state.selectedType, id, state.selectedScheduleType);
 
     } catch (e) {
         if (superseded()) return;

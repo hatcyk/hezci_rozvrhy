@@ -24,6 +24,7 @@ import { openBottomSheet, closeBottomSheet } from './bottom-sheet.js';
 import { isFavorite, toggleFavorite } from './favorites.js';
 import { state, updateState } from './state.js';
 import { esc, abbreviateTeacherName } from './utils.js';
+import { prefetchTimetableSoon } from './timetable-prefetch.js';
 
 const MOBILE_QUERY = '(max-width: 1079px)';
 const RECENT_KEY = 'recentTimetables';
@@ -481,6 +482,11 @@ export function initCustomDropdown(onChangeCallback) {
         }
     });
 
+    // Předčtení rozvrhu, na který uživatel míří (B4)
+    results.addEventListener('pointerover', onPrefetchIntent);
+    results.addEventListener('focusin', onPrefetchIntent);
+    results.addEventListener('pointerdown', onPrefetchIntent);
+
     // Počítač: klik mimo hledání nebo odchod tabulátorem nabídku zavře
     document.addEventListener('pointerdown', (e) => {
         if (menuOpen && !isMobile() && dom.valueDropdown && !dom.valueDropdown.contains(e.target)) closeMenu();
@@ -505,6 +511,9 @@ export function initCustomDropdown(onChangeCallback) {
         const item = e.target.closest('.side-item');
         if (item) selectTimetable(item.dataset.type, item.dataset.id);
     });
+    $('sideFavs')?.addEventListener('pointerover', onPrefetchIntent);
+    $('sideFavs')?.addEventListener('focusin', onPrefetchIntent);
+    $('sideFavs')?.addEventListener('pointerdown', onPrefetchIntent);
 
     document.addEventListener('keydown', onGlobalKeydown);
     document.addEventListener('favoriteschanged', syncFavoriteUi);
@@ -521,6 +530,20 @@ function syncFavoriteUi() {
         b.setAttribute('aria-pressed', String(fav));
         b.title = fav ? 'Odebrat z oblíbených' : 'Přidat do oblíbených';
     });
+}
+
+/**
+ * Předčtení (B4): rozvrh z hledání nebo z oblíbených se načte, když na něj uživatel míří.
+ * Počítač: najetí myší nebo fokus; mobil: ťuknutí (pointerdown).
+ */
+function onPrefetchIntent(e) {
+    const item = e.target.closest?.('.sr-pick, .side-item');
+    if (!item) return;
+    const mobile = isMobile();
+    if (mobile ? e.type !== 'pointerdown' : e.type === 'pointerdown') return;
+    const { type, id } = item.dataset;
+    if (!type || !id || (type === state.selectedType && id === currentValue)) return;
+    prefetchTimetableSoon(type, id, state.selectedScheduleType);
 }
 
 /** Hvězdička: stav se změní hned, uložení běží na pozadí (favorites.js). */
