@@ -26,7 +26,7 @@ test.describe('Chybějící nebo nedostupný agregát', () => {
     await expect(page.locator('#kioskBoard')).toContainText('Změny se teď nedaří načíst');
   });
 
-  for (const [name, opts] of [['dokumenty chybí', { docs: MISSING }], ['čtení odmítnuto', { denied: AGGS }]]) {
+  for (const [name, opts, roomsText] of [['dokumenty chybí', { docs: MISSING }, 'Přehled volných učeben zatím není k dispozici'], ['čtení odmítnuto', { denied: AGGS }, 'Volné učebny se nepodařilo načíst']]) {
     test(`pohled Změny: ${name}`, async ({ page, app }) => {
       await app.open('/?view=changes', opts);
       await expect(page.locator('#changesList')).toContainText('Přehled změn zatím není k dispozici');
@@ -35,7 +35,7 @@ test.describe('Chybějící nebo nedostupný agregát', () => {
 
     test(`pohled Volné učebny: ${name}`, async ({ page, app }) => {
       await app.open('/?view=rooms', opts);
-      await expect(page.locator('#roomsResult')).toContainText('Přehled volných učeben zatím není k dispozici');
+      await expect(page.locator('#roomsResult')).toContainText(roomsText);
       await expect(page.locator('#roomsResult')).toHaveAttribute('aria-busy', 'false');
     });
   }

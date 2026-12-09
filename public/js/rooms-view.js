@@ -3,9 +3,13 @@
  * next lesson, from aggregates/freeRooms_Actual|Next (S3). Rooms that are
  * free by the timetable can still be booked for something else, so the view
  * says so, and rooms that are no use (gym, lab with a key…) can be hidden.
+ *
+ * Loading: the saved copy shows first, the fresh data follow under one time
+ * limit, and a failure says why and offers „Zkusit znovu“. The status line is
+ * filled in when /api/status answers, never before the board.
  */
 
-import { fetchAggregate, fetchBackendStatus } from './api.js';
+import { fetchAggregate, fetchBackendStatus, storedAggregate } from './api.js';
 import { rasterHours, freeRoomsAt, defaultRoomSlots, hourLabel, parseHiddenRooms, toggleHiddenRoom } from './rooms-core.js';
 import { dayLabel, isoDate, mondayIso, addDaysIso, freshnessText, czPlural } from './changes-core.js';
 import { timetableUrl } from './view-route.js';
@@ -13,8 +17,11 @@ import { esc, setPressed } from './utils.js';
 import { updateViewParams, openTimetable } from './view-router.js';
 import { icon } from './changes-render.js';
 import { lessonTimes } from './constants.js';
+import { withTimeout, isTimeout } from './firebase-client.js';
 
 const HIDDEN_KEY = 'hiddenRooms';
+/** Celkový limit načtení obou agregátů: pohled se nesmí zaseknout na skeletonu. */
+const LOAD_LIMIT_MS = 10_000;
 const WHEN_LABEL = {
     now: 'Teď',
     upcoming: 'Nejbližší hodina',
@@ -30,8 +37,11 @@ const LEAD_LABEL = {
     picked: 'Volné',
 };
 
-let model = null;
+let model = null; // { Actual, Next, failure }: agregáty (nebo null) a důvod, proč se něco nenačetlo
+let status = null; // /api/status, doplní se až dorazí
 let pick = null; // { week, day, hour } chosen by the user, null = by the clock
+let pendingParams = null; // parametry z adresy, dokud nedorazí data
+let lastPrimary = null; // slot nahoře, podle něj se píše řádek aktuálnosti
 let wired = false;
 let loadSeq = 0;
 const $ = (id) => document.getElementById(id);
@@ -41,6 +51,26 @@ function readHidden() {
 }
 function writeHidden(list) {
     try { localStorage.setItem(HIDDEN_KEY, JSON.stringify(list)); } catch { /* private mode: session only */ }
+}
+
+/** Tvar agregátu { free: { "<den>-<hodina>": [...] } }; jiný tvar je poškozený (null = žádná data). */
+const isWellFormed = (data) => !data || (typeof data.free === 'object' && data.free !== null);
+
+/** Uložená kopie, jen když má použitelný tvar (poškozenou kopii nezobrazujeme). */
+function usableStored(id) {
+    const stored = storedAggregate(id);
+    return stored && isWellFormed(stored.data) ? stored : null;
+}
+
+const hasData = (m) => !!(m && ((m.Actual && m.Actual.data) || (m.Next && m.Next.data)));
+
+/** Krátký důvod pro uživatele. */
+function reasonOf(error) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'bez připojení';
+    if (error && error.code === 'permission-denied') return 'přístup odepřen (permission-denied)';
+    if (isTimeout(error)) return 'vypršel časový limit';
+    if (error && error.code === 'invalid') return 'poškozená data';
+    return 'chyba spojení';
 }
 
 /** Monday of a week's aggregate (or computed when the data have no weekStart). */
@@ -61,6 +91,25 @@ function slotFromDate(date, now) {
         for (let day = 0; day < 5; day++) if (dateOf(week, day, now) === date) return { week, day };
     }
     return null;
+}
+
+/** Den a hodina z adresy (date, hour); null, když nejsou v datech. */
+function pickFromParams(params) {
+    if (!params.date) return null;
+    const found = slotFromDate(params.date, new Date());
+    if (!found) return null;
+    const hours = rasterHours(model[found.week].data);
+    const hour = params.hour !== undefined && hours.includes(Number(params.hour)) ? Number(params.hour) : hours[0];
+    return hour !== undefined ? { ...found, hour } : null;
+}
+
+/** Nová data do stavu; čekající parametry adresy se použijí jednou. */
+function setModel(next) {
+    model = next;
+    if (pendingParams) {
+        pick = pickFromParams(pendingParams);
+        pendingParams = null;
+    }
 }
 
 function wire() {
@@ -85,6 +134,13 @@ function wire() {
     $('roomsNow').addEventListener('click', () => { pick = null; render(); });
     $('roomsResult').addEventListener('click', onRoomAction);
     $('roomsHiddenList').addEventListener('click', onRoomAction);
+    // „Zkusit znovu“ v chybovém stavu i v hlášce nad seznamem
+    $('roomsView').addEventListener('click', (e) => {
+        if (!e.target.closest('[data-rooms-retry]')) return;
+        load({ fresh: true }).then(() => {
+            if (document.activeElement === document.body) $('roomsTitle').focus({ preventScroll: true });
+        });
+    });
 }
 
 function onRoomAction(e) {
@@ -112,31 +168,78 @@ function currentSlots(now) {
     return defaultRoomSlots(now, rasterHours(base));
 }
 
+/**
+ * Jeden agregát, nebo důvod chyby. Nikdy nevyhodí výjimku: poškozený tvar
+ * (free není objekt) je chyba, ne prázdný výsledek.
+ */
+async function loadOne(id, fresh) {
+    try {
+        const value = await fetchAggregate(id, { fresh });
+        if (value && !isWellFormed(value.data)) {
+            throw Object.assign(new Error(`${id}: poškozená data`), { code: 'invalid' });
+        }
+        return { value };
+    } catch (error) {
+        console.error('[učebny]', id, error?.message || error);
+        return { error };
+    }
+}
+
+/** Oba agregáty pod společným časovým limitem. */
+async function fetchRooms(fresh) {
+    const pair = Promise.all([loadOne('freeRooms_Actual', fresh), loadOne('freeRooms_Next', fresh)]);
+    try {
+        return await withTimeout(pair, LOAD_LIMIT_MS);
+    } catch (error) {
+        console.error('[učebny]', error.message);
+        return [{ error }, { error }];
+    }
+}
+
+/** Načtení: uložená kopie hned (pokud je), pak čerstvá data. */
+async function load({ fresh = false } = {}) {
+    const seq = ++loadSeq;
+    const root = $('roomsResult');
+    root.setAttribute('aria-busy', 'true');
+    // Řádek aktuálnosti nečeká na obsah ani na data: doplní se, až odpoví server
+    fetchBackendStatus().then((next) => {
+        if (seq !== loadSeq) return;
+        status = next;
+        renderFreshness();
+    });
+    try {
+        if (!hasData(model)) {
+            const stored = { Actual: usableStored('freeRooms_Actual'), Next: usableStored('freeRooms_Next') };
+            if (hasData(stored)) {
+                setModel({ ...stored, failure: null });
+                render();
+            } else {
+                root.innerHTML = skeletonHtml();
+            }
+        }
+        const [actual, next] = await fetchRooms(fresh);
+        if (seq !== loadSeq) return; // novější načtení tohle nahradilo
+        const failed = [actual, next].find((r) => r.error);
+        setModel({
+            Actual: actual.value !== undefined ? actual.value : usableStored('freeRooms_Actual'),
+            Next: next.value !== undefined ? next.value : usableStored('freeRooms_Next'),
+            failure: failed ? reasonOf(failed.error) : null,
+        });
+    } catch (error) {
+        console.error('[učebny]', error);
+        if (seq !== loadSeq) return;
+        setModel({ Actual: null, Next: null, failure: 'neočekávaná chyba' });
+    }
+    root.setAttribute('aria-busy', 'false');
+    render();
+}
+
 /** Show the view. Params from the URL: date (YYYY-MM-DD) and hour. */
 export async function enterRoomsView(params = {}) {
     wire();
-    const seq = ++loadSeq;
-    $('roomsResult').setAttribute('aria-busy', 'true');
-    if (!model) $('roomsResult').innerHTML = skeletonHtml();
-    const [actual, next, status] = await Promise.all([
-        fetchAggregate('freeRooms_Actual').catch(() => null),
-        fetchAggregate('freeRooms_Next').catch(() => null),
-        fetchBackendStatus(),
-    ]);
-    if (seq !== loadSeq) return;
-    model = { Actual: actual, Next: next, status };
-    $('roomsResult').setAttribute('aria-busy', 'false');
-
     pick = null;
-    if (params.date) {
-        const found = slotFromDate(params.date, new Date());
-        if (found) {
-            const hours = rasterHours(model[found.week].data);
-            const hour = params.hour !== undefined && hours.includes(Number(params.hour)) ? Number(params.hour) : hours[0];
-            if (hour !== undefined) pick = { ...found, hour };
-        }
-    }
-    render();
+    pendingParams = params;
+    await load({ fresh: false });
 }
 
 function skeletonHtml() {
@@ -205,21 +308,56 @@ function leadHtml(slot, hidden, now) {
     return `<strong class="rooms-lead-num">${esc(LEAD_LABEL[slot.when] || 'Volné')}: ${res.rooms.length}</strong> <span class="rooms-lead-when">${esc(when)}</span>`;
 }
 
+/** Chybový stav: důvod a Zkusit znovu. Data nejsou k dispozici, je to něco jiného. */
+function renderFailure(reason, now) {
+    ['roomsDay', 'roomsHour', 'roomsNow'].forEach(id => { $(id).disabled = true; });
+    $('roomsLead').innerHTML = '';
+    $('roomsNotice').hidden = true;
+    lastPrimary = null;
+    $('roomsResult').innerHTML = `<div class="g-empty g-veil rooms-empty">${icon('wifi-off')}<strong>Volné učebny se nepodařilo načíst.</strong>`
+        + `<span>Důvod: ${esc(reason)}.</span><button type="button" class="g-btn g-btn--small" data-rooms-retry>${icon('refresh-cw')}Zkusit znovu</button></div>`;
+    renderFreshness(now);
+    renderHidden([], readHidden());
+}
+
+/** Řádek aktuálnosti podle toho, co je nahoře. */
+function renderFreshness(now = new Date()) {
+    const src = lastPrimary && model && model[lastPrimary.week];
+    $('roomsFreshness').textContent = freshnessText({
+        lastSuccessAt: status && status.lastSuccessAt,
+        generatedAt: src && src.data && src.data.generatedAt,
+        fromCache: !!(src && src.fromCache),
+        cacheAgeMs: src && src.cacheAgeMs,
+    }, now);
+}
+
 function render() {
     if (!model) return;
     const now = new Date();
-    const hidden = readHidden();
-    const hasData = (model.Actual && model.Actual.data) || (model.Next && model.Next.data);
+    try {
+        renderBoard(now);
+    } catch (error) {
+        // Výjimka při vykreslení nesmí nechat skeleton ani prázdnou plochu
+        console.error('[učebny] vykreslení', error);
+        renderFailure('chyba zobrazení', now);
+    }
+}
 
-    if (!hasData) {
+function renderBoard(now) {
+    const hidden = readHidden();
+    if (!hasData(model)) {
+        if (model.failure) return renderFailure(model.failure, now);
         ['roomsDay', 'roomsHour', 'roomsNow'].forEach(id => { $(id).disabled = true; });
         $('roomsLead').innerHTML = '';
+        $('roomsNotice').hidden = true;
+        lastPrimary = null;
         $('roomsResult').innerHTML = `<div class="g-empty g-veil rooms-empty">${icon('clock')}<strong>Přehled volných učeben zatím není k dispozici.</strong><span>Vznikne po příštím stažení dat z Bakalářů – zkuste to prosím později.</span></div>`;
-        $('roomsFreshness').textContent = freshnessText({ lastSuccessAt: model.status && model.status.lastSuccessAt }, now);
+        renderFreshness(now);
         renderHidden([], hidden);
         return;
     }
     ['roomsDay', 'roomsHour', 'roomsNow'].forEach(id => { $(id).disabled = false; });
+    if (pick && !(model[pick.week] && model[pick.week].data)) pick = null;
 
     let primary;
     let secondary;
@@ -231,6 +369,7 @@ function render() {
     } else {
         ({ primary, secondary } = currentSlots(now));
     }
+    lastPrimary = primary;
 
     // Day + hour pickers reflect what is shown
     const days = [];
@@ -249,14 +388,14 @@ function render() {
 
     $('roomsLead').innerHTML = leadHtml(primary, hidden, now);
     $('roomsResult').innerHTML = slotSection(primary, 1, hidden, now) + slotSection(secondary, 2, hidden, now);
+    renderFreshness(now);
 
-    const src = primary && model[primary.week];
-    $('roomsFreshness').textContent = freshnessText({
-        lastSuccessAt: model.status && model.status.lastSuccessAt,
-        generatedAt: src && src.data && src.data.generatedAt,
-        fromCache: !!(src && src.fromCache),
-        cacheAgeMs: src && src.cacheAgeMs,
-    }, now);
+    const notice = $('roomsNotice');
+    notice.hidden = !model.failure;
+    notice.innerHTML = model.failure
+        ? `${icon('wifi-off')}<span>Data se nepodařilo obnovit (${esc(model.failure)}).</span>`
+            + `<button type="button" class="g-btn g-btn--small" data-rooms-retry>${icon('refresh-cw')}Zkusit znovu</button>`
+        : '';
 
     const allRooms = [...((model.Actual && model.Actual.data && model.Actual.data.rooms) || []), ...((model.Next && model.Next.data && model.Next.data.rooms) || [])];
     renderHidden(allRooms, hidden);

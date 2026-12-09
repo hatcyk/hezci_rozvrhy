@@ -12,7 +12,7 @@ test.describe('Volné učebny', () => {
     await expect(slotTitles(page).nth(1)).toHaveText(/^Další hodina.*2\. hodina/s);
     await expect(page.locator('#roomsNow')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('#roomsResult .room-link').first()).toBeVisible();
-    await expect(page.locator('#roomsView .view-note')).toContainText('rozvrhu');
+    await expect(page.locator('#roomsView p.view-note')).toContainText('rozvrhu');
   });
 
   test('skrytí učebny přežije obnovení stránky, fokus přejde na „Skryté učebny“', async ({ page, app }) => {
@@ -55,6 +55,54 @@ test.describe('Volné učebny', () => {
     await app.open('/?view=rooms', { time: '2026-11-06T16:30:00+01:00' });
     await expect(slotTitles(page).first()).toHaveText(/Příští školní den.*pondělí 9\. 11\./s);
   });
+});
+
+test.describe('Volné učebny: načítání', () => {
+  const CACHE = (app, id) => JSON.stringify({ data: app.school.docs[`aggregates/${id}`], timestamp: Date.parse('2026-11-04T07:00:00+01:00'), ttl: 600000 });
+
+  test('bez uložené kopie a s nedoběhlým čtením: do 11 s chybový stav s Zkusit znovu, ne skeleton', async ({ page, app }) => {
+    await app.open('/?view=rooms', { stalled: ['aggregates/freeRooms_Actual', 'aggregates/freeRooms_Next'] });
+    await expect(page.locator('#roomsResult [data-rooms-retry]')).toBeVisible({ timeout: 11_000 });
+    await expect(page.locator('#roomsResult')).toContainText('vypršel časový limit');
+    await expect(page.locator('#roomsResult .g-skel')).toHaveCount(0);
+    await expect(page.locator('#roomsResult')).toHaveAttribute('aria-busy', 'false');
+    await expect(page.locator('#roomsDay')).toBeDisabled();
+  });
+
+  test('čtení odmítnuto: chybový stav s důvodem a Zkusit znovu', async ({ page, app }) => {
+    await app.open('/?view=rooms', { denied: ['aggregates/freeRooms_Actual', 'aggregates/freeRooms_Next'] });
+    await expect(page.locator('#roomsResult')).toContainText('Volné učebny se nepodařilo načíst');
+    await expect(page.locator('#roomsResult')).toContainText('permission-denied');
+    await expect(page.locator('#roomsResult [data-rooms-retry]')).toBeVisible();
+  });
+
+  test('uložená kopie a nedoběhlé čtení: ukáže se kopie s poznámkou o stáří', async ({ page, app }) => {
+    await app.open('/?view=rooms', {
+      stalled: ['aggregates/freeRooms_Actual', 'aggregates/freeRooms_Next'],
+      storage: { bakalari_cache_aggregate_freeRooms_Actual: CACHE(app, 'freeRooms_Actual'), bakalari_cache_aggregate_freeRooms_Next: CACHE(app, 'freeRooms_Next') },
+    });
+    await expect(slotTitles(page).first()).toBeVisible();
+    await expect(page.locator('#roomsResult .room-link').first()).toBeVisible();
+    await expect(page.locator('#roomsFreshness')).toContainText('uložená data');
+    await expect(page.locator('#roomsResult [data-rooms-retry]')).toHaveCount(0);
+  });
+
+  test('poškozený agregát (free není objekt): chybový stav, ne skeleton', async ({ page, app }) => {
+    await app.open('/?view=rooms', {
+      docs: { 'aggregates/freeRooms_Actual': { free: null }, 'aggregates/freeRooms_Next': { free: null } },
+    });
+    await expect(page.locator('#roomsResult')).toContainText('poškozená data');
+    await expect(page.locator('#roomsResult [data-rooms-retry]')).toBeVisible();
+    await expect(page.locator('#roomsResult .g-skel')).toHaveCount(0);
+  });
+
+  test('jeden agregát poškozený: druhý se ukáže a nad seznamem je hláška s Zkusit znovu', async ({ page, app }) => {
+    await app.open('/?view=rooms', { docs: { 'aggregates/freeRooms_Next': { free: null } } });
+    await expect(page.locator('#roomsResult .room-link').first()).toBeVisible();
+    await expect(page.locator('#roomsNotice')).toContainText('poškozená data');
+    await expect(page.locator('#roomsNotice [data-rooms-retry]')).toBeVisible();
+  });
+
 });
 
 test.describe('Společné volno', () => {

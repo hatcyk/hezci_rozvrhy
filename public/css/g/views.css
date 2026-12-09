@@ -148,6 +148,9 @@
   .rooms-lead-when { font-size: var(--fs-body); font-weight: 500; color: var(--tx-2); }
   .rooms-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .rooms-grid[aria-busy="true"] { cursor: progress; }
+  .rooms-grid > .g-empty { grid-column: 1 / -1; }
+  .rooms-notice[hidden] { display: none; }
+  .rooms-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
   .rooms-slot { min-width: 0; }
   .rooms-slot-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin: 2px 2px 10px; }
   .rooms-slot-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: var(--fs-body); font-weight: 600; }
