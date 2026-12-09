@@ -376,7 +376,7 @@
       animation: g-band-a 19s ease-in-out infinite alternate;
     }
     :root:not([data-theme="light"]):not([data-background="static"]):not([data-kiosk]) .g-sky .r-b {
-      animation: g-band-b 27s ease-in-out infinite;
+      animation: g-band-b 27s ease-in-out infinite alternate;
     }
     :root:not([data-theme="light"]):not([data-background="static"]):not([data-kiosk]) .g-sky .r-c {
       animation: g-band-c 23s ease-in-out infinite;

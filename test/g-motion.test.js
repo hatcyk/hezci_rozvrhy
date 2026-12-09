@@ -88,6 +88,26 @@ test('animace jen bez omezeného pohybu, nebo ji omezený pohyb vypne', () => {
     assert.deepStrictEqual(bad.map((a) => `${a.file}: ${a.selector} { animation: ${a.value} }`), []);
 });
 
+// Plynulá smyčka pásů: nekonečný pás buď běží střídavě (alternate), nebo má shodné snímky 0 % a 100 %,
+// jinak na konci každého běhu přeskočí zpět na začátek.
+test('živé pozadí: nekonečný pás nepřeskočí na konci smyčky', () => {
+    const css = fs.readFileSync(path.join(DIR, 'base.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const bands = ALL.filter((a) => /\.g-sky \.r-[abc]$/.test(a.selector) && timing(a.value).count === Infinity);
+    assert.strictEqual(bands.length, 3, 'tři nekonečné pásy');
+    for (const a of bands) {
+        if (/\balternate\b/.test(a.value)) continue;
+        const name = a.value.split(/\s+/).find((t) => /^g-band-/.test(t));
+        const kf = new RegExp(`@keyframes ${name}\\s*\\{((?:[^{}]|\\{[^{}]*\\})*)\\}`).exec(css);
+        assert.ok(kf, `${a.selector}: chybí @keyframes ${name}`);
+        const frame = (pct) => {
+            const m = new RegExp(`(?:^|[\\s}])${pct}%\\s*\\{([^}]*)\\}`).exec(kf[1]);
+            assert.ok(m, `${name}: chybí snímek ${pct} %`);
+            return m[1].replace(/\s+/g, ' ').trim();
+        };
+        assert.strictEqual(frame(0), frame(100), `${a.selector}: snímky 0 % a 100 % se liší (skok na konci smyčky), přidej alternate`);
+    }
+});
+
 test('živé pozadí: pásy se hýbou jen v tmavém motivu, mimo kiosk, a jen bez omezeného pohybu', () => {
     const css = fs.readFileSync(path.join(DIR, 'base.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     assert.match(css, /\.g-sky\s*\{\s*display:\s*none;?\s*\}/, 'vrstvy pozadí jsou ve výchozím stavu skryté');
