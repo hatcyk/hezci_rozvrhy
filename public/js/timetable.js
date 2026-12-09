@@ -289,6 +289,15 @@ export async function loadTimetable({ early = false, keepShown = false, network 
 
     } catch (e) {
         if (superseded()) return;
+        // Starý rozvrh nesmí zůstat pod jménem nového: při chybě se mřížka vyčistí (kostra se ještě nespustila)
+        if (!inPlace) {
+            clearTimeout(skeletonTimer);
+            shownKey = '';
+            dom.timetableGrid.innerHTML = '';
+            updateState('currentTimetableData', []);
+            dom.timetableGrid.classList.remove('is-loading');
+            dom.timetableGrid.removeAttribute('aria-busy');
+        }
         dom.errorDiv.textContent = e.message;
         dom.errorDiv.classList.remove('hidden');
         document.dispatchEvent(new CustomEvent('timetableloaded', { detail: { error: e.message } }));
