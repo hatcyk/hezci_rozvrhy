@@ -144,6 +144,18 @@ test('otevřený panel nebo klávesnice pozastaví pásy; zavření a zavřená 
     assert.equal(skyEl.hasAttribute('data-paused'), false, 'zavřená klávesnice');
 });
 
+test('dialog otevřený mimo openBottomSheet pásy nepozastaví (po zavření by nepřišla žádná událost)', async () => {
+    const { initSky } = await import('../public/js/sky.js');
+    const sync = initSky();
+    document.hidden = false;
+    rootAttrs.delete('data-keyboard');
+    document.querySelector = () => ({}); // dialog.g-sheet[open] existuje, ale sheetchange nepřišel
+    try {
+        sync();
+        assert.equal(skyEl.hasAttribute('data-paused'), false);
+    } finally { delete document.querySelector; }
+});
+
 /* ── HTML ───────────────────────────────────────────────────────────────── */
 
 test('Nastavení → Vzhled: přepínač „Animované pozadí“ (role switch, bez pevného stavu, popis)', () => {

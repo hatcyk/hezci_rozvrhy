@@ -64,8 +64,9 @@ export function initSky() {
         const sky = document.getElementById('sky');
         if (!sky) return;
         const keyboard = document.documentElement.getAttribute('data-keyboard') !== null;
-        const panel = sheetsOpen > 0 || (typeof document.querySelector === 'function' && !!document.querySelector('dialog.g-sheet[open]'));
-        sky.toggleAttribute('data-paused', !!document.hidden || panel || keyboard);
+        // jen počet ze sheetchange: dialog otevřený mimo openBottomSheet (např. upozornění na motiv) by se
+        // po zavření nikdy neohlásil a pásy by zůstaly stát
+        sky.toggleAttribute('data-paused', !!document.hidden || sheetsOpen > 0 || keyboard);
     };
     document.addEventListener('visibilitychange', sync);
     document.addEventListener('sheetchange', (e) => {
