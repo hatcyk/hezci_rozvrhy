@@ -8,8 +8,8 @@ const INSETS = { top: 59, topMax: 59, left: 0, leftMax: 0, right: 0, rightMax: 0
 const KB = 390; // 403 px z 874 přepočtené na 844
 
 /** Podstrčí rozměry visualViewport (klávesnice, posun) a pošle resize + scroll. */
-function keyboard(page, { open = true, offsetTop = 0 } = {}) {
-  return page.evaluate(({ kb, open, offsetTop }) => {
+async function keyboard(page, { open = true, offsetTop = 0 } = {}) {
+  await page.evaluate(({ kb, open, offsetTop }) => {
     const vv = window.visualViewport;
     const h = open ? innerHeight - kb : innerHeight;
     Object.defineProperty(vv, 'height', { configurable: true, get: () => h });
@@ -17,6 +17,8 @@ function keyboard(page, { open = true, offsetTop = 0 } = {}) {
     vv.dispatchEvent(new Event('resize'));
     vv.dispatchEvent(new Event('scroll'));
   }, { kb: KB, open, offsetTop });
+  // viewport.js zapisuje nejvýš jednou za snímek: počkat, až zápis doběhne
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
 }
 
 const box = (page, sel) => page.locator(sel).evaluate(el => { const b = el.getBoundingClientRect(); return { top: b.top, bottom: b.bottom }; });
@@ -51,6 +53,9 @@ test.describe('Hledání s klávesnicí na telefonu', () => {
 
     for (const offsetTop of [0, 300]) {
       await keyboard(page, { offsetTop });
+      // proměnné jsou na otevřeném panelu, <html> žádné inline --vv-* nemá (jinak by se přepočítával celý dokument)
+      expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--vv-h')), 'html bez --vv-h').toBe('');
+      expect(await page.evaluate(() => document.querySelector('#searchSheet').style.getPropertyValue('--vv-h')), 'panel má --vv-h').toBe(`${844 - KB}px`);
       const visTop = offsetTop;
       const visBottom = offsetTop + 844 - KB;
       const s = await box(sheet, ':scope');
@@ -76,13 +81,14 @@ test.describe('Hledání s klávesnicí na telefonu', () => {
     await expect(page.locator('#searchFab')).toBeVisible();
   });
 
-  test('klávesnice nad obsahem stránky: plovoucí lišta a lupa nevisí přes obsah', async ({ page, app }) => {
+  test('klávesnice mimo panel: sledování je vypnuté, lišta a lupa zůstávají (pole mimo panely lišta nezakrývá)', async ({ page, app }) => {
     await app.open('/?view=common');
     await expect(page.locator('#commonTitle')).toBeVisible();
     await expect(page.locator('#viewNav')).toBeVisible();
     await keyboard(page);
-    await expect(page.locator('#viewNav')).toBeHidden();
-    await expect(page.locator('#searchFab')).toBeHidden();
+    await expect(page.locator('html')).not.toHaveAttribute('data-keyboard', '');
+    await expect(page.locator('#viewNav')).toBeVisible();
+    await expect(page.locator('#searchFab')).toBeVisible();
     await keyboard(page, { open: false });
     await expect(page.locator('#viewNav')).toBeVisible();
   });

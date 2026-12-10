@@ -5,7 +5,7 @@
  *    má pohyb zapnutý, světlý ho nemá (pásy tam nejsou). Kdo výslovně vypnul ('static'), zůstane vypnutý.
  *  - WCAG 2.2.2: pohyb delší než 5 s musí jít zastavit; přepínač v Nastavení ho zastaví i spustí.
  *  - prefers-reduced-motion: CSS pohyb nepustí a settings.js přepínač zablokuje; pásy stojí v klidové poloze.
- *  - Skrytá karta pozastaví pohyb (data-paused) a po návratu pokračuje.
+ *  - Skrytá karta, otevřený panel nebo klávesnice pohyb pozastaví (data-paused, initSky) a po návratu pokračuje.
  */
 
 export const BACKGROUND_KEY = 'background';
@@ -50,12 +50,32 @@ export function motionReduced() {
     return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 }
 
-/** Skrytá karta: pohyb pásů se pozastaví, po návratu pokračuje (bez smyčky v JS). */
+/**
+ * Pozastavení pohybu pásů (atribut data-paused na #sky, CSS ho zastaví přes animation-play-state, takže
+ * pohyb po zavření pokračuje ze stejného místa). Pohyb stojí, když:
+ *  - je skrytá karta (document.hidden),
+ *  - je otevřený nějaký panel (událost sheetchange z bottom-sheet.js; panel pásy zakrývá),
+ *  - je otevřená klávesnice (data-keyboard na <html>, viewport.js; pásy pod ní nejsou vidět).
+ * Vrací funkci, která stav přepočítá (volá ji i testy).
+ */
 export function initSky() {
+    let sheetsOpen = 0;
     const sync = () => {
         const sky = document.getElementById('sky');
-        if (sky) sky.toggleAttribute('data-paused', !!document.hidden);
+        if (!sky) return;
+        const keyboard = document.documentElement.getAttribute('data-keyboard') !== null;
+        // jen počet ze sheetchange: dialog otevřený mimo openBottomSheet (např. upozornění na motiv) by se
+        // po zavření nikdy neohlásil a pásy by zůstaly stát
+        sky.toggleAttribute('data-paused', !!document.hidden || sheetsOpen > 0 || keyboard);
     };
     document.addEventListener('visibilitychange', sync);
+    document.addEventListener('sheetchange', (e) => {
+        sheetsOpen = (e.detail && e.detail.count) || 0;
+        sync();
+    });
+    if (typeof MutationObserver === 'function') {
+        new MutationObserver(sync).observe(document.documentElement, { attributes: true, attributeFilter: ['data-keyboard'] });
+    }
     sync();
+    return sync;
 }

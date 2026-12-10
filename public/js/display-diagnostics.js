@@ -39,7 +39,7 @@ export function collectDisplayInfo({ win, doc, measureInsets = () => ({}) }) {
         { label: 'Bezpečná oblast dole', value: `${num(insets.bottom)} px` },
         { label: 'Bezpečná oblast vlevo', value: `${num(insets.left)} px` },
         { label: 'Klávesnice (data-keyboard)', value: yesNo(root.hasAttribute('data-keyboard')) },
-        { label: '--vv-h', value: (root.style && root.style.getPropertyValue('--vv-h')) || '—' },
+        { label: '--vv-h', value: (panel && panel.style && panel.style.getPropertyValue('--vv-h')) || '—' }, // na otevřeném panelu (viewport.js)
         { label: 'Otevřený panel', value: rect ? `${panel.id || 'panel'}: ${num(rect.top)} až ${num(rect.bottom)}` : 'žádný' },
     ];
 }

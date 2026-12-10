@@ -151,3 +151,29 @@ test.describe('Výsledky hledání v panelu zakryjí, co je pod nimi', () => {
     });
   }
 });
+
+test.describe('Lehčí sklo na telefonu (kolo 7)', () => {
+  test('telefon: lišta s lehčím rozostřením, panel bez rozostření a plný (nic pod ním neprosvítá); počítač beze změny', async ({ page, app, isMobile }) => {
+    await app.open('/');
+    await app.timetableReady();
+    const nav = await page.evaluate(() => getComputedStyle(document.querySelector('#viewNav')).backdropFilter);
+    await page.click('#settingsToggle');
+    await expect(page.locator('#settingsModal')).toHaveAttribute('open', '');
+    const sheet = await page.evaluate(() => {
+      const cs = getComputedStyle(document.querySelector('#settingsModal'));
+      return { blur: cs.backdropFilter, bg: cs.backgroundColor };
+    });
+    // rgb(r, g, b) = plná barva, rgba(r, g, b, a) = průhledná
+    const m = sheet.bg.match(/^rgba?\(([^)]*)\)$/);
+    const parts = m ? m[1].split(/[\s,/]+/).filter(Boolean) : [];
+    const alpha = parts.length > 3 ? Number(parts[3]) : 1;
+    if (isMobile) {
+      expect(nav, 'lišta na telefonu').toContain('blur(12px)');
+      expect(sheet.blur, 'panel na telefonu bez rozostření').toBe('none');
+      expect(alpha, `průhlednost panelu ${sheet.bg}`).toBe(1);
+    } else {
+      expect(sheet.blur, 'panel na počítači beze změny').toContain('blur(26px)');
+      expect(alpha).toBeLessThan(0.95);
+    }
+  });
+});

@@ -13,7 +13,7 @@
   .sheet .modal-close { width: var(--tap); height: var(--tap); --is: 20px; }
   .sheet .g-sheet-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 16px 24px; }
   .sheet--tall, .sheet.bottom-sheet-full { height: min(86dvh, 820px); }
-  /* klávesnice na telefonu (viewport.js: data-keyboard, --vv-top, --vv-h): iOS layout viewport nezmenší,
+  /* klávesnice na telefonu (viewport.js: data-keyboard na <html>, --vv-top a --vv-h na samotném panelu): iOS layout viewport nezmenší,
      klávesnice ho zakryje a viditelnou oblast případně posune dolů. Panel se drží viditelné oblasti nad
      klávesnicí, nesahá pod stavový řádek a seznam se posouvá uvnitř; domovská lišta je pod klávesnicí. */
   @media (max-width: 1079px) {
