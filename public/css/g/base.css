@@ -332,8 +332,8 @@
     max-width: min(560px, calc(100vw - 24px)); max-height: min(86dvh, 820px); overflow: auto;
   }
   .g-sheet::backdrop { background: var(--backdrop); }
-  /* na telefonu panel bez rozostření: plocha --sheet-phone je skoro neprůhledná (text přes pásy ≥ 4,5 : 1);
-     omezená průhlednost dává plnou plochu stejně (--sheet-phone = --solid-strong) */
+  /* na telefonu panel bez rozostření: plocha --sheet-phone je plná (přes průhlednou by prosvítal ostrý text
+     pod panelem); omezená průhlednost dává --solid-strong jako dřív */
   @media (max-width: 1079px) {
     .g-sheet { background: var(--sheet-phone); -webkit-backdrop-filter: none; backdrop-filter: none; }
   }
