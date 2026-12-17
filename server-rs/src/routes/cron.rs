@@ -20,7 +20,7 @@ use crate::error::{AppResult, app_error_message};
 use crate::fcm;
 use crate::lesson_reminder::send_lesson_reminders;
 use crate::notification_tracker::cleanup_old_notifications;
-use crate::routes::csp_report::not_found;
+use crate::routes::express::not_found;
 use crate::schedule_calculator::int_from_env;
 use crate::state::AppState;
 use crate::timezone_manager::{DEFAULT_PATTERN, format_prague_time};
@@ -107,8 +107,6 @@ fn merge_counts(body: &mut Value, counts: &Value) {
         }
     }
 }
-
-/// `error.message` of the Node error: the text without the variant prefix.
 
 /// JS truthiness of a JSON value.
 fn is_truthy(value: &Value) -> bool {

@@ -24,7 +24,7 @@ use crate::auth_middleware::{bearer_token, error_response, is_production_env, sa
 use crate::error::{AppError, AppResult, app_error_message};
 use crate::rate_limit::socket_ip;
 pub use crate::rate_limit::{client_ip, rate_limit_key};
-use crate::routes::csp_report::not_found;
+use crate::routes::express::not_found;
 use crate::state::AppState;
 use axum::Router;
 use axum::extract::{Extension, FromRequestParts, OriginalUri, RawQuery, Request, State};

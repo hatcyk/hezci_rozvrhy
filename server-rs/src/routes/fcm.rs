@@ -8,23 +8,20 @@
 //! - `limitWrites`: `limit_writes` on the per-router limiter (429), after the guard as in Node.
 //! - `verifyCronRequest` for `process-changes`: the [`CronAuth`] extractor, before the handler.
 
-use crate::auth_middleware::{
-    AuthUser, CronAuth, MAX_GUARD_BODY_BYTES, check_claimed_user_id, error_response,
-    is_legacy_user_id,
-};
+use crate::auth_middleware::{AuthUser, CronAuth, check_claimed_user_id, error_response, is_legacy_user_id};
 use crate::error::{AppError, AppResult};
 use crate::fcm::{derive_watch_index, process_pending_changes};
 use crate::rate_limit::{AttemptLimiter, AttemptLimiterOptions, socket_ip};
+use crate::routes::express::{decode_params, express_json, not_found, request_body};
 use crate::routes::new_users::admit_new_user;
 use crate::routes::validation::{is_plain_object, validate_fcm_token, validate_watched_timetables};
 use crate::ports::SendOutcome;
 use crate::state::AppState;
 use crate::store::{Doc, Op, Query, Write, array_remove};
-use axum::Router;
-use axum::body::to_bytes;
-use axum::extract::{Extension, OriginalUri, Path, Request, State};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::extract::{Extension, Path, Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::{Router, middleware};
+use axum::response::Response;
 use axum::routing::{MethodRouter, get, post};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -57,6 +54,10 @@ pub fn router() -> Router<AppState> {
     // Express answers other methods on these paths with its 404 page, not 405.
     app.layer(Extension(writes))
         .method_not_allowed_fallback(not_found)
+        // a `:userId` that does not decode is Express' 400 page, before the guard
+        .route_layer(middleware::from_fn(decode_params))
+        // the app-wide body parser (a no-op inside the app, where it ran already)
+        .layer(middleware::from_fn(express_json))
 }
 
 /// Registers `path` and, as Express does (non-strict routing), `path/` too.
@@ -78,67 +79,6 @@ fn json_reply(status: StatusCode, body: Value) -> Response {
 /// `{ error }` with 400, the answer of every rejected field.
 fn fail(message: &str) -> Response {
     json_reply(StatusCode::BAD_REQUEST, json!({ "error": message }))
-}
-
-/// Express' default error page (finalhandler), for the errors of `express.json()`.
-fn express_error_page(status: StatusCode, message: &str) -> Response {
-    let escaped = message
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;");
-    let html = format!(
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>{escaped}</pre>\n</body>\n</html>\n"
-    );
-    (
-        status,
-        [
-            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (header::CONTENT_SECURITY_POLICY, "default-src 'none'"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        ],
-        html,
-    )
-        .into_response()
-}
-
-/// Express' 404 for a method this path has no route for.
-async fn not_found(method: Method, OriginalUri(uri): OriginalUri) -> Response {
-    express_error_page(StatusCode::NOT_FOUND, &format!("Cannot {method} {uri}"))
-}
-
-/// Whether `express.json()` (type-is `application/json`) parses this request's body.
-fn is_json(headers: &HeaderMap) -> bool {
-    headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(';').next())
-        .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"))
-}
-
-/// `req.body` as `express.json({ limit: '50kb' })` leaves it. `None` (undefined in Express 5)
-/// when the body is not JSON; an empty JSON body is `{}`, as body-parser gives. A body that
-/// does not parse is Express' 400 page.
-fn parse_body(headers: &HeaderMap, bytes: &[u8]) -> Result<Option<Value>, Response> {
-    if !is_json(headers) {
-        return Ok(None);
-    }
-    if bytes.is_empty() {
-        return Ok(Some(json!({})));
-    }
-    let decoded = String::from_utf8_lossy(bytes);
-    let text = decoded.strip_prefix('\u{FEFF}').unwrap_or(&decoded);
-    let first = text
-        .trim_start_matches([' ', '\t', '\n', '\r'])
-        .chars()
-        .next();
-    if !matches!(first, Some('{' | '[')) {
-        return Err(express_error_page(StatusCode::BAD_REQUEST, "Bad Request"));
-    }
-    serde_json::from_str::<Value>(text)
-        .map(Some)
-        .map_err(|_| express_error_page(StatusCode::BAD_REQUEST, "Bad Request"))
 }
 
 /// `limitWrites`: counts one write of the signed-in user; answers 429 once the user has used up
@@ -182,11 +122,9 @@ impl Call {
         request: Request,
         writes: Option<&AttemptLimiter>,
     ) -> Result<Self, Response> {
-        let (parts, body) = request.into_parts();
-        let bytes = to_bytes(body, MAX_GUARD_BODY_BYTES)
-            .await
-            .map_err(|_| express_error_page(StatusCode::PAYLOAD_TOO_LARGE, "Payload Too Large"))?;
-        let body = parse_body(&parts.headers, &bytes)?;
+        let (parts, _) = request.into_parts();
+        // `req.body` of the app-wide express.json, which ran before the token check
+        let body = request_body(&parts.extensions).cloned();
         // requireUser: the userId the body names must be the signed-in one (400 bad format, 403 other user).
         check_claimed_user_id(&user.uid, body.as_ref().and_then(|b| b.get("userId")))?;
         if let Some(writes) = writes {

@@ -27,9 +27,8 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
 
-use axum::Router;
-use axum::body::to_bytes;
 use axum::extract::{OriginalUri, Request, State};
+use axum::{Router, middleware};
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header, request::Parts};
 use axum::response::Response;
 use axum::routing::{delete, get, post};
@@ -50,14 +49,12 @@ use crate::lesson_reminder::{LESSON_TIMES, send_lesson_reminders_with_options};
 use crate::notification_tracker::clear_notifications_for_date;
 use crate::ports::{FixedClock, SendOutcome};
 use crate::rate_limit::socket_ip;
-use crate::routes::csp_report::{error_page, not_found};
+use crate::routes::express::{express_json, not_found, request_body};
 use crate::schedule_calculator::{LessonTime, get_schedule_status};
 use crate::state::AppState;
 use crate::store::{Op, Query, Write};
 use crate::timezone_manager::get_prague_time_info;
 
-/// `express.json({ limit: '50kb' })` of routes/index.js (body-parser's "50kb" is 50 × 1024 bytes).
-const JSON_BODY_LIMIT: usize = 50 * 1024;
 
 /// Socket addresses `req.socket.remoteAddress` can have for this machine.
 const LOOPBACK_ADDRESSES: [&str; 3] = ["127.0.0.1", "::1", "::ffff:127.0.0.1"];
@@ -107,6 +104,8 @@ pub fn router() -> Router<AppState> {
         // Any other path or method ends in the Express 404 page, as in Node.
         .method_not_allowed_fallback(unknown)
         .fallback(unknown)
+        // the app-wide body parser (a no-op inside the app, where it ran already)
+        .layer(middleware::from_fn(express_json))
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -182,18 +181,11 @@ struct Admitted {
     body: Value,
 }
 
-/// The order of routes/index.js and routes/debug.js: the JSON body is read first (413 when
-/// bigger than 50kb, 400 when malformed), then the gate answers the 404 of the path.
+/// The order of routes/index.js and routes/debug.js: the app-wide JSON parser ran first (413
+/// when bigger than 50kb, 400 when malformed), then the gate answers the 404 of the path.
 async fn admit(state: &AppState, request: Request) -> Result<Admitted, Response> {
-    let (parts, body) = request.into_parts();
-    let body = if is_json(&parts.headers) {
-        let bytes = to_bytes(body, JSON_BODY_LIMIT)
-            .await
-            .map_err(|_| error_page(StatusCode::PAYLOAD_TOO_LARGE, "Payload Too Large"))?;
-        json_body(&bytes)?
-    } else {
-        json!({})
-    };
+    let (parts, _) = request.into_parts();
+    let body = request_body(&parts.extensions).cloned().unwrap_or_else(|| json!({}));
     if !debug_allowed(state, &parts) {
         return Err(not_found(parts.method.clone(), OriginalUri(original_uri(&parts))).await);
     }
@@ -220,30 +212,6 @@ async fn unknown(State(state): State<AppState>, request: Request) -> Response {
         }
         Err(response) => response,
     }
-}
-
-/// Whether `express.json()` (type-is `application/json`) parses this request's body.
-fn is_json(headers: &HeaderMap) -> bool {
-    headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(';').next())
-        .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"))
-}
-
-/// The JSON body as express.json reads it: empty is `{}`; a body that is not an object or an
-/// array is 400 (Express' error page), as is malformed JSON.
-fn json_body(bytes: &[u8]) -> Result<Value, Response> {
-    if bytes.is_empty() {
-        return Ok(json!({}));
-    }
-    let decoded = String::from_utf8_lossy(bytes);
-    let text: &str = decoded.strip_prefix('\u{FEFF}').unwrap_or(&decoded);
-    let first = text.trim_start_matches([' ', '\t', '\n', '\r']).chars().next();
-    if !matches!(first, Some('{' | '[')) {
-        return Err(error_page(StatusCode::BAD_REQUEST, "Bad Request"));
-    }
-    serde_json::from_str::<Value>(text).map_err(|_| error_page(StatusCode::BAD_REQUEST, "Bad Request"))
 }
 
 /// `req.query[name]` for a plain `name=` key. Absent gives `None`; a repeated key is an array in

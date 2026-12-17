@@ -13,9 +13,10 @@ use crate::auth_middleware::{authenticate, is_legacy_user_id, is_valid_user_id, 
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use crate::store::{Precondition, Write};
-use axum::body::{Body, to_bytes};
-use axum::extract::{OriginalUri, Request, State};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use crate::routes::express::{ReqBody, express_json, not_found};
+use axum::extract::State;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
@@ -26,8 +27,6 @@ use serde_json::{Value, json};
 const MIGRATIONS_COLLECTION: &str = "userMigrations";
 /// Attempts of one migration in all (`runTransaction` in Node); losing all is an error answer.
 const MIGRATION_ATTEMPTS: usize = crate::store::CONTENTION_ATTEMPTS;
-/// `express.json({ limit: '50kb' })` of routes/index.js, which reads the body before the route.
-const JSON_BODY_LIMIT: usize = 50 * 1024;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -36,6 +35,8 @@ pub fn router() -> Router<AppState> {
         .route("/auth/", post(post_auth))
         // Express answers other methods on this path with its 404 page, not 405.
         .method_not_allowed_fallback(not_found)
+        // the app-wide body parser (a no-op inside the app, where it ran already)
+        .layer(middleware::from_fn(express_json))
 }
 
 /// Result of [`migrate_legacy_user`].
@@ -141,50 +142,11 @@ fn migrated_settings(legacy: &Value, legacy_id: &str, now: &str) -> Value {
     Value::Object(settings)
 }
 
-/// Whether `express.json()` (type-is `application/json`) parses this request's body.
-fn is_json(headers: &HeaderMap) -> bool {
-    headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(';').next())
-        .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"))
-}
-
-/// `req.body.userId` if it is a string, as the app-wide `express.json({ limit: '50kb' })`
-/// leaves it. Only `application/json` bodies are read, and an empty one names no user. Like
-/// body-parser, the bytes are decoded as UTF-8 with replacement characters and without a
-/// byte order mark, and strict mode accepts only an object or an array. A body over the limit
-/// (413) or one that does not parse (400) never reaches the route in Node: the answer is
-/// Express' default error page.
-async fn requested_user_id(headers: &HeaderMap, body: Body) -> Result<Option<String>, Response> {
-    if !is_json(headers) {
-        return Ok(None);
-    }
-    let bytes = to_bytes(body, JSON_BODY_LIMIT)
-        .await
-        .map_err(|_| express_error_page(StatusCode::PAYLOAD_TOO_LARGE, "Payload Too Large"))?;
-    let decoded = String::from_utf8_lossy(&bytes);
-    let text = decoded.strip_prefix('\u{FEFF}').unwrap_or(&decoded);
-    if text.is_empty() {
-        return Ok(None);
-    }
-    let first = text.trim_start_matches([' ', '\t', '\n', '\r']).chars().next();
-    if !matches!(first, Some('{' | '[')) {
-        return Err(express_error_page(StatusCode::BAD_REQUEST, "Bad Request"));
-    }
-    match serde_json::from_str::<Value>(text) {
-        Ok(parsed) => Ok(parsed.get("userId").and_then(Value::as_str).map(str::to_string)),
-        Err(_) => Err(express_error_page(StatusCode::BAD_REQUEST, "Bad Request")),
-    }
-}
-
-async fn post_auth(State(state): State<AppState>, request: Request) -> Response {
-    let (parts, body) = request.into_parts();
-    let requested = match requested_user_id(&parts.headers, body).await {
-        Ok(requested) => requested,
-        Err(response) => return response,
-    };
-    match issue_identity(&state, &parts.headers, requested).await {
+/// `POST /api/auth`: `req.body.userId` if it is a string, as the app-wide `express.json`
+/// left it (a body it refuses never gets here: 400, 413 or 415 page before the route).
+async fn post_auth(State(state): State<AppState>, ReqBody(body): ReqBody, headers: HeaderMap) -> Response {
+    let requested = body.as_ref().and_then(|b| b.get("userId")).and_then(Value::as_str).map(str::to_string);
+    match issue_identity(&state, &headers, requested).await {
         Ok(response_body) => json_response(StatusCode::OK, response_body),
         Err(e) => {
             tracing::error!("Auth error: {e}");
@@ -236,37 +198,6 @@ fn json_response(status: StatusCode, body: Value) -> Response {
     res
 }
 
-/// Express' 404 for a method this path has no route for.
-async fn not_found(method: Method, OriginalUri(uri): OriginalUri) -> Response {
-    express_error_page(StatusCode::NOT_FOUND, &format!("Cannot {method} {uri}"))
-}
-
-/// Error page of Express' default handler (finalhandler, production form).
-fn express_error_page(status: StatusCode, message: &str) -> Response {
-    let html = format!(
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>{}</pre>\n</body>\n</html>\n",
-        escape_html(message)
-    );
-    (
-        status,
-        [
-            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (header::CONTENT_SECURITY_POLICY, "default-src 'none'"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        ],
-        html,
-    )
-        .into_response()
-}
-
-fn escape_html(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,6 +206,7 @@ mod tests {
     use crate::state::TestState;
     use crate::store::{Doc, MemoryStore, Query, Store};
     use async_trait::async_trait;
+    use axum::body::Body;
     use axum::http::Request as HttpRequest;
     use chrono::{DateTime, TimeZone, Utc};
     use http_body_util::BodyExt;
@@ -414,12 +346,12 @@ mod tests {
             let head = format!(r#"{{"userId":"{A}","pad":""#);
             format!("{head}{}\"}}", "x".repeat(total - head.len() - 2))
         };
-        let exact = with_pad(JSON_BODY_LIMIT);
+        let exact = with_pad(crate::routes::express::JSON_LIMIT);
         assert_eq!(exact.len(), 51_200);
         let (status, body) = post_json(&t.state, &exact, Some(&auth)).await;
         assert_eq!((status, body["userId"].as_str()), (StatusCode::OK, Some(A)), "50 kb is still accepted");
 
-        let (status, ct, text) = send(&t.state, "POST", "/auth", Some("application/json"), with_pad(JSON_BODY_LIMIT + 1).into_bytes(), Some(&auth)).await;
+        let (status, ct, text) = send(&t.state, "POST", "/auth", Some("application/json"), with_pad(crate::routes::express::JSON_LIMIT + 1).into_bytes(), Some(&auth)).await;
         assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
         assert_eq!(ct.as_deref(), Some("text/html; charset=utf-8"));
         assert_eq!(text, express_page("Payload Too Large"));
@@ -436,7 +368,8 @@ mod tests {
             let (status, ct, text) = send(&t.state, method, uri, None, Vec::new(), None).await;
             assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}");
             assert_eq!(ct.as_deref(), Some("text/html; charset=utf-8"));
-            let shown = uri.replace('&', "&amp;");
+            // finalhandler names the path only (`parseUrl.original(req).pathname`), not the query
+            let shown = uri.split('?').next().unwrap_or(uri);
             assert_eq!(text, express_page(&format!("Cannot {method} {shown}")));
         }
     }

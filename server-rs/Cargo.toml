@@ -33,7 +33,7 @@ subtle = "2.6.1"
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["full"] }
 tower = "0.5.3"
-tower-http = { version = "0.7.1", features = ["fs", "cors", "compression-gzip", "set-header", "trace"] }
+tower-http = { version = "0.7.1", features = ["fs", "cors", "compression-gzip", "decompression-gzip", "decompression-deflate", "set-header", "trace"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 url = "2.5.9"

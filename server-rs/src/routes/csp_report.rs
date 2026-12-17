@@ -9,11 +9,12 @@
 //! and line-separator characters escaped, so a forged report cannot add log lines
 //! or terminal escape sequences (see PORTING.md, "Known differences").
 use crate::bakalari_parser::js_number_to_string;
+use crate::routes::express::{JsonParser, ParsedBody, express_json, not_found};
 use crate::state::AppState;
 use axum::{
-    body::{to_bytes, Body},
-    extract::{OriginalUri, Request, State},
-    http::{header, HeaderMap, Method, StatusCode},
+    extract::{Request, State},
+    http::StatusCode,
+    middleware,
     response::{IntoResponse, Response},
     routing::post,
     Router,
@@ -25,11 +26,12 @@ use url::Url;
 
 /// Reports accepted per minute; the rest is answered with 204 but not logged.
 pub const MAX_REPORTS_PER_MINUTE: usize = 60;
-/// Express `limit: '10kb'` of the route's own JSON parser (csp-report, reports+json).
-const CSP_BODY_LIMIT: usize = 10 * 1024;
-/// Express `limit: '50kb'` of the app-wide JSON parser, which handles `application/json`
-/// before the route sees the request.
-const JSON_BODY_LIMIT: usize = 50 * 1024;
+/// The route's own `express.json({ type: [...], limit: '10kb' })`. `application/json` with a
+/// body is read by the app-wide parser (50kb) before, and then this one passes.
+const CSP_PARSER: JsonParser = JsonParser {
+    types: &["application/csp-report", "application/reports+json", "application/json"],
+    limit: 10 * 1024,
+};
 /// Reports taken from one request.
 const MAX_REPORTS_PER_REQUEST: usize = 5;
 const WINDOW_MS: i64 = 60_000;
@@ -71,14 +73,20 @@ pub fn router() -> Router<AppState> {
         // Express answers other methods on this path with its 404 page, not 405.
         // (Set after the routes: it applies to the routes that exist at this point.)
         .method_not_allowed_fallback(not_found)
+        // the app-wide body parser (a no-op inside the app, where it ran already)
+        .layer(middleware::from_fn(express_json))
 }
 
 async fn post_report(state: AppState, limiter: Arc<ReportLimiter>, req: Request) -> Response {
     let now = state.clock.now().timestamp_millis();
     let (parts, body) = req.into_parts();
-    let parsed = match parse_body(&parts.headers, body).await {
-        Ok(parsed) => parsed,
-        Err(response) => return response,
+    let parsed = match parts.extensions.get::<ParsedBody>() {
+        // the app-wide parser read the body (`application/json`): the route's parser passes
+        Some(ParsedBody { value, consumed: true }) => value.clone(),
+        _ => match CSP_PARSER.read(&parts.headers, body).await {
+            Ok((parsed, _)) => parsed.value,
+            Err(page) => return page,
+        },
     };
     if limiter.admit(now) {
         for line in parsed.as_ref().map(report_lines).unwrap_or_default() {
@@ -86,89 +94,6 @@ async fn post_report(state: AppState, limiter: Arc<ReportLimiter>, req: Request)
         }
     }
     StatusCode::NO_CONTENT.into_response()
-}
-
-/// Express' final 404 page for a request no route answers: `Cannot GET /path`
-/// (the path of the original URL, without the query string). Shared with the
-/// other small routers, which answer unsupported methods the same way.
-pub(crate) async fn not_found(method: Method, OriginalUri(uri): OriginalUri) -> Response {
-    error_page(StatusCode::NOT_FOUND, &format!("Cannot {} {}", method, uri.path()))
-}
-
-/// Media type of the Content-Type header without parameters, lower-cased.
-fn media_type(headers: &HeaderMap) -> String {
-    headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(';').next())
-        .map(|v| v.trim().to_ascii_lowercase())
-        .unwrap_or_default()
-}
-
-/// `charset` parameter of the Content-Type header, lower-cased; None when absent or empty.
-fn charset(headers: &HeaderMap) -> Option<String> {
-    let content_type = headers.get(header::CONTENT_TYPE)?.to_str().ok()?;
-    content_type.split(';').skip(1).find_map(|param| {
-        let (name, value) = param.split_once('=')?;
-        if !name.trim().eq_ignore_ascii_case("charset") {
-            return None;
-        }
-        let value = value.trim();
-        let value = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(value);
-        (!value.is_empty()).then(|| value.to_ascii_lowercase())
-    })
-}
-
-/// True when the body is sent without a content coding (no Content-Encoding, or
-/// `identity`). body-parser inflates gzip/deflate/br; this port does not decode
-/// bodies and answers 415 for every coding, as body-parser does for unknown ones.
-fn is_identity_encoding(headers: &HeaderMap) -> bool {
-    let mut values = headers.get_all(header::CONTENT_ENCODING).iter();
-    match (values.next(), values.next()) {
-        (None, _) => true,
-        (Some(value), None) => value.as_bytes().is_empty() || value.as_bytes().eq_ignore_ascii_case(b"identity"),
-        _ => false,
-    }
-}
-
-/// Body limit for the media types Express parses; `None` for the others, which are not read.
-fn body_limit(media_type: &str) -> Option<usize> {
-    match media_type {
-        "application/json" => Some(JSON_BODY_LIMIT),
-        "application/csp-report" | "application/reports+json" => Some(CSP_BODY_LIMIT),
-        _ => None,
-    }
-}
-
-/// Mirrors body-parser's json parser in strict mode: an empty body means no report,
-/// an object or array is parsed, anything else is a 400 (Express' default error page).
-/// Checked in body-parser's order: charset (415), content coding (415), size (413),
-/// then the UTF-8 text (a leading BOM is dropped, invalid bytes become U+FFFD).
-async fn parse_body(headers: &HeaderMap, body: Body) -> Result<Option<Value>, Response> {
-    let Some(limit) = body_limit(&media_type(headers)) else {
-        return Ok(None);
-    };
-    // body-parser decodes utf-* charsets with iconv; only UTF-8 is supported here
-    // (browsers send no charset with reports).
-    if charset(headers).is_some_and(|c| c != "utf-8") || !is_identity_encoding(headers) {
-        return Err(error_page(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Unsupported Media Type"));
-    }
-    let bytes = to_bytes(body, limit)
-        .await
-        .map_err(|_| error_page(StatusCode::PAYLOAD_TOO_LARGE, "Payload Too Large"))?;
-    let decoded = String::from_utf8_lossy(&bytes);
-    let text = decoded.strip_prefix('\u{FEFF}').unwrap_or(&decoded);
-    if text.is_empty() {
-        return Ok(None);
-    }
-    // strict mode looks at the first non-whitespace character (JSON whitespace only)
-    let first = text.bytes().find(|b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r'));
-    if !matches!(first, Some(b'{') | Some(b'[')) {
-        return Err(error_page(StatusCode::BAD_REQUEST, "Bad Request"));
-    }
-    serde_json::from_str::<Value>(text)
-        .map(Some)
-        .map_err(|_| error_page(StatusCode::BAD_REQUEST, "Bad Request"))
 }
 
 /// Log lines for the reports of one request (at most five). A single report is the
@@ -349,38 +274,13 @@ impl Utf16Prefix {
     }
 }
 
-/// Error page of Express' default handler (production form).
-pub(crate) fn error_page(status: StatusCode, message: &str) -> Response {
-    let html = format!(
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>{}</pre>\n</body>\n</html>\n",
-        escape_html(message)
-    );
-    (
-        status,
-        [
-            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (header::CONTENT_SECURITY_POLICY, "default-src 'none'"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        ],
-        html,
-    )
-        .into_response()
-}
-
-fn escape_html(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::Config;
     use crate::state::TestState;
-    use axum::http::Request as HttpRequest;
+    use axum::body::Body;
+    use axum::http::{Request as HttpRequest, header};
     use chrono::{TimeZone, Utc};
     use http_body_util::BodyExt;
     use tower::ServiceExt;
@@ -569,7 +469,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn router_accepts_trailing_slash_bom_and_rejects_unsupported_codings() {
+    async fn router_accepts_trailing_slash_bom_and_the_codings_of_body_parser() {
         let t = test_state();
         let app = router().with_state(t.state.clone());
         let request = |uri: &str, headers: &[(&str, &str)], body: Vec<u8>| {
@@ -592,14 +492,20 @@ mod tests {
         assert_eq!(status(request("/api/csp-report", &[ct], b"\xef\xbb\xbf".to_vec())).await, StatusCode::NO_CONTENT);
         assert_eq!(status(request("/api/csp-report", &[ct], b"{\"a\":\"\xff\"}".to_vec())).await, StatusCode::NO_CONTENT);
         assert_eq!(status(request("/api/csp-report", &[ct], b"\x0c{}".to_vec())).await, StatusCode::BAD_REQUEST);
-        for headers in [
-            vec![("content-type", "application/csp-report; charset=iso-8859-1")],
-            vec![("content-type", "application/json; charset=utf-16")],
-            vec![ct, ("content-encoding", "gzip")],
-            vec![ct, ("content-encoding", "foo")],
-        ] {
+        // body-parser: a charset that is not utf-* and an unknown coding are 415; a UTF-8 body read
+        // as UTF-16 or a body that is not gzip data does not parse (400)
+        for headers in [vec![("content-type", "application/csp-report; charset=iso-8859-1")], vec![ct, ("content-encoding", "foo")]] {
             assert_eq!(status(request("/api/csp-report", &headers, csp_report().into_bytes())).await, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{headers:?}");
         }
+        for headers in [vec![("content-type", "application/json; charset=utf-16")], vec![ct, ("content-encoding", "gzip")]] {
+            assert_eq!(status(request("/api/csp-report", &headers, csp_report().into_bytes())).await, StatusCode::BAD_REQUEST, "{headers:?}");
+        }
+        // a gzip report is inflated, as body-parser does (zlib.gzipSync of a small report)
+        let gzip: Vec<u8> = vec![
+            31, 139, 8, 0, 0, 0, 0, 0, 2, 19, 171, 86, 74, 46, 46, 208, 45, 74, 45, 200, 47, 42, 81, 178, 170, 86, 42, 203, 204, 207, 73, 44,
+            73, 77, 209, 77, 201, 44, 74, 77, 46, 201, 44, 75, 85, 178, 82, 170, 80, 170, 173, 5, 0, 10, 204, 201, 152, 41, 0, 0, 0,
+        ];
+        assert_eq!(status(request("/api/csp-report", &[ct, ("content-encoding", "GZIP")], gzip)).await, StatusCode::NO_CONTENT);
         for headers in [
             vec![("content-type", "application/csp-report; charset=\"UTF-8\"")],
             vec![ct, ("content-encoding", "Identity")],

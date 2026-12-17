@@ -714,8 +714,8 @@ async fn csp_unsupported_charset_is_415() {
 
 #[tokio::test]
 async fn csp_bodies_that_no_browser_sends_are_rejected_without_logging() {
-    // Node accepts these (lone surrogate escapes, 1e400 = Infinity, 200 levels of nesting,
-    // utf-16 charset, gzip coding); the port answers 400/415 (PORTING.md, known differences).
+    // Node accepts these (lone surrogate escapes, 1e400 = Infinity, 200 levels of nesting);
+    // the port answers 400 (PORTING.md, known differences).
     let capture = LogCapture::default();
     let _g = capture.install();
     let t = test_state();
@@ -729,10 +729,32 @@ async fn csp_bodies_that_no_browser_sends_are_rejected_without_logging() {
     ] {
         assert_eq!(post_csp(&app, Some(CSP), &body).await.as_u16(), expected);
     }
-    assert_eq!(post_csp(&app, Some("application/csp-report; charset=utf-16"), &one_report("d")).await.as_u16(), 415);
+    // body-parser decodes utf-16 and inflates gzip: UTF-8 bytes read as UTF-16, or a body that
+    // is not gzip data, do not parse (400 in Node too)
+    assert_eq!(post_csp(&app, Some("application/csp-report; charset=utf-16"), &one_report("d")).await.as_u16(), 400);
     let gzip = request_with(&app, &[(header::CONTENT_TYPE, CSP), (header::CONTENT_ENCODING, "gzip")], one_report("d")).await;
-    assert_error_page(&gzip, StatusCode::UNSUPPORTED_MEDIA_TYPE, "Unsupported Media Type");
+    assert_error_page(&gzip, StatusCode::BAD_REQUEST, "Bad Request");
     assert!(capture.lines().is_empty(), "{:?}", capture.lines());
+}
+
+#[tokio::test]
+async fn csp_utf16_and_gzip_reports_are_decoded_like_body_parser() {
+    let capture = LogCapture::default();
+    let _g = capture.install();
+    let t = test_state();
+    let app = csp_app(&t);
+    let utf16: Vec<u8> = String::from_utf8(one_report("u16")).unwrap().encode_utf16().flat_map(u16::to_le_bytes).collect();
+    assert_eq!(post_csp(&app, Some("application/csp-report; charset=utf-16le"), &utf16).await.as_u16(), 204);
+    // zlib.gzipSync(JSON.stringify({ "csp-report": { "violated-directive": "gz" } }))
+    let gzip: Vec<u8> = vec![
+        31, 139, 8, 0, 0, 0, 0, 0, 0, 19, 171, 86, 74, 46, 46, 208, 45, 74, 45, 200, 47, 42, 81, 178, 170, 86, 42, 203, 204, 207, 73, 44, 73,
+        77, 209, 77, 201, 44, 74, 77, 46, 201, 44, 75, 85, 178, 82, 74, 175, 82, 170, 173, 5, 0, 77, 140, 18, 151, 42, 0, 0, 0,
+    ];
+    let inflated = request_with(&app, &[(header::CONTENT_TYPE, CSP), (header::CONTENT_ENCODING, "gzip")], gzip).await;
+    assert_eq!(inflated.0, StatusCode::NO_CONTENT);
+    let lines = capture.lines();
+    assert!(lines.iter().any(|l| l.contains("CSP report: u16 ")), "{lines:?}");
+    assert!(lines.iter().any(|l| l.contains("CSP report: gz ")), "{lines:?}");
 }
 
 async fn request_with(app: &Router, headers: &[(header::HeaderName, &str)], body: Vec<u8>) -> (StatusCode, HeaderMap, Vec<u8>) {

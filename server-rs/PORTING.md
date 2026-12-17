@@ -23,7 +23,7 @@ so the existing frontend (`public/`) works against either server.
   Documents are `serde_json::Value`. Firestore `FieldValue`/`Timestamp` become the helpers
   `store::server_timestamp()`, `increment`, `array_union`, `array_remove`, `delete_field`, `ts`, `as_ts`.
   `runTransaction` becomes: `get_doc` (gives `version`), decide, `commit` with a `Precondition`;
-  on `Ok(false)` read again and retry (at most 5 times).
+  on `Ok(false)` read again and retry (`store::CONTENTION_ATTEMPTS` times, with `store::contention_backoff`).
 - `ports::TokenVerifier` instead of `admin.auth().verifyIdToken`.
 - `ports::Messaging` instead of `admin.messaging().send`.
 - `ports::HttpFetch` instead of axios (Bakaláři, GitHub API).
@@ -54,12 +54,15 @@ so the existing frontend (`public/`) works against either server.
 
 Deliberate: Express/V8 quirks no browser, frontend or proxy depends on, or hardening.
 
-- Route paths are case-sensitive (`/API/CSP-REPORT` is 404): Express matches case-insensitively, but the frontend and the CSP header always use the lower-case paths.
-- No ETag/304 on JSON API responses: `public/js` fetches `/api/groups` without revalidation and the service worker skips `/api/`, so nothing relies on Express' weak ETag.
+- API route paths are case-sensitive (`/API/CSP-REPORT` is 404, `.ICS` is no iCal route): Express matches case-insensitively, but the frontend and the CSP header always use the lower-case paths. (The `/admin` page route ignores the case, as in Express.)
 - `GET /api/groups/__proto__` (`constructor`, `toString`, ...) gives `{"groups":[]}`; Node reads Object.prototype (`{"groups":{}}` or `{}`). A non-object `classGroups` (array, string) has no class entries; Node indexes it (`["x","y"]["1"]`).
 - CSP report log lines escape control characters, U+2028/U+2029, bidi controls and `\` (`\n`, `\u001b`, `\\`) and cut every value, URLs and the non-string `blocked` fallback included, to 100 UTF-16 units: Node logs them raw and uncut, so one report could forge log lines.
-- CSP report bodies that serde_json rejects answer 400 (Node: 204): lone surrogate escapes (`"\ud800"`), numbers beyond f64 (`1e400`, Infinity in JS), nesting deeper than 128. Browsers never send them; the report was garbage anyway.
-- CSP report bodies declared as another `utf-*` charset (`utf-16`, `utf-32`) or with Content-Encoding gzip/deflate/br answer 415, like body-parser does for non-utf charsets and unknown codings; body-parser decodes these. Browsers send neither (and decompression would need a new dependency).
+- JSON bodies (the app-wide `express.json` and the CSP report parser) that serde_json rejects answer 400 where `JSON.parse` takes them: lone surrogate escapes (`"\ud800"`), numbers beyond f64 (`1e400`, Infinity in JS), nesting deeper than 128. No client sends them.
+- Request bodies with Content-Encoding `br` or `zstd`, or with the charset `utf-7`, answer 415 (unsupported coding / charset); body-parser decodes them (Node 22 has zstd), so it answers 200 for valid data and 400 for data that is not. The decoders would need new dependencies and no client sends them. gzip and deflate are inflated as in Node, with the 50 kB limit on the inflated size.
+- A body with a Content-Type that has no media type before `;` (`;charset=utf-8`, a lone space) is not read; Node's type-is throws a TypeError there and Express answers its 500 page.
+- The favorites routes also check a `userId` in the body next to the path's (`requireUser`): it must be absent, empty or the signed-in uid, else 403. Node looks only at the path, so a body naming another user was accepted.
+- The admin headers (`Cache-Control: no-cache`, the enforced CSP, `X-Robots-Tag`) go on every spelling of an admin path (`/%61dmin.html`, `//admin.html`, `/ADMIN.html`, `/admin/../x`); Node decides on the raw `req.path`, so the spellings the file service also resolves got the public headers.
+- The 204 of a CORS preflight has no `Content-Length: 0`: hyper never sends the header with a 204 (RFC 9110, 8.6), the cors package does.
 - Embedded Bakaláři numbers and booleans in text fields (`Room: 12`, `theme: 5`) are stored as `String(value)` (`"12"`): Node keeps the JSON number. `Lesson` fields are strings for all Rust consumers, and every JS consumer (frontend, change detector, iCal) converts with `String()` anyway. Reading lessons stored by Node accepts such numbers. Arrays/objects there (absurd input) become empty.
 - Numeric `subjecttext`/`removedinfo`/`InfoAbsentName` give a lesson; Node throws a TypeError for the whole page.
 - Date helpers outside the years 1000-9999 (unreachable: dates come from Bakaláři labels and the clock): Node maps years 0-99 to 1900-1999 (`Date.UTC`) and prints years unpadded (`999-12-30`, `10000-01-01`); the port keeps the year and prints chrono's `0999-12-30` / `+10000-01-01`.
