@@ -1,6 +1,15 @@
 //! Firebase ID token verification (port of firebase-admin `verifyIdToken`).
 //! Public keys come from Google's securetoken JWK set and are cached until the
 //! `max-age` of the response; all time checks use the injected `Clock`.
+//!
+//! Key downloads:
+//! - a fresh cache that holds the token's `kid` answers at once and never waits for a download;
+//! - an empty or expired cache is downloaded again;
+//! - an unknown `kid` refetches the key set (key rotation), but only when the last download
+//!   attempt is at least `UNKNOWN_KID_REFETCH_SECS` old, so forged `kid`s cannot make the
+//!   server hammer Google;
+//! - concurrent callers that need a download share one: they wait for it and use its outcome
+//!   (keys or error) instead of downloading again.
 use crate::error::{AppError, AppResult};
 use crate::ports::{Clock, HttpFetch, HttpRequest, TokenVerifier, VerifiedToken};
 use async_trait::async_trait;
@@ -10,15 +19,21 @@ use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// JWK set with the keys that sign Firebase ID tokens.
 pub const GOOGLE_JWK_URL: &str =
     "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
 /// Cache lifetime when the response carries no usable `max-age`.
 const DEFAULT_MAX_AGE_SECS: u64 = 3600;
-/// Longest accepted subject (uid), in characters.
-const MAX_SUBJECT_CHARS: usize = 128;
+/// Bounds of the cache lifetime: `max-age=0` must not mean "download for every token",
+/// and an absurdly large value must not keep keys (or overflow the expiry) forever.
+const MIN_MAX_AGE_SECS: u64 = 60;
+const MAX_MAX_AGE_SECS: u64 = 24 * 3600;
+/// An unknown `kid` refetches the keys only when the last download attempt is this old.
+const UNKNOWN_KID_REFETCH_SECS: i64 = 60;
+/// Longest accepted subject (uid), in UTF-16 code units like JavaScript's `length`.
+const MAX_SUBJECT_UNITS: usize = 128;
 /// Timeout of the key download, in milliseconds.
 const KEYS_TIMEOUT_MS: u64 = 10_000;
 
@@ -41,9 +56,44 @@ struct RsaKey {
     e: String,
 }
 
-struct CachedKeys {
+struct DownloadedKeys {
     keys: HashMap<String, RsaKey>,
     expires_at: DateTime<Utc>,
+}
+
+#[derive(Default)]
+struct KeyCache {
+    keys: HashMap<String, RsaKey>,
+    /// `None` until the first successful download.
+    expires_at: Option<DateTime<Utc>>,
+    /// Clock time of the last download attempt, successful or not.
+    last_attempt: Option<DateTime<Utc>>,
+    /// Number of finished download attempts: tells a waiting caller that a download ended.
+    attempts: u64,
+    /// Error of the last attempt if it failed (handed to the callers that waited for it).
+    last_error: Option<String>,
+}
+
+enum Lookup {
+    Found(RsaKey),
+    Unknown,
+    Download,
+}
+
+impl KeyCache {
+    fn lookup(&self, kid: &str, now: DateTime<Utc>) -> Lookup {
+        if !self.expires_at.is_some_and(|expires_at| now < expires_at) {
+            return Lookup::Download;
+        }
+        if let Some(key) = self.keys.get(kid) {
+            return Lookup::Found(key.clone());
+        }
+        let refetched_recently = self.last_attempt.is_some_and(|at| {
+            at.checked_add_signed(TimeDelta::seconds(UNKNOWN_KID_REFETCH_SECS))
+                .is_none_or(|allowed_from| now < allowed_from)
+        });
+        if refetched_recently { Lookup::Unknown } else { Lookup::Download }
+    }
 }
 
 pub struct FirebaseIdTokens {
@@ -51,7 +101,10 @@ pub struct FirebaseIdTokens {
     http: Arc<dyn HttpFetch>,
     clock: Arc<dyn Clock>,
     keys_url: String,
-    cache: tokio::sync::Mutex<Option<CachedKeys>>,
+    /// Never held across an await.
+    cache: Mutex<KeyCache>,
+    /// Held for the duration of a key download (one download at a time).
+    download: tokio::sync::Mutex<()>,
 }
 
 impl FirebaseIdTokens {
@@ -61,7 +114,8 @@ impl FirebaseIdTokens {
             http,
             clock,
             keys_url: GOOGLE_JWK_URL.to_string(),
-            cache: tokio::sync::Mutex::new(None),
+            cache: Mutex::new(KeyCache::default()),
+            download: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -71,26 +125,62 @@ impl FirebaseIdTokens {
         self
     }
 
-    /// Public key for `kid`. A fresh cache is used as it is; an expired cache or
-    /// an unknown `kid` makes one download of the key set.
-    async fn key_for(&self, kid: &str) -> AppResult<RsaKey> {
-        let mut cache = self.cache.lock().await;
-        let now = self.clock.now();
-        let cached_key = cache
-            .as_ref()
-            .filter(|keys| now < keys.expires_at)
-            .and_then(|keys| keys.keys.get(kid))
-            .cloned();
-        if let Some(key) = cached_key {
-            return Ok(key);
-        }
-        let fresh = self.download_keys(now).await?;
-        let key = fresh.keys.get(kid).cloned();
-        *cache = Some(fresh);
-        key.ok_or_else(|| unauthorized("unknown key id"))
+    fn cache(&self) -> MutexGuard<'_, KeyCache> {
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    async fn download_keys(&self, now: DateTime<Utc>) -> AppResult<CachedKeys> {
+    /// Public key for `kid` (see the module docs for when the key set is downloaded).
+    async fn key_for(&self, kid: &str) -> AppResult<RsaKey> {
+        let now = self.clock.now();
+        let attempts_seen = {
+            let cache = self.cache();
+            match cache.lookup(kid, now) {
+                Lookup::Found(key) => return Ok(key),
+                Lookup::Unknown => return Err(unauthorized("unknown key id")),
+                Lookup::Download => cache.attempts,
+            }
+        };
+
+        // Callers with a cached key never get here, so they never wait for a download.
+        let _downloading = self.download.lock().await;
+        {
+            let cache = self.cache();
+            if cache.attempts != attempts_seen {
+                // A download ended while this caller waited: use its outcome, do not repeat it.
+                return match cache.lookup(kid, now) {
+                    Lookup::Found(key) => Ok(key),
+                    Lookup::Unknown => Err(unauthorized("unknown key id")),
+                    Lookup::Download => Err(match &cache.last_error {
+                        Some(message) => AppError::Upstream(message.clone()),
+                        None => unauthorized("unknown key id"),
+                    }),
+                };
+            }
+        }
+
+        let downloaded = self.download_keys(now).await;
+        let mut cache = self.cache();
+        cache.attempts += 1;
+        cache.last_attempt = Some(now);
+        match downloaded {
+            Ok(fresh) => {
+                cache.keys = fresh.keys;
+                cache.expires_at = Some(fresh.expires_at);
+                cache.last_error = None;
+                cache.keys.get(kid).cloned().ok_or_else(|| unauthorized("unknown key id"))
+            }
+            // A failed download keeps the keys that are still valid.
+            Err(error) => {
+                cache.last_error = Some(match &error {
+                    AppError::Upstream(message) => message.clone(),
+                    other => other.to_string(),
+                });
+                Err(error)
+            }
+        }
+    }
+
+    async fn download_keys(&self, now: DateTime<Utc>) -> AppResult<DownloadedKeys> {
         let request = HttpRequest {
             timeout_ms: Some(KEYS_TIMEOUT_MS),
             ..HttpRequest::get(self.keys_url.clone())
@@ -104,18 +194,21 @@ impl FirebaseIdTokens {
         }
         let set: JwkSet = serde_json::from_str(&response.body)
             .map_err(|_| AppError::Upstream("public keys are not a JWK set".into()))?;
-        let keys = set
+        let keys: HashMap<String, RsaKey> = set
             .keys
             .into_iter()
             .filter_map(|entry| Some((entry.kid?, RsaKey { n: entry.n?, e: entry.e? })))
             .collect();
-        let max_age = max_age(&response.headers);
-        let expires_at = i64::try_from(max_age)
+        if keys.is_empty() {
+            return Err(AppError::Upstream("public keys contain no usable key".into()));
+        }
+        let lifetime = max_age(&response.headers).clamp(MIN_MAX_AGE_SECS, MAX_MAX_AGE_SECS);
+        let expires_at = i64::try_from(lifetime)
             .ok()
             .and_then(TimeDelta::try_seconds)
             .and_then(|lifetime| now.checked_add_signed(lifetime))
             .unwrap_or(now);
-        Ok(CachedKeys { keys, expires_at })
+        Ok(DownloadedKeys { keys, expires_at })
     }
 }
 
@@ -148,7 +241,8 @@ impl TokenVerifier for FirebaseIdTokens {
         if header.alg != Algorithm::RS256 {
             return Err(unauthorized("unsupported algorithm"));
         }
-        let kid = header.kid.ok_or_else(|| unauthorized("missing key id"))?;
+        // An empty kid can never match: reject it before it can cause a download.
+        let kid = header.kid.filter(|kid| !kid.is_empty()).ok_or_else(|| unauthorized("missing key id"))?;
         let key = self.key_for(&kid).await?;
         let decoding_key = DecodingKey::from_rsa_components(&key.n, &key.e)
             .map_err(|_| AppError::Upstream("public key is invalid".into()))?;
@@ -170,7 +264,9 @@ impl TokenVerifier for FirebaseIdTokens {
 }
 
 impl FirebaseIdTokens {
-    /// Claim checks of firebase-admin, with zero leeway; `now` is seconds since the epoch.
+    /// Claim checks of firebase-admin (and of the `jsonwebtoken` package it uses for
+    /// `exp` / `nbf`), plus Google's documented `iat` / `auth_time` checks, with zero
+    /// leeway; `now` is seconds since the epoch.
     fn check_claims(&self, claims: Value, now: i64) -> AppResult<VerifiedToken> {
         if claims.get("aud").and_then(Value::as_str) != Some(self.project_id.as_str()) {
             return Err(unauthorized("wrong audience"));
@@ -180,7 +276,7 @@ impl FirebaseIdTokens {
             return Err(unauthorized("wrong issuer"));
         }
         let uid = match claims.get("sub").and_then(Value::as_str) {
-            Some(sub) if !sub.is_empty() && sub.chars().count() <= MAX_SUBJECT_CHARS => sub.to_string(),
+            Some(sub) if !sub.is_empty() && sub.encode_utf16().count() <= MAX_SUBJECT_UNITS => sub.to_string(),
             _ => return Err(unauthorized("invalid subject")),
         };
         let exp = claims
@@ -189,6 +285,13 @@ impl FirebaseIdTokens {
             .ok_or_else(|| unauthorized("missing expiry"))?;
         if exp <= now {
             return Err(unauthorized("token expired"));
+        }
+        if let Some(nbf) = claims.get("nbf") {
+            match nbf.as_i64() {
+                Some(nbf) if nbf <= now => {}
+                Some(_) => return Err(unauthorized("token not yet valid")),
+                None => return Err(unauthorized("invalid not-before")),
+            }
         }
         let iat = claims
             .get("iat")
@@ -225,7 +328,9 @@ mod tests {
     const KEY_ID: &str = "test-key-1";
     /// Modulus of `PRIVATE_KEY_PEM`, base64url without padding; exponent is `AQAB`.
     const KEY_MODULUS: &str = "yK12akq2hagoR38xvplKlDF3TXorWrrz21lWRhGaJi4uh2utxiX4l_KL-1BtH2XEcxNkNqYv-08rFzTOfN2L3_AUH0NYxjoNoAMIGqMJaMaA8pRrmvIDU3OLjXLOPErv4W1cd27IqToVTjolBi0H8yCukV_BVwKnsYwslF33-_p9tgwyhjssKHpXSw_UEMLeWUEVspE1rsPmjZ32vQSbh25HSSRhWJUOQTmH5tO341ppwDFxIxfIruUV4vOLJDK-3_PHFleq_E47w8lzSxBvvnSFIMGD71Gxxlhnr3zya1ErBl2oD1lWMyGYyOc4hffUqfO9t5y0Q2hz-cBGoW4_5Q";
-    /// Test-only RSA 2048 key; its public part is served as the JWK set.
+    // TEST-ONLY KEY, NOT A SECRET: generated with openssl for these tests only. It belongs to
+    // no account (Google, Firebase or any other) and grants access to nothing.
+    /// RSA 2048 key; its public part is served as the JWK set.
     const PRIVATE_KEY_PEM: &str = r#"-----BEGIN PRIVATE KEY-----
 MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQDIrXZqSraFqChH
 fzG+mUqUMXdNeitauvPbWVZGEZomLi6Ha63GJfiX8ov7UG0fZcRzE2Q2pi/7TysX
@@ -255,7 +360,9 @@ Xnhgx4Nx21ZMLZP29jq1NmazPI/OtFlEGVoZH18OJqFRNJJlRHPUGZK1K3zZmlEk
 VWM0U1CZmPgn1USG1fNJkA==
 -----END PRIVATE KEY-----
 "#;
-    /// Second test-only key: tokens signed with it must fail verification.
+    // TEST-ONLY KEY, NOT A SECRET: generated with openssl for these tests only. It belongs to
+    // no account (Google, Firebase or any other) and grants access to nothing.
+    /// Second key: tokens signed with it must fail verification.
     const OTHER_PRIVATE_KEY_PEM: &str = r#"-----BEGIN PRIVATE KEY-----
 MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDiBn/bEnnSqTI7
 7mchGIVZotx7v4x9a6R1Q48VyliRL4bb60ADSqzu9WmkjjnswxwEQngWZ5gVL9s0
@@ -393,9 +500,101 @@ hbQXqkU61zlN2qDAaxM9IaQ=
         let s = setup(None);
         s.verifier.verify_id_token(&token(&claims(now()))).await.expect("valid token");
         assert_eq!(key_requests(&s), 1);
+        // The key set was downloaded just now: an unknown kid does not download it again.
         let t = sign(PRIVATE_KEY_PEM, "unknown-kid", &claims(now()));
         assert_unauthorized(s.verifier.verify_id_token(&t).await);
+        assert_eq!(key_requests(&s), 1);
+        // Once the key set is a minute old, an unknown kid refetches it once.
+        s.clock.set(now() + TimeDelta::seconds(UNKNOWN_KID_REFETCH_SECS));
+        assert_unauthorized(s.verifier.verify_id_token(&t).await);
         assert_eq!(key_requests(&s), 2);
+        assert_unauthorized(s.verifier.verify_id_token(&t).await);
+        assert_eq!(key_requests(&s), 2);
+    }
+
+    #[tokio::test]
+    async fn failed_unknown_kid_refetch_keeps_cached_keys_and_counts_as_attempt() {
+        let s = setup(None);
+        let good = token(&claims(now()));
+        s.verifier.verify_id_token(&good).await.expect("primed");
+        s.http.fail(GOOGLE_JWK_URL, "connection reset");
+        s.clock.set(now() + TimeDelta::seconds(120));
+        let unknown = sign(PRIVATE_KEY_PEM, "unknown-kid", &claims(now()));
+        assert!(s.verifier.verify_id_token(&unknown).await.is_err());
+        assert_eq!(key_requests(&s), 2);
+        // The failed attempt neither wiped the keys nor allows another refetch right away.
+        s.verifier.verify_id_token(&good).await.expect("cached key still works");
+        assert_unauthorized(s.verifier.verify_id_token(&unknown).await);
+        assert_eq!(key_requests(&s), 2);
+    }
+
+    #[tokio::test]
+    async fn empty_kid_is_rejected_without_download() {
+        let s = setup(None);
+        assert_unauthorized(s.verifier.verify_id_token(&sign(PRIVATE_KEY_PEM, "", &claims(now()))).await);
+        assert_eq!(key_requests(&s), 0);
+    }
+
+    #[tokio::test]
+    async fn max_age_is_clamped() {
+        // max-age=0 would mean one download per token.
+        let s = setup(Some("max-age=0"));
+        let t = token(&claims(now()));
+        s.verifier.verify_id_token(&t).await.expect("first");
+        s.verifier.verify_id_token(&t).await.expect("second");
+        assert_eq!(key_requests(&s), 1);
+        s.clock.set(now() + TimeDelta::seconds(MIN_MAX_AGE_SECS as i64));
+        s.verifier.verify_id_token(&t).await.expect("refreshed");
+        assert_eq!(key_requests(&s), 2);
+
+        // A max-age that does not fit the clock used to expire the cache at once.
+        let s = setup(Some("max-age=18446744073709551615"));
+        let t = token(&with_claim("exp", json!(now().timestamp() + 10 * 24 * 3600)));
+        s.verifier.verify_id_token(&t).await.expect("first");
+        s.clock.set(now() + TimeDelta::seconds(MAX_MAX_AGE_SECS as i64 - 1));
+        s.verifier.verify_id_token(&t).await.expect("cached");
+        assert_eq!(key_requests(&s), 1);
+        s.clock.set(now() + TimeDelta::seconds(MAX_MAX_AGE_SECS as i64));
+        s.verifier.verify_id_token(&t).await.expect("refreshed after the cap");
+        assert_eq!(key_requests(&s), 2);
+    }
+
+    #[tokio::test]
+    async fn key_set_without_usable_key_is_an_error_and_keeps_old_keys() {
+        let s = setup(None);
+        // (exp beyond the default one-hour cache so that only the key download can fail)
+        let good = token(&with_claim("exp", json!(now().timestamp() + 7200)));
+        s.verifier.verify_id_token(&good).await.expect("primed");
+        s.http.respond(GOOGLE_JWK_URL, 200, r#"{"keys":[{"n":"x"}]}"#);
+        s.clock.set(now() + TimeDelta::seconds(120));
+        let unknown = sign(PRIVATE_KEY_PEM, "unknown-kid", &claims(now()));
+        let result = s.verifier.verify_id_token(&unknown).await;
+        assert!(matches!(result, Err(AppError::Upstream(_))), "got {result:?}");
+        assert_eq!(key_requests(&s), 2);
+        s.verifier.verify_id_token(&good).await.expect("old keys kept");
+        // Once the old keys expire, the useless set is not cached either.
+        s.clock.set(now() + TimeDelta::seconds(3600));
+        let result = s.verifier.verify_id_token(&good).await;
+        assert!(matches!(result, Err(AppError::Upstream(_))), "got {result:?}");
+    }
+
+    #[tokio::test]
+    async fn not_before_claim_is_checked() {
+        let s = setup(None);
+        let t = now().timestamp();
+        s.verifier.verify_id_token(&token(&with_claim("nbf", json!(t)))).await.expect("nbf == now");
+        assert_unauthorized(s.verifier.verify_id_token(&token(&with_claim("nbf", json!(t + 1)))).await);
+        assert_unauthorized(s.verifier.verify_id_token(&token(&with_claim("nbf", json!("0")))).await);
+    }
+
+    #[tokio::test]
+    async fn subject_length_counts_utf16_units_like_javascript() {
+        let s = setup(None);
+        // U+1F4DA is two UTF-16 units: 64 of them is the limit of 128.
+        let at_limit = "\u{1F4DA}".repeat(64);
+        s.verifier.verify_id_token(&token(&with_claim("sub", json!(at_limit)))).await.expect("128 units");
+        let over = "\u{1F4DA}".repeat(65);
+        assert_unauthorized(s.verifier.verify_id_token(&token(&with_claim("sub", json!(over)))).await);
     }
 
     #[tokio::test]
@@ -433,7 +632,7 @@ hbQXqkU61zlN2qDAaxM9IaQ=
     async fn rejects_empty_or_too_long_subject() {
         let s = setup(None);
         assert_unauthorized(s.verifier.verify_id_token(&token(&with_claim("sub", json!("")))).await);
-        let long = "a".repeat(MAX_SUBJECT_CHARS + 1);
+        let long = "a".repeat(MAX_SUBJECT_UNITS + 1);
         assert_unauthorized(s.verifier.verify_id_token(&token(&with_claim("sub", json!(long)))).await);
     }
 

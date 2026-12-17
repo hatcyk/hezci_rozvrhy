@@ -24,6 +24,10 @@ const INTERNAL_ERROR: &str = "messaging/internal-error";
 const THIRD_PARTY_AUTH_ERROR: &str = "messaging/third-party-auth-error";
 const UNKNOWN_ERROR: &str = "messaging/unknown-error";
 const INVALID_CREDENTIAL: &str = "app/invalid-credential";
+/// FCM's wording (lower-cased) of the INVALID_ARGUMENT error for a malformed registration token.
+const INVALID_TOKEN_MESSAGE: &str = "not a valid fcm registration token";
+/// Longest error message kept from a response (a proxy may answer with a whole HTML page).
+const MAX_MESSAGE_CHARS: usize = 5000;
 
 /// Sends FCM messages through the HTTP v1 API with a service-account access token.
 pub struct FcmSender {
@@ -85,56 +89,89 @@ impl Messaging for FcmSender {
 }
 
 /// Maps a non-2xx FCM response to a `SendOutcome` (see the module docs for the codes).
-/// `body` is the Google error JSON; a non-JSON body is used as the message as it is.
+/// `body` is the Google error JSON; a non-JSON body is used as the message, shortened to
+/// `MAX_MESSAGE_CHARS`.
+///
+/// Only FCM's own `errorCode` `UNREGISTERED` (sent with HTTP 404 `NOT_FOUND`) marks a dead
+/// token. A bare 404 / `NOT_FOUND` is never one: a wrong project id or URL answers the same
+/// way, and treating it as dead would make the caller delete every user's token.
+/// The `errorCode` wins over the gRPC status name; the HTTP status is used only when
+/// neither is a known code.
 pub fn map_fcm_error(status: u16, body: &str) -> SendOutcome {
     let parsed: Option<Value> = serde_json::from_str(body).ok();
     let error = parsed.as_ref().and_then(|v| v.get("error"));
-    let status_name = error
-        .and_then(|e| e.get("status"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let message = error
+    let json_message = error
         .and_then(|e| e.get("message"))
         .and_then(Value::as_str)
-        .map(str::to_owned)
-        .unwrap_or_else(|| {
-            let trimmed = body.trim();
-            if trimmed.is_empty() { format!("HTTP {status}") } else { trimmed.to_string() }
-        });
-    // FCM's own errorCode wins over the generic gRPC-style status name.
+        .map(str::trim)
+        .filter(|m| !m.is_empty());
+    let message = match json_message {
+        Some(message) => truncate_chars(message, MAX_MESSAGE_CHARS),
+        None if body.trim().is_empty() => format!("HTTP {status}"),
+        None => truncate_chars(body.trim(), MAX_MESSAGE_CHARS),
+    };
+
     let fcm_code = error.and_then(fcm_error_code);
-    let code = fcm_code.as_deref().or(status_name.as_deref());
-
-    let failed = |code: &str| SendOutcome::Failed { code: code.to_string(), message: message.clone() };
-
-    if status == 404 || code == Some("UNREGISTERED") {
+    if fcm_code == Some("UNREGISTERED") {
         return SendOutcome::InvalidToken(NOT_REGISTERED.into());
     }
+    let status_name = error.and_then(|e| e.get("status")).and_then(Value::as_str);
+    let code = fcm_code
+        .and_then(|code| code_outcome(code, &message))
+        .or_else(|| status_name.and_then(|code| code_outcome(code, &message)));
     match code {
-        Some("INVALID_ARGUMENT") if message.to_lowercase().contains("registration token") => {
-            SendOutcome::InvalidToken(INVALID_REGISTRATION_TOKEN.into())
+        Some(Outcome::DeadToken(code)) => SendOutcome::InvalidToken(code.into()),
+        Some(Outcome::Failed(code)) => SendOutcome::Failed { code: code.into(), message },
+        None => {
+            let code = match status {
+                429 => RATE_EXCEEDED,
+                503 => SERVER_UNAVAILABLE,
+                500 => INTERNAL_ERROR,
+                _ => UNKNOWN_ERROR,
+            };
+            SendOutcome::Failed { code: code.into(), message }
         }
-        Some("INVALID_ARGUMENT") => failed(INVALID_ARGUMENT),
-        Some("SENDER_ID_MISMATCH") => failed(MISMATCHED_CREDENTIAL),
-        Some("QUOTA_EXCEEDED") => failed(RATE_EXCEEDED),
-        Some("UNAVAILABLE") => failed(SERVER_UNAVAILABLE),
-        Some("INTERNAL") => failed(INTERNAL_ERROR),
-        Some("THIRD_PARTY_AUTH_ERROR") => failed(THIRD_PARTY_AUTH_ERROR),
-        // Unknown or missing code: fall back to the HTTP status.
-        _ => match status {
-            429 => failed(RATE_EXCEEDED),
-            503 => failed(SERVER_UNAVAILABLE),
-            500 => failed(INTERNAL_ERROR),
-            _ => failed(UNKNOWN_ERROR),
-        },
+    }
+}
+
+enum Outcome {
+    DeadToken(&'static str),
+    Failed(&'static str),
+}
+
+/// firebase-admin code for a known FCM `errorCode` / status name; `None` for an unknown one.
+/// `UNREGISTERED` is handled by the caller (it counts only as FCM's `errorCode`).
+fn code_outcome(code: &str, message: &str) -> Option<Outcome> {
+    Some(match code {
+        // FCM also answers INVALID_ARGUMENT for a malformed *message*; only its exact
+        // wording for a malformed token marks the token as dead.
+        "INVALID_ARGUMENT" if message.to_lowercase().contains(INVALID_TOKEN_MESSAGE) => {
+            Outcome::DeadToken(INVALID_REGISTRATION_TOKEN)
+        }
+        "INVALID_ARGUMENT" => Outcome::Failed(INVALID_ARGUMENT),
+        "SENDER_ID_MISMATCH" => Outcome::Failed(MISMATCHED_CREDENTIAL),
+        "QUOTA_EXCEEDED" => Outcome::Failed(RATE_EXCEEDED),
+        "UNAVAILABLE" => Outcome::Failed(SERVER_UNAVAILABLE),
+        "INTERNAL" => Outcome::Failed(INTERNAL_ERROR),
+        "THIRD_PARTY_AUTH_ERROR" | "APNS_AUTH_ERROR" => Outcome::Failed(THIRD_PARTY_AUTH_ERROR),
+        "UNSPECIFIED_ERROR" => Outcome::Failed(UNKNOWN_ERROR),
+        _ => return None,
+    })
+}
+
+/// At most `max` characters of `text` (cut on a character boundary).
+fn truncate_chars(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((cut, _)) => text[..cut].to_string(),
+        None => text.to_string(),
     }
 }
 
 /// `errorCode` of the `FcmError` entry in `error.details`.
-fn fcm_error_code(error: &Value) -> Option<String> {
+fn fcm_error_code(error: &Value) -> Option<&str> {
     error.get("details")?.as_array()?.iter().find_map(|detail| {
         if detail.get("@type")?.as_str()? == FCM_ERROR_TYPE {
-            detail.get("errorCode")?.as_str().map(str::to_owned)
+            detail.get("errorCode")?.as_str()
         } else {
             None
         }
@@ -244,7 +281,13 @@ mod tests {
                 fcm_error("NOT_FOUND", "Requested entity was not found.", "UNREGISTERED"),
                 SendOutcome::InvalidToken(NOT_REGISTERED.into()),
             ),
-            (404, String::new(), SendOutcome::InvalidToken(NOT_REGISTERED.into())),
+            // A bare 404 (wrong project id or URL) is not a dead token.
+            (404, String::new(), SendOutcome::Failed { code: UNKNOWN_ERROR.into(), message: "HTTP 404".into() }),
+            (
+                404,
+                json!({ "error": { "status": "NOT_FOUND", "message": "Requested entity was not found." } }).to_string(),
+                SendOutcome::Failed { code: UNKNOWN_ERROR.into(), message: "Requested entity was not found.".into() },
+            ),
             (
                 400,
                 fcm_error("INVALID_ARGUMENT", token_msg, "INVALID_ARGUMENT"),
@@ -298,6 +341,44 @@ mod tests {
         ];
         for (status, body, expected) in cases {
             assert_eq!(map_fcm_error(status, &body), expected, "status {status}, body {body}");
+        }
+    }
+
+    #[test]
+    fn only_fcm_wording_of_a_bad_token_marks_it_dead() {
+        let other_wording = "Invalid registration token field in message.apns";
+        assert_eq!(
+            map_fcm_error(400, &fcm_error("INVALID_ARGUMENT", other_wording, "INVALID_ARGUMENT")),
+            SendOutcome::Failed { code: INVALID_ARGUMENT.into(), message: other_wording.into() }
+        );
+    }
+
+    #[test]
+    fn unknown_fcm_code_falls_back_to_status_name_then_http_status() {
+        assert_eq!(
+            map_fcm_error(500, &fcm_error("UNAVAILABLE", "m", "SOMETHING_NEW")),
+            SendOutcome::Failed { code: SERVER_UNAVAILABLE.into(), message: "m".into() }
+        );
+        assert_eq!(
+            map_fcm_error(429, &fcm_error("SOMETHING_ELSE", "m", "SOMETHING_NEW")),
+            SendOutcome::Failed { code: RATE_EXCEEDED.into(), message: "m".into() }
+        );
+        // UNREGISTERED as a status name (not FCM's errorCode) is not a dead token.
+        let o = map_fcm_error(404, &json!({ "error": { "status": "UNREGISTERED", "message": "m" } }).to_string());
+        assert_eq!(o, SendOutcome::Failed { code: UNKNOWN_ERROR.into(), message: "m".into() });
+    }
+
+    #[test]
+    fn messages_are_capped_on_a_character_boundary() {
+        let long = "ž".repeat(MAX_MESSAGE_CHARS + 10);
+        for body in [long.clone(), json!({ "error": { "status": "INTERNAL", "message": long } }).to_string()] {
+            match map_fcm_error(500, &body) {
+                SendOutcome::Failed { message, .. } => {
+                    assert_eq!(message.chars().count(), MAX_MESSAGE_CHARS);
+                    assert!(message.chars().all(|c| c == 'ž'));
+                }
+                other => panic!("unexpected outcome: {other:?}"),
+            }
         }
     }
 

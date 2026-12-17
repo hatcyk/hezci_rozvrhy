@@ -367,6 +367,42 @@ async fn slow_key_download_does_not_block_cached_keys() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_callers_share_a_failed_download() {
+    let e = env();
+    e.http.set_body(503, &[], "down");
+    e.http.set_delay(Duration::from_millis(300));
+    // Signed once up front: all callers must be waiting before the download ends.
+    let token = sign(&claims());
+    let mut handles = vec![];
+    for _ in 0..20 {
+        let v = e.verifier.clone();
+        let token = token.clone();
+        handles.push(tokio::spawn(async move { v.verify_id_token(&token).await }));
+    }
+    for h in handles {
+        assert!(matches!(h.await.unwrap(), Err(AppError::Upstream(_))));
+    }
+    assert_eq!(e.http.count(), 1, "waiters use the outcome of the download they waited for");
+    // A later call tries again and recovers.
+    e.http.set_body(200, &[], &keys_body());
+    e.http.set_delay(Duration::ZERO);
+    e.verifier.verify_id_token(&token).await.expect("recovered");
+    assert_eq!(e.http.count(), 2);
+}
+
+#[tokio::test]
+async fn expired_cache_is_refreshed_even_for_known_kid() {
+    let e = env_with(&[("cache-control", "max-age=300")]);
+    let t = sign(&claims());
+    e.verifier.verify_id_token(&t).await.expect("primed");
+    // The new set no longer holds kid-1: after expiry the old key must not be used.
+    e.http.set_body(200, &[("cache-control", "max-age=300")], &jwk_set(&[("kid-2", OTHER_KEY_N)]));
+    e.clock.set(at(300));
+    rejects(&e, &t, "key removed from the set").await;
+    assert_eq!(e.http.count(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_cold_start_downloads_keys_once() {
     let e = env();
     e.http.set_delay(Duration::from_millis(100));
