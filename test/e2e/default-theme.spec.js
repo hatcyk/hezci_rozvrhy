@@ -7,11 +7,12 @@ const DAY = '2026-11-04T10:00:00+01:00';
 const DARK_NAV_ON = 'rgb(16, 81, 210)';
 
 test.describe('Výchozí motiv', () => {
-    test('nová návštěva bez uložené volby je tmavá v 10:00, i když systém hlásí světlý', async ({ page, app }) => {
+    test('nová návštěva bez uložené volby je tmavá v 10:00, i když systém hlásí světlý', async ({ page, app, isMobile }) => {
         await app.open('/', { theme: null, system: 'light', time: DAY });
         await app.timetableReady();
         await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-        await expect(page.locator('#viewNav a[aria-current]')).toHaveCSS('background-color', DARK_NAV_ON);
+        // plochu vybrané záložky nese na mobilu kapka .vn-pill
+        await expect(page.locator(isMobile ? '#viewNav .vn-pill' : '#viewNav a[aria-current]')).toHaveCSS('background-color', DARK_NAV_ON);
     });
 
     test('nová návštěva v Nastavení ukazuje Tmavý a Systém není vybraný', async ({ page, app, isMobile }) => {

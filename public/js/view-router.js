@@ -7,6 +7,7 @@
  */
 
 import { parseRoute, routeUrl, VIEW_TITLES, VIEWS } from './view-route.js';
+import { initNavDrag } from './nav-drag.js';
 
 const APP_TITLE = 'Lepší Rozvrh';
 const SECTION_IDS = {
@@ -49,9 +50,12 @@ function applyChrome(view) {
         // Only one <main> may be without `hidden` (HTML spec), the rest are hidden
         if (el) el.hidden = v !== view;
     }
-    document.querySelectorAll('#viewNav a[data-view]').forEach(a => {
-        if (a.dataset.view === view) a.setAttribute('aria-current', 'page');
-        else a.removeAttribute('aria-current');
+    document.querySelectorAll('#viewNav a[data-view]').forEach((a, i) => {
+        if (a.dataset.view === view) {
+            a.setAttribute('aria-current', 'page');
+            // poloha „kapky“ pod vybranou záložkou (shell.css .vn-pill)
+            a.parentElement.style.setProperty('--vn-i', String(i));
+        } else a.removeAttribute('aria-current');
     });
     // A new "page" for screen readers and the tab / history list (WCAG 2.4.2)
     document.title = view === 'timetable' ? APP_TITLE : `${VIEW_TITLES[view]} – ${APP_TITLE}`;
@@ -126,6 +130,9 @@ export function initViewRouter() {
             showView(view, view === current ? currentParams : {});
         });
     }
+
+    // tah prstem po liště: po puštění se otevře záložka pod prstem
+    initNavDrag(nav, { onPick: (view) => showView(view, {}) });
 
     window.addEventListener('popstate', () => {
         const route = parseRoute(location.search);

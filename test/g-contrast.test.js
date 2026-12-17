@@ -202,7 +202,9 @@ test('aktivní položka navigace v shell.css čte --nav-on a přechod horní hra
     assert.match(shell, new RegExp('\\.view-nav a\\[aria-current\\] \\{ background-color: var\\(--nav-on\\); background-image: ' + grad + '; color: var\\(--nav-on-ink\\); \\}'));
     assert.match(shell, new RegExp('\\.side-item\\[aria-current\\] \\{ background-color: var\\(--nav-on\\); background-image: ' + grad + '; color: var\\(--nav-on-ink\\); font-weight: 600; \\}'));
     // na počítači žádný rámeček kolem dokola; na mobilu (spodní lišta) zůstává 1px okraj --nav-on-ring
-    assert.match(shell, /@media \(max-width: 1079px\) \{ \.view-nav a\[aria-current\] \{ background-image: none; box-shadow: inset 0 0 0 1px var\(--nav-on-ring\); \} \}/);
+    // (plochu vybrané záložky tam nese „kapka“ .vn-pill, která se mezi záložkami přesouvá)
+    assert.match(shell, /\.view-nav a\[aria-current\] \{ background: none; \}/);
+    assert.match(shell, /\.vn-pill \{[^}]*background-color: var\(--nav-on\); box-shadow: inset 0 0 0 1px var\(--nav-on-ring\);/);
     // vysoký kontrast: gradient se nevykreslí, proto je vybranost obrysem systémové barvy
     const forced = shell.slice(shell.indexOf('@media (forced-colors: active)'));
     assert.match(forced, /\.view-nav a\[aria-current\][^{]*\{[^}]*outline: 2px solid CanvasText/);

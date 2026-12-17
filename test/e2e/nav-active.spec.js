@@ -14,12 +14,16 @@ const style = (page, sel) => page.locator(sel).evaluate((el) => {
     };
 });
 
+// Plochu vybrané záložky nese na mobilu „kapka“ .vn-pill pod odkazem, na počítači odkaz sám.
+const surface = (isMobile) => (isMobile ? '#viewNav .vn-pill' : '#viewNav a[aria-current]');
+const bgOf = (page, sel) => page.locator(sel).evaluate((el) => getComputedStyle(el).backgroundColor);
+
 test.describe('Aktivní položka navigace', () => {
-    test('tmavý motiv: modrá pilulka #1051D2, bílé písmo a ikona', async ({ page, app }) => {
+    test('tmavý motiv: modrá pilulka #1051D2, bílé písmo a ikona', async ({ page, app, isMobile }) => {
         await app.open('/', { theme: 'dark' });
         await app.timetableReady();
         const s = await style(page, '#viewNav a[aria-current]');
-        expect(s.bg).toBe('rgb(16, 81, 210)');
+        expect(await bgOf(page, surface(isMobile))).toBe('rgb(16, 81, 210)');
         expect(s.color).toBe('rgb(255, 255, 255)');
         expect(s.icon).toBe('rgb(255, 255, 255)');
     });
@@ -44,7 +48,8 @@ test.describe('Aktivní položka navigace', () => {
         test.skip(!isMobile, 'přechod je na počítači, spodní lišta je jen na mobilu');
         await app.open('/', { theme: 'dark' });
         await app.timetableReady();
-        const shadow = await page.locator('#viewNav a[aria-current]').evaluate((el) => getComputedStyle(el).boxShadow);
+        const shadow = await page.locator('#viewNav .vn-pill').evaluate((el) => getComputedStyle(el).boxShadow);
+        expect(await page.locator('#viewNav .vn-pill').evaluate((el) => getComputedStyle(el).backgroundImage)).toBe('none');
         expect(shadow).toContain('rgb(91, 140, 255)');
         expect(shadow).toMatch(/0px 0px 0px 1px/);
     });
@@ -61,11 +66,11 @@ test.describe('Aktivní položka navigace', () => {
         expect(outline.width).toBe('2px');
     });
 
-    test('světlý motiv: bílá pilulka s tmavým písmem jako dřív', async ({ page, app }) => {
+    test('světlý motiv: bílá pilulka s tmavým písmem jako dřív', async ({ page, app, isMobile }) => {
         await app.open('/', { theme: 'light' });
         await app.timetableReady();
         const s = await style(page, '#viewNav a[aria-current]');
-        expect(s.bg).toBe('rgb(255, 255, 255)');
+        expect(await bgOf(page, surface(isMobile))).toBe('rgb(255, 255, 255)');
         expect(s.color).toBe('rgb(26, 35, 64)');
     });
 
