@@ -17,7 +17,8 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
+use hmac::{Hmac, KeyInit, Mac};
+use sha2::Sha256;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::LazyLock;
@@ -591,28 +592,11 @@ pub async fn get_stats(state: &AppState, days: i64) -> AppResult<Value> {
 // audit
 // ───────────────────────────────────────────────────────────────────────────
 
-/// HMAC-SHA256 (RFC 2104) with the SHA-256 block size of 64 bytes.
-fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
-    const BLOCK: usize = 64;
-    let mut block = [0u8; BLOCK];
-    if key.len() > BLOCK {
-        let digest = Sha256::digest(key);
-        block[..digest.len()].copy_from_slice(digest.as_slice());
-    } else {
-        block[..key.len()].copy_from_slice(key);
-    }
-    let ipad: Vec<u8> = block.iter().map(|b| b ^ 0x36).collect();
-    let opad: Vec<u8> = block.iter().map(|b| b ^ 0x5c).collect();
-    let mut inner = Sha256::new();
-    inner.update(&ipad);
-    inner.update(message);
-    let inner_digest = inner.finalize();
-    let mut outer = Sha256::new();
-    outer.update(&opad);
-    outer.update(inner_digest.as_slice());
-    let mut out = [0u8; 32];
-    out.copy_from_slice(outer.finalize().as_slice());
-    out
+/// HMAC-SHA256 (RFC 2104). `None` never happens (HMAC takes a key of any length).
+fn hmac_sha256(key: &[u8], message: &[u8]) -> Option<Vec<u8>> {
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).ok()?;
+    mac.update(message);
+    Some(mac.finalize().into_bytes().to_vec())
 }
 
 /// Keyed hash of the client IP: lets the audit tell "same address as before"
@@ -624,7 +608,7 @@ pub fn hash_ip(ip: Option<&str>, secret: Option<&str>) -> Option<String> {
     let ip = ip.filter(|s| !s.is_empty())?;
     let secret = secret.filter(|s| !s.is_empty())?;
     let key = format!("audit-ip:{secret}");
-    let digest = hmac_sha256(key.as_bytes(), ip.as_bytes());
+    let digest = hmac_sha256(key.as_bytes(), ip.as_bytes())?;
     Some(hex::encode(digest)[..16].to_string())
 }
 
