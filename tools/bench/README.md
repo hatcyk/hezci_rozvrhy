@@ -1,0 +1,74 @@
+# Core benchmark: Node backend against its Rust port
+
+Measures the **pure computation** the backend does in a job, on identical input, once in Node
+(`backend/*.js`) and once in Rust (`server-rs`, crate `lepsi_rozvrh_server`). It does **not** measure
+network time: in production the download of ~390 pages dominates the job, the computation measured
+here is the small part around it.
+
+## Files
+
+- `server-rs/examples/bench_core.rs` – Rust side, `bench_core <case> <iterations>`
+- `tools/bench/core.js` – Node side, same CLI (requires only the pure modules `bakalari-parser`,
+  `change-detector`, `aggregates`, `ical`; no Firebase, no `.env`)
+- `tools/bench/run-core.sh` – builds, runs everything, writes `results/core.jsonl` and `results/core.md`
+- `tools/bench/core-report.js` – statistics, checksum verification, markdown (called by the script)
+
+## Run
+
+```
+# Node needs cheerio and date-fns-tz; if the worktree has no node_modules:
+export NODE_PATH=/path/to/some/node_modules
+# optional: private cargo target dir
+export CARGO_TARGET_DIR=/path/to/target
+tools/bench/run-core.sh
+```
+
+Needs macOS (`/usr/bin/time -l`), `perl` (high-resolution wall clock), `node`, `cargo`. Takes a few minutes.
+Rust is built with `cargo build --release --offline --example bench_core` (default release profile, no tuning);
+Node is plain `node`.
+
+## Cases
+
+All inputs are the fixtures in `test/fixtures` and a fixed "now" (2026-09-08T10:00:00Z).
+
+| case | work | checksum |
+| --- | --- | --- |
+| `parse_sample` | parse `timetable-sample.html` | lessons parsed |
+| `parse_embedded` | parse `timetable-embedded.html` | lessons parsed |
+| `parse_school` | parse the embedded fixture 390 times (130 timetables x 3 schedules) | lessons parsed |
+| `detect_changes` | old list = parsed fixture, new list = same with every 30th lesson changed in room (i%30=0), cancelled (i%30=10) or changed in teacher (i%30=20); `detectTimetableChanges` | number of changes |
+| `summaries` | `createChangeSummary` + `createDetailedChangeSummary(2500)` on those changes | UTF-8 bytes of both texts |
+| `aggregates` | `buildChangesAggregate` + `buildFreeRoomsAggregate` over 130 snapshots made from the modified list (snapshot i drops lessons with (index+i)%3==0) | UTF-8 bytes of both stable JSONs |
+| `ical` | `buildCalendar` for one class, sources actual + next, fixed now | UTF-8 bytes of the calendar (plus SHA-256, compared too) |
+
+Setup (reading fixtures, building the old/new lists, `detect` for `summaries`) is outside the timed loop;
+the timer runs inside the process around the loop only (`Instant` / `process.hrtime.bigint()`).
+The checksum accumulates over all iterations; `run-core.sh` fails when any checksum (or the iCal SHA-256)
+differs between Node and Rust, or between runs.
+
+## Modes
+
+- **cold**: `iterations=1`, a fresh process per run, measured from outside: wall time (perl `Time::HiRes`
+  around `/usr/bin/time`), user+sys CPU and peak RSS (`/usr/bin/time -l`). This is how the backend's
+  short-lived jobs run. For Node it includes starting V8 and `require`-ing the needed modules.
+- **warm**: an iteration count that makes the Node loop last at least 1 s (the report notes it if not),
+  so V8 has optimised the code; the per-operation time is `total_ms / iterations` from inside the process.
+  Rust runs the same count.
+
+Each (case, runtime, mode) is run 5 times; tables show the median and (min–max). Ratio = Node / Rust:
+above 1 Rust is faster, below 1 Node is faster.
+
+## Limits
+
+- Pure computation in one process. No network, no Firestore, no HTTP server.
+- Absolute numbers depend on the machine and its load; compare ratios. Re-run on a quiet machine for
+  final numbers.
+- CPU time from `/usr/bin/time` has 10 ms resolution: short Rust runs show 0 (the ratio is then a lower bound).
+- Cold Node time includes loading cheerio and date-fns-tz from `node_modules`; the Rust binary is static.
+  Peak RSS of Node includes the V8 heap and the runtime; it is not a measure of the algorithm alone.
+- `detect_changes` in Node takes the change timestamp from the clock (`new Date()`), Rust gets it as an
+  argument; the difference is negligible.
+- The synthetic changes follow a fixed rule, real change rates differ. The fixture pages are small
+  (6 and 22 lessons), so per-call overhead weighs more than in large pages.
+- Only the parts with an identical, comparable result are measured; the HTTP download, scheduling and
+  Firestore access are not part of it.
