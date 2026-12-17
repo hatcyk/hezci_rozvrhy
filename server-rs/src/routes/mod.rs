@@ -157,6 +157,40 @@ fn csp_policy(static_dir: Option<&Path>) -> CspPolicy {
     CspPolicy(build_app_csp(&hashes))
 }
 
+/// `app.use(path, router)` of Express: `nest`, plus `<path>/`. axum's `nest` routes `<path>`
+/// and `<path>/<rest>` but never `<path>/` (a catch-all does not match an empty rest), where
+/// Express runs the router with the path `/`: its checks (the admin secret), then its 404.
+/// That request reaches a copy of the nested router (same layers, so the same limiter) as
+/// `<path>`; `OriginalUri` keeps the path the client asked for (404 page, audit target).
+pub fn mount(app: Router<AppState>, path: &'static str, router: Router<AppState>) -> Router<AppState> {
+    let inner = Router::new().nest(path, router.clone()).fallback(not_found);
+    let with_slash = format!("{path}/");
+    app.nest(path, router).route(
+        &with_slash,
+        axum::routing::any(move |State(state): State<AppState>, mut request: Request| {
+            let inner = inner.clone();
+            async move {
+                if request.extensions().get::<axum::extract::OriginalUri>().is_none() {
+                    let asked = axum::extract::OriginalUri(request.uri().clone());
+                    request.extensions_mut().insert(asked);
+                }
+                let mut target = String::from(path);
+                if let Some(query) = request.uri().query() {
+                    target.push('?');
+                    target.push_str(query);
+                }
+                if let Ok(uri) = target.parse() {
+                    *request.uri_mut() = uri;
+                }
+                match tower::ServiceExt::oneshot(inner.with_state(state), request).await {
+                    Ok(response) => response,
+                    Err(never) => match never {},
+                }
+            }
+        }),
+    )
+}
+
 /// JS `createApp(options)`: middleware, static files and all API routes.
 ///
 /// Layers, outermost first (the order of the Express app): security headers (every
@@ -170,12 +204,13 @@ pub fn create_app(state: AppState, options: AppOptions) -> Router {
     let api = Router::new()
         .nest("/api", groups::router())
         .nest("/api", auth::router())
-        .nest("/api", status::router())
-        .nest("/api/fcm", fcm::router())
-        .nest("/api/debug", debug::router())
-        .nest("/api/cron", cron::router())
-        .nest("/api", favorites::router())
-        .nest("/api/admin", admin::router())
+        .nest("/api", status::router());
+    let api = mount(api, "/api/fcm", fcm::router());
+    let api = mount(api, "/api/debug", debug::router());
+    let api = mount(api, "/api/cron", cron::router());
+    let api = api.nest("/api", favorites::router());
+    let api = mount(api, "/api/admin", admin::router());
+    let api = api
         .nest("/api", ical::router())
         // the CSP report path is spelled out in the router (merged at the root)
         .merge(csp_report::router())
@@ -729,6 +764,47 @@ mod tests {
         assert!(unauthorized.header("etag").is_some());
         // pages of the final handler have none
         assert_eq!(get(&app, "/api/nope").await.header("etag"), None);
+    }
+
+    #[tokio::test]
+    async fn mount_points_with_and_without_the_slash_answer_like_express() {
+        let state = test_state(&[("ADMIN_SECRET", "s3cret-s3cret-s3cret-s3cret-s3cret-s3cret-1234")]);
+        let app = app(state, None);
+        for mount in ["/api/fcm", "/api/debug", "/api/cron"] {
+            for uri in [mount.to_string(), format!("{mount}/"), format!("{mount}/?x=1")] {
+                let reply = get(&app, &uri).await;
+                assert_eq!(reply.status, StatusCode::NOT_FOUND, "{uri}");
+                let path = uri.split('?').next().unwrap();
+                assert!(reply.body.contains(&format!("<pre>Cannot GET {path}</pre>")), "{uri}: {}", reply.body);
+            }
+        }
+        // the admin router runs its checks for both spellings: 401 without the secret ...
+        for uri in ["/api/admin", "/api/admin/", "/api/admin/?x=1"] {
+            let reply = get(&app, uri).await;
+            assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{uri}");
+            assert_eq!(reply.header("cache-control"), Some("no-store"), "{uri}");
+            assert_eq!(reply.header("x-robots-tag"), Some("noindex, nofollow"), "{uri}");
+        }
+        // ... and its 404 page with it
+        let auth = [("authorization", "Bearer s3cret-s3cret-s3cret-s3cret-s3cret-s3cret-1234")];
+        let reply = get_with(&app, "/api/admin/", &auth).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND);
+        assert!(reply.body.contains("<pre>Cannot GET /api/admin/</pre>"), "{}", reply.body);
+        assert_eq!(reply.header("cache-control"), Some("no-store"));
+        // a POST to the mount point is parsed first like every request (400 before 401)
+        let bad = send(
+            &app,
+            axum::http::Request::post("/api/admin/").header("content-type", "application/json").body(Body::from("{")).unwrap(),
+        )
+        .await;
+        assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+        // one limiter for both spellings: wrong secrets at `/api/admin/` lock `/api/admin/health`
+        let wrong = [("authorization", "Bearer wrong"), ("x-real-ip", "203.0.113.9")];
+        for _ in 0..5 {
+            get_with(&app, "/api/admin/", &wrong).await;
+        }
+        let right = [auth[0], ("x-real-ip", "203.0.113.9")];
+        assert_eq!(get_with(&app, "/api/admin/health", &right).await.status, StatusCode::TOO_MANY_REQUESTS);
     }
 
     #[tokio::test]
