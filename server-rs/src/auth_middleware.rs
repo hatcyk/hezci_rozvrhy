@@ -285,7 +285,7 @@ mod tests {
     }
 
     fn test_state(vars: &[(&str, &str)]) -> TestState {
-        TestState::new(config(vars), chrono::chrono::Utc::now())
+        TestState::new(config(vars), chrono::Utc::now())
     }
 
     async fn whoami(user: AuthUser) -> Response {
