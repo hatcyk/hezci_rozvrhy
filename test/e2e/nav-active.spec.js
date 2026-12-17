@@ -78,10 +78,22 @@ test.describe('Aktivní položka navigace', () => {
         await app.open('/', { theme: 'dark' });
         await app.timetableReady();
         // Stálý/Aktuální/Příští a Den/Týden; „teď“ dnešek je zlatý záměrně a není segment
-        const segs = page.locator('.tt-sched [aria-pressed="true"], #layoutSeg [aria-pressed="true"]');
+        // bílou plochu nese posuvný podklad přepínače (::before, slide-thumb.js), vybraný segment je průhledný
+        const segs = page.locator(':is(.tt-sched, #layoutSeg):has([aria-pressed="true"])');
         expect(await segs.count()).toBeGreaterThan(0);
         for (const el of await segs.all()) {
-            expect(await el.evaluate((n) => getComputedStyle(n).backgroundColor)).toBe('rgb(255, 255, 255)');
+            if (!(await el.isVisible())) continue; // skrytý přepínač podklad nemá, dostane ho po zobrazení
+            await expect(el).toHaveAttribute('data-thumb', 'on');
+            expect(await el.evaluate((n) => getComputedStyle(n, '::before').backgroundColor)).toBe('rgb(255, 255, 255)');
+            expect(await el.locator('[aria-pressed="true"]').evaluate((n) => getComputedStyle(n).color)).toBe('rgb(26, 35, 64)');
+            // podklad leží přesně pod vybraným segmentem
+            const off = await el.evaluate((n) => {
+                const on = n.querySelector('[aria-pressed="true"]').getBoundingClientRect();
+                const box = n.getBoundingClientRect();
+                const x = parseFloat(n.style.getPropertyValue('--th-x')) + box.left + parseFloat(getComputedStyle(n).borderLeftWidth);
+                return Math.abs(x - on.left) + Math.abs(parseFloat(n.style.getPropertyValue('--th-w')) - on.width);
+            });
+            expect(off).toBeLessThanOrEqual(1);
         }
     });
 

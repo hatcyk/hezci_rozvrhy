@@ -6,6 +6,8 @@
 
 @layer reset {
   *, *::before, *::after { box-sizing: border-box; }
+  /* šedý záblesk po ťuknutí (iOS, Android) nahrazuje vlastní stisknutý stav */
+  html { -webkit-tap-highlight-color: transparent; }
   html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   body, h1, h2, h3, h4, p, figure, blockquote, dl, dd, ul, ol { margin: 0; }
   ul[role="list"], ol[role="list"] { list-style: none; padding: 0; }
@@ -209,13 +211,13 @@
     box-shadow: inset 0 1px 0 var(--hi-soft); text-decoration: none; white-space: nowrap;
     --is: 18px;
   }
-  .g-btn:hover { background: var(--ctl-hover); }
+  @media (hover: hover) { .g-btn:hover { background: var(--ctl-hover); } }
   .g-btn:active { background: var(--chip-press); }
   .g-btn[disabled], .g-btn[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
   .g-btn--primary { background: var(--now); color: var(--now-ink); box-shadow: none; }
-  .g-btn--primary:hover { background: var(--now-hover); }
+  @media (hover: hover) { .g-btn--primary:hover { background: var(--now-hover); } }
   .g-btn--quiet { background: transparent; box-shadow: none; }
-  .g-btn--quiet:hover { background: var(--chip); }
+  @media (hover: hover) { .g-btn--quiet:hover { background: var(--chip); } }
   .g-btn--small { min-height: 36px; padding: 0 14px; font-size: var(--fs-sub); --is: 16px; }
 
   /* kulaté tlačítko (ikona) */
@@ -225,10 +227,21 @@
     color: var(--tx); --is: 20px;
   }
   .g-circle:not(.g-glass) { background: var(--ctl); }
-  .g-circle:not(.g-glass):hover { background: var(--ctl-hover); }
+  @media (hover: hover) { .g-circle:not(.g-glass):hover { background: var(--ctl-hover); } }
 
   /* segmentový přepínač: <div class="g-seg g-glass" role="group"><button aria-pressed="true">… */
   .g-seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--r-card); }
+  /* posuvný podklad vybraného segmentu (slide-thumb.js zapisuje polohu do --th-*): plocha přejede
+     k nově vybranému segmentu, segment sám je pod [data-thumb] průhledný. Ve vysokém kontrastu a bez
+     JS zůstává vybraný segment obarvený sám. */
+  @media (forced-colors: none) {
+    :is(.g-seg, .wk-strip)[data-thumb] { position: relative; isolation: isolate; }
+    :is(.g-seg, .wk-strip)[data-thumb]::before {
+      content: ""; position: absolute; z-index: -1; left: 0; top: 0; width: var(--th-w, 0); height: var(--th-h, 0);
+      transform: translate(var(--th-x, 0), var(--th-y, 0)); border-radius: 11px; background: var(--tx); pointer-events: none;
+    }
+    .g-seg[data-thumb] > :is([aria-pressed="true"], [aria-selected="true"], [aria-current], .active) { background: none; }
+  }
   .g-seg > button, .g-seg > a {
     min-height: 36px; padding: 0 14px; border-radius: 11px;
     font-size: var(--fs-sub); font-weight: 500; color: var(--tx-2); text-decoration: none;
@@ -243,7 +256,7 @@
   .g-seg > [aria-pressed="true"], .g-seg > [aria-selected="true"], .g-seg > [aria-current], .g-seg > .active {
     background: var(--tx); color: var(--now-ink); font-weight: 600;
   }
-  .g-seg > button:not([aria-pressed="true"]):not([aria-selected="true"]):not(.active):hover { color: var(--tx); }
+  @media (hover: hover) { .g-seg > button:not([aria-pressed="true"]):not([aria-selected="true"]):not(.active):hover { color: var(--tx); } }
 
   /* čip (přepínač filtru) */
   .g-chip {
@@ -251,7 +264,7 @@
     border-radius: var(--r-pill); background: var(--ctl); color: var(--tx);
     font-size: var(--fs-sub); font-weight: 600; --is: 16px; white-space: nowrap;
   }
-  .g-chip:hover { background: var(--ctl-hover); }
+  @media (hover: hover) { .g-chip:hover { background: var(--ctl-hover); } }
   .g-chip[aria-pressed="true"] { background: var(--tx); color: var(--now-ink); }
 
   /* počet (zlatá kapka) */
@@ -282,7 +295,7 @@
     display: flex; align-items: center; gap: 12px; min-height: var(--tap); padding: 10px 14px;
     color: var(--tx); text-decoration: none; width: 100%; text-align: left; --is: 18px;
   }
-  button.g-row:hover, a.g-row:hover { background: var(--hover); }
+  @media (hover: hover) { button.g-row:hover, a.g-row:hover { background: var(--hover); } }
   .g-row .g-row-end { margin-left: auto; color: var(--tx-2); display: inline-flex; align-items: center; gap: 6px; }
 
   /* stav hodiny: vždy ikona + slovo; barevná je jen ikona */

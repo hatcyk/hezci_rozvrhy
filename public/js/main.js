@@ -1,3 +1,4 @@
+import { initSlideThumbs } from './slide-thumb.js';
 import { getMyTimetable } from './my-timetable.js';
 import { initDOM, dom } from './dom.js';
 import { state, updateState } from './state.js';
@@ -57,6 +58,7 @@ function initViewNavigation() {
     onViewEnter('rooms', async (params) => (await import('./rooms-view.js')).enterRoomsView(params));
     onViewEnter('common', async (params) => (await import('./common-view.js')).enterCommonView(params));
     initViewRouter();
+    initSlideThumbs();
 }
 
 /** Timetable toolbar (the views are wired by initViewNavigation). */

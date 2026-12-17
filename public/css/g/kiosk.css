@@ -110,7 +110,7 @@
     color: var(--tx); font-weight: 600; --is: 1.15em;
   }
   .kiosk-page:empty + .kiosk-pause { margin-left: auto; }
-  .kiosk-pause:hover { background: var(--solid); }
+  @media (hover: hover) { .kiosk-pause:hover { background: var(--solid); } }
   .kiosk-pause[aria-pressed="true"] { background: var(--tx); color: var(--now-ink); }
 
   /* úzká / svislá obrazovka: řádek ve dvou patrech */

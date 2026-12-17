@@ -60,7 +60,11 @@ test.describe('Hledání s klávesnicí na telefonu', () => {
       const visBottom = offsetTop + 844 - KB;
       const s = await box(sheet, ':scope');
       expect(s.top, `panel pod stavovým řádkem (posun ${offsetTop})`).toBeGreaterThanOrEqual(visTop + INSETS.top - 0.5);
-      expect(Math.abs(s.bottom - visBottom), `panel končí u klávesnice (posun ${offsetTop})`).toBeLessThanOrEqual(1);
+      // panel sahá až na spodek obrazovky (pod průhlednou lištou klávesnice iOS 26 nesmí prosvítat stránka),
+      // jeho obsah ale končí u klávesnice: o její výšku je panel dole vycpaný
+      expect(Math.abs(s.bottom - 844), `panel sahá na spodek obrazovky (posun ${offsetTop})`).toBeLessThanOrEqual(1);
+      const pad = await sheet.evaluate(el => parseFloat(getComputedStyle(el).paddingBottom));
+      expect(Math.abs(s.bottom - pad - visBottom), `obsah panelu končí u klávesnice (posun ${offsetTop})`).toBeLessThanOrEqual(1);
       const input = await box(page, '#searchInput');
       expect(input.top).toBeGreaterThanOrEqual(visTop + INSETS.top);
       expect(input.bottom).toBeLessThanOrEqual(visBottom);

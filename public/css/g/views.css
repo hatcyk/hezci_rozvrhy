@@ -168,13 +168,13 @@
     display: flex; flex-direction: column; justify-content: flex-start; gap: 2px; min-height: 4.25rem; padding: 10px 12px 9px;
     border-radius: inherit; color: var(--tx); text-decoration: none; overflow-wrap: anywhere;
   }
-  .room-link:hover { background: var(--solid-strong); }
+  @media (hover: hover) { .room-link:hover { background: var(--solid-strong); } }
   .room-code { font-size: var(--fs-title3); font-weight: 600; line-height: 1.1; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
   .room-until { font-size: var(--fs-caption); font-weight: 500; line-height: 1.25; color: var(--tx-2); }
   .room-item.is-editing { display: grid; gap: 8px; padding: 12px; }
   .room-item.is-editing .room-code { align-self: center; }
   .room-item.is-editing .room-hide { width: 100%; min-height: var(--tap); justify-content: center; background: var(--solid); }
-  .room-hide:hover { color: var(--tx); background: var(--solid-strong); }
+  @media (hover: hover) { .room-hide:hover { color: var(--tx); background: var(--solid-strong); } }
   .rooms-empty { padding: 18px 12px; }
   .rooms-skel-head { height: 22px; width: 45%; margin: 14px 16px 12px; }
   .rooms-skel-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); gap: 8px; padding: 0 12px 12px; }
@@ -219,7 +219,7 @@
     font-size: var(--fs-body); font-weight: 600; --is: 16px;
   }
   .chip-remove { display: grid; place-items: center; width: var(--tap); height: var(--tap); border-radius: 50%; color: var(--tx); --is: 16px; }
-  .chip-remove:hover { background: var(--chip-hover); }
+  @media (hover: hover) { .chip-remove:hover { background: var(--chip-hover); } }
   .common-result { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .common-result[aria-busy="true"] { cursor: progress; }
   .common-mod { min-width: 0; }
