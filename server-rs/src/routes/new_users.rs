@@ -183,9 +183,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_table_full_of_locked_addresses_refuses_unknown_addresses() {
-        // limit 1, room for two addresses: both are used up (locked), a third address cannot be
-        // counted, so it is refused with 429 instead of being let through uncounted
+    async fn a_table_full_of_locked_addresses_still_admits_a_new_address() {
+        // limit 1, room for two addresses, both used up (locked): a third address is admitted and
+        // counted (Node never refuses an unknown address); the oldest lock made room for it
         let t = TestState::new(config(&[]), at(1_700_000_000));
         let mut state = t.state.clone();
         state.new_users = std::sync::Arc::new(crate::rate_limit::AttemptLimiter::new(crate::rate_limit::AttemptLimiterOptions {
@@ -197,11 +197,9 @@ mod tests {
         let h = headers(&[]);
         assert!(admit_new_user(&state, &h, Some("198.51.100.1")).is_ok());
         assert!(admit_new_user(&state, &h, Some("198.51.100.2")).is_ok());
-        for ip in ["198.51.100.3", "198.51.100.3", "198.51.100.4"] {
-            let refused = admit_new_user(&state, &h, Some(ip)).expect_err("no slot for a new address");
-            assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS, "{ip}");
-            assert_eq!(refused.headers()[header::RETRY_AFTER], "600", "{ip}");
-        }
-        assert!(admit_new_user(&state, &h, Some("198.51.100.1")).is_err(), "the used-up address stays locked");
+        assert!(admit_new_user(&state, &h, Some("198.51.100.3")).is_ok(), "a new address is admitted");
+        let again = admit_new_user(&state, &h, Some("198.51.100.3")).expect_err("and counted");
+        assert_eq!(again.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(admit_new_user(&state, &h, Some("198.51.100.2")).is_err(), "the younger lock stands");
     }
 }

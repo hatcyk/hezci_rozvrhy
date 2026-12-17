@@ -599,28 +599,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_table_full_of_locked_addresses_refuses_new_addresses() {
-        // room for two addresses, both locked: a third address cannot be counted, so its guesses
-        // are refused (429, Retry-After) instead of being compared uncounted; the locks stay
+    async fn a_table_full_of_locked_addresses_never_shuts_out_a_new_address() {
+        // room for two addresses, both locked: the administrator from a new address gets in, and a
+        // wrong secret from a new address is a normal 401 that is counted (Node never refuses an
+        // unknown address either); the oldest lock makes room
         let t = setup(&[("ADMIN_SECRET", SECRET), ("TRUST_PROXY", "1")]);
-        let limiter = AttemptLimiter::new(AttemptLimiterOptions { max: 1, window_ms: 60_000, lock_ms: 60_000, max_entries: 2 });
+        let limiter = AttemptLimiter::new(AttemptLimiterOptions { max: 2, window_ms: 60_000, lock_ms: 60_000, max_entries: 2 });
         let app = build_app(&t, limiter);
         let from = |ip: &'static str, auth: &str| {
             let (app, auth) = (app.clone(), auth.to_string());
             async move { send(&app, "GET", "/health", &[("authorization", auth.as_str()), ("x-real-ip", ip)], "").await }
         };
-        assert_eq!(from("203.0.113.1", "Bearer wrong").await.status, StatusCode::TOO_MANY_REQUESTS, "max 1: locked at once");
-        assert_eq!(from("203.0.113.2", "Bearer wrong").await.status, StatusCode::TOO_MANY_REQUESTS);
-        for _ in 0..5 {
-            let refused = from("203.0.113.3", "Bearer wrong").await;
-            assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
-            assert_eq!(refused.header("retry-after").as_deref(), Some("60"));
+        for ip in ["203.0.113.1", "203.0.113.2"] {
+            assert_eq!(from(ip, "Bearer wrong").await.status, StatusCode::UNAUTHORIZED);
+            assert_eq!(from(ip, "Bearer wrong").await.status, StatusCode::TOO_MANY_REQUESTS, "{ip} locked");
         }
         let right = format!("Bearer {SECRET}");
-        assert_eq!(from("203.0.113.4", &right).await.status, StatusCode::TOO_MANY_REQUESTS, "fail closed for every unknown address");
-        assert_eq!(from("203.0.113.1", &right).await.status, StatusCode::TOO_MANY_REQUESTS, "the locks were not lifted");
-        // the uncounted refusals wrote no audit record: only the two lock-outs
-        assert_eq!(actions(&audit_records(&t).await), ["auth_locked", "auth_locked"]);
+        assert_eq!(from("203.0.113.3", &right).await.status, StatusCode::OK, "the right secret from a new address");
+        let wrong = from("203.0.113.4", "Bearer wrong").await;
+        assert_eq!(wrong.status, StatusCode::UNAUTHORIZED, "a wrong secret from a new address is compared");
+        assert_eq!(from("203.0.113.4", "Bearer wrong").await.status, StatusCode::TOO_MANY_REQUESTS, "and counted");
+        assert_eq!(from("203.0.113.2", &right).await.status, StatusCode::TOO_MANY_REQUESTS, "the younger lock stands");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

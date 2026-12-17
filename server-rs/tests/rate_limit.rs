@@ -84,8 +84,9 @@ fn status_row(s: LimitStatus) -> Value {
 
 /// The JS class itself (backend/admin.js `AttemptLimiter`, a `Map` in insertion order), as a
 /// shadow of the simulations: it must give every fixture row, and it tells when the JS evicts a
-/// key that holds a live lock. From that call on the port answers differently by design
-/// (PORTING.md: it never evicts a lock, a new key that finds no slot is refused).
+/// key that holds a live lock while an unlocked entry is left. From that call on the port answers
+/// differently by design (PORTING.md: unlocked entries go first, a lock only when every other
+/// entry holds one, which is then the same entry Node evicts).
 #[derive(Default)]
 struct JsShadow {
     entries: Vec<(String, i64, u32, i64)>, // key, windowStart, failures, lockedUntil
@@ -130,7 +131,8 @@ impl JsShadow {
         let mut lock_evicted = false;
         while self.entries.len() > max_entries {
             let oldest = self.entries.remove(0);
-            lock_evicted |= oldest.3 > t && Some(oldest.0.as_str()) != newest;
+            let unlocked_left = self.entries.iter().any(|e| Some(e.0.as_str()) != newest && e.3 <= t);
+            lock_evicted |= oldest.3 > t && Some(oldest.0.as_str()) != newest && unlocked_left;
         }
         lock_evicted
     }
@@ -261,24 +263,20 @@ fn flooding_with_fresh_keys_does_not_evict_a_locked_key() {
 }
 
 #[test]
-fn a_table_full_of_locked_keys_refuses_a_new_key() {
-    // Node evicts the oldest lock ("a") for the new key; the port keeps every lock and refuses the
-    // new key until the first lock ends (fail closed, PORTING.md)
+fn a_table_full_of_locked_keys_evicts_the_oldest_lock() {
     let l = limiter(1, 60_000, 60_000, 3);
     let t = 1_800_000_000_000;
     for key in ["a", "b", "c"] {
         assert!(l.fail(key, t).locked_now);
     }
+    // only locked entries: the oldest ("a") goes as in Node, the others stay, "d" is counted
     let d = l.fail("d", t);
-    assert!(d.locked && d.retry_after_sec == 60, "{d:?}");
-    for key in ["a", "b", "c", "d", "e"] {
+    assert!(d.first && d.locked_now, "{d:?}");
+    assert!(!l.status("a", t).locked);
+    for key in ["b", "c", "d"] {
         assert!(l.status(key, t).locked, "{key}");
     }
-    assert!(l.fail_unless_locked("e", t + 59_999).is_err());
-    // the first lock is over: "d" gets the slot and is counted (and locked again, max 1)
-    let later = l.fail_unless_locked("d", t + 60_000).expect("a slot is free");
-    assert!(later.first && later.locked_now, "{later:?}");
-    assert!(!l.status("a", t + 60_000).locked);
+    assert!(!l.status("e", t).locked, "a key without an entry is never locked");
 }
 
 #[test]
