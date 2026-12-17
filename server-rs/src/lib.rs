@@ -6,6 +6,8 @@ pub mod error;
 pub mod ports;
 pub mod state;
 pub mod store;
+pub mod sqlite_store;
+pub mod store_copy;
 
 pub mod admin;
 pub mod aggregates;

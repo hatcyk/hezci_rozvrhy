@@ -560,6 +560,107 @@ fn directed(o: Ordering, dir: Dir) -> Ordering {
     if dir == Dir::Desc { o.reverse() } else { o }
 }
 
+// ---------------------------------------------------------------- shared by the stores
+
+/// One query over documents held in memory: which documents it accepts and how the accepted
+/// ones are ordered, cut and projected. Every store that filters outside the database
+/// (`MemoryStore`, `SqliteStore`) answers through it, so they answer alike.
+pub(crate) struct QueryRun<'q> {
+    query: &'q Query,
+    order: Vec<(String, Dir)>,
+}
+
+impl<'q> QueryRun<'q> {
+    pub(crate) fn new(query: &'q Query) -> Self {
+        Self { query, order: normalized_order(query) }
+    }
+
+    /// The filters hold and every ordered field exists (Firestore leaves out documents that
+    /// lack an ordered field).
+    pub(crate) fn accepts(&self, data: &Value) -> bool {
+        matches(data, &self.query.filters) && self.order.iter().all(|(f, _)| field(data, f).is_some())
+    }
+
+    /// Orders the accepted documents and applies the cursor, the limit and the projection.
+    pub(crate) fn finish(&self, mut out: Vec<Doc>) -> Vec<Doc> {
+        let order = &self.order;
+        let null = Value::Null;
+        let name_dir = name_direction(order);
+        out.sort_by(|a, b| {
+            order
+                .iter()
+                .map(|(f, dir)| directed(compare(field(&a.data, f).unwrap_or(&null), field(&b.data, f).unwrap_or(&null)), *dir))
+                .find(|o| o.is_ne())
+                .unwrap_or_else(|| directed(a.id.cmp(&b.id), name_dir))
+        });
+        if let Some(cursor) = &self.query.start_after {
+            // A cursor shorter than the ordering is a prefix: everything equal to it is skipped too.
+            out.retain(|d| {
+                order
+                    .iter()
+                    .zip(cursor)
+                    .map(|((f, dir), c)| directed(compare(field(&d.data, f).unwrap_or(&null), c), *dir))
+                    .find(|o| o.is_ne())
+                    .is_some_and(Ordering::is_gt)
+            });
+        }
+        if let Some(n) = self.query.limit {
+            out.truncate(n);
+        }
+        if let Some(fields) = &self.query.select {
+            for d in &mut out {
+                let mut picked = Map::new();
+                for f in fields {
+                    if let Some(v) = field(&d.data, f) {
+                        let path: Vec<String> = f.split('.').map(str::to_string).collect();
+                        insert_at(&mut picked, &path, v.clone());
+                    }
+                }
+                d.data = Value::Object(picked);
+            }
+        }
+        out
+    }
+}
+
+/// The outcome of the writes of one commit, applied in order: path -> new data, or `None` for
+/// a deleted document. Like Firestore, each write sees the result of the earlier writes of
+/// the commit; `read` gives the stored data of a path no earlier write touched. An error
+/// (`Conflict` for a `Create` of an existing document, `NotFound` for an `Update` of a missing
+/// one, or an error of `read`) means nothing may be stored.
+pub(crate) fn stage_writes(
+    writes: Vec<Write>,
+    now: DateTime<Utc>,
+    mut read: impl FnMut(&str) -> AppResult<Option<Value>>,
+) -> AppResult<BTreeMap<String, Option<Value>>> {
+    let mut pending: BTreeMap<String, Option<Value>> = BTreeMap::new();
+    for w in writes {
+        let path = write_path(&w).to_string();
+        let current = match pending.get(&path) {
+            Some(staged) => staged.clone(),
+            None => read(&path)?,
+        };
+        let next = match w {
+            Write::Set { data, merge, .. } => Some(apply_plan(current.as_ref(), WritePlan::set(&data, merge), now)),
+            Write::Create { data, .. } => {
+                if current.is_some() {
+                    return Err(AppError::Conflict(format!("document already exists: {path}")));
+                }
+                Some(apply_plan(None, WritePlan::set(&data, false), now))
+            }
+            Write::Update { fields, .. } => {
+                let Some(current) = current else {
+                    return Err(AppError::NotFound(format!("no document to update: {path}")));
+                };
+                Some(apply_plan(Some(&current), WritePlan::update(&fields), now))
+            }
+            Write::Delete { .. } => None,
+        };
+        pending.insert(path, next);
+    }
+    Ok(pending)
+}
+
 // ---------------------------------------------------------------- memory store
 
 /// In-memory store for tests and local runs without Firebase.
@@ -577,13 +678,13 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn collection_of(path: &str) -> &str {
+pub(crate) fn collection_of(path: &str) -> &str {
     path.rsplit_once('/').map(|(c, _)| c).unwrap_or("")
 }
-fn id_of(path: &str) -> &str {
+pub(crate) fn id_of(path: &str) -> &str {
     path.rsplit_once('/').map(|(_, i)| i).unwrap_or(path)
 }
-fn write_path(write: &Write) -> &str {
+pub(crate) fn write_path(write: &Write) -> &str {
     match write {
         Write::Set { path, .. } | Write::Update { path, .. } | Write::Create { path, .. } | Write::Delete { path } => path,
     }
@@ -612,50 +713,13 @@ impl Store for MemoryStore {
     }
 
     async fn list(&self, collection: &str, query: Query) -> AppResult<Vec<Doc>> {
-        let order = normalized_order(&query);
-        let mut out: Vec<Doc> = lock(&self.docs)
+        let run = QueryRun::new(&query);
+        let out: Vec<Doc> = lock(&self.docs)
             .iter()
-            .filter(|(path, (data, _))| collection_of(path) == collection && matches(data, &query.filters))
-            // Firestore leaves out documents that lack an ordered field
-            .filter(|(_, (data, _))| order.iter().all(|(f, _)| field(data, f).is_some()))
+            .filter(|(path, (data, _))| collection_of(path) == collection && run.accepts(data))
             .map(|(path, (data, v))| Doc { path: path.clone(), id: id_of(path).to_string(), data: data.clone(), version: v.to_string() })
             .collect();
-        let null = Value::Null;
-        let name_dir = name_direction(&order);
-        out.sort_by(|a, b| {
-            order
-                .iter()
-                .map(|(f, dir)| directed(compare(field(&a.data, f).unwrap_or(&null), field(&b.data, f).unwrap_or(&null)), *dir))
-                .find(|o| o.is_ne())
-                .unwrap_or_else(|| directed(a.id.cmp(&b.id), name_dir))
-        });
-        if let Some(cursor) = &query.start_after {
-            // A cursor shorter than the ordering is a prefix: everything equal to it is skipped too.
-            out.retain(|d| {
-                order
-                    .iter()
-                    .zip(cursor)
-                    .map(|((f, dir), c)| directed(compare(field(&d.data, f).unwrap_or(&null), c), *dir))
-                    .find(|o| o.is_ne())
-                    .is_some_and(Ordering::is_gt)
-            });
-        }
-        if let Some(n) = query.limit {
-            out.truncate(n);
-        }
-        if let Some(fields) = &query.select {
-            for d in &mut out {
-                let mut picked = Map::new();
-                for f in fields {
-                    if let Some(v) = field(&d.data, f) {
-                        let path: Vec<String> = f.split('.').map(str::to_string).collect();
-                        insert_at(&mut picked, &path, v.clone());
-                    }
-                }
-                d.data = Value::Object(picked);
-            }
-        }
-        Ok(out)
+        Ok(run.finish(out))
     }
 
     async fn count(&self, collection: &str, query: Query) -> AppResult<usize> {
@@ -671,33 +735,8 @@ impl Store for MemoryStore {
             }
         }
         let now = lock(&self.now).unwrap_or_else(Utc::now);
-        // Like Firestore, each write sees the result of the earlier writes of the commit,
-        // and nothing is stored unless every write succeeds.
-        let mut pending: BTreeMap<String, Option<Value>> = BTreeMap::new();
-        for w in writes {
-            let path = write_path(&w).to_string();
-            let current = match pending.get(&path) {
-                Some(staged) => staged.clone(),
-                None => docs.get(&path).map(|(d, _)| d.clone()),
-            };
-            let next = match w {
-                Write::Set { data, merge, .. } => Some(apply_plan(current.as_ref(), WritePlan::set(&data, merge), now)),
-                Write::Create { data, .. } => {
-                    if current.is_some() {
-                        return Err(AppError::Conflict(format!("document already exists: {path}")));
-                    }
-                    Some(apply_plan(None, WritePlan::set(&data, false), now))
-                }
-                Write::Update { fields, .. } => {
-                    let Some(current) = current else {
-                        return Err(AppError::NotFound(format!("no document to update: {path}")));
-                    };
-                    Some(apply_plan(Some(&current), WritePlan::update(&fields), now))
-                }
-                Write::Delete { .. } => None,
-            };
-            pending.insert(path, next);
-        }
+        // Nothing is stored unless every write succeeds.
+        let pending = stage_writes(writes, now, |path| Ok(docs.get(path).map(|(d, _)| d.clone())))?;
         if pending.is_empty() {
             return Ok(true);
         }

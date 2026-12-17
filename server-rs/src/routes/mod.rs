@@ -3,6 +3,7 @@ pub mod admin;
 pub mod auth;
 pub mod cron;
 pub mod csp_report;
+pub mod data;
 pub mod debug;
 pub mod express;
 pub mod favorites;
@@ -210,6 +211,7 @@ pub fn create_app(state: AppState, options: AppOptions) -> Router {
     let api = mount(api, "/api/cron", cron::router());
     let api = api.nest("/api", favorites::router());
     let api = mount(api, "/api/admin", admin::router());
+    let api = mount(api, "/api/data", data::router());
     let api = api
         .nest("/api", ical::router())
         // the CSP report path is spelled out in the router (merged at the root)
