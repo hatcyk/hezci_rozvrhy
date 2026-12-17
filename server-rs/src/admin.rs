@@ -165,9 +165,9 @@ fn iso(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-/// `Date.parse(text)` in milliseconds.
+/// `Date.parse(text)` in milliseconds (V8's parser, every format it accepts).
 fn parse_ms(text: &str) -> Option<i64> {
-    DateTime::parse_from_rfc3339(text).ok().map(|d| d.timestamp_millis())
+    crate::js_date::parse(text)
 }
 
 /// `new Date(now.getTime() - days * 24 * 3600 * 1000)`.

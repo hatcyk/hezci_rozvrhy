@@ -34,7 +34,7 @@ use axum::http::{HeaderMap, Method, StatusCode, Uri, header, request::Parts};
 use axum::response::Response;
 use axum::routing::{delete, get, post};
 use chrono::{
-    DateTime, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, Offset, SecondsFormat, TimeDelta, TimeZone, Utc,
+    DateTime, LocalResult, NaiveDateTime, Offset, SecondsFormat, TimeDelta, TimeZone, Utc,
 };
 use chrono_tz::Europe::Prague;
 use regex::Regex;
@@ -79,15 +79,6 @@ static LOCAL_HOST_RE: LazyLock<Regex> =
 /// Origin of a page served by this machine (the app's own debug panel).
 static LOCAL_ORIGIN_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?$").expect("static regex")
-});
-
-/// ECMAScript `Date` time string (`YYYY`, `YYYY-MM`, `YYYY-MM-DD`, optional `THH:mm[:ss[.sss]]`
-/// and `Z` or `±HH:mm`), with a space accepted for the `T` as V8 does.
-static ES_DATE_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"^([+-][0-9]{6}|[0-9]{4})(?:-([0-9]{2})(?:-([0-9]{2}))?)?(?:[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]+))?)?(Z|[+-][0-9]{2}:[0-9]{2})?)?$",
-    )
-    .expect("static regex")
 });
 
 const INVALID_TIME_VALUE: &str = "Invalid time value";
@@ -772,66 +763,10 @@ async fn clear_lesson_notifications(State(state): State<AppState>, request: Requ
 // ───────────────────────────────────────────────────────────────────────────
 // JavaScript Date and Number behaviour
 
-/// `new Date(text)` for the ECMAScript formats (and the space variant V8 accepts): a date
-/// without time is UTC, a date-time without offset is Prague local time, `Z` or `±HH:mm` is exact.
-/// Other text (the legacy formats such as `Nov 4 2026`) gives `None`, the Invalid Date.
+/// `new Date(text)`: V8's `Date.parse` (the ECMAScript formats and the legacy ones such as
+/// `Nov 4 2026 08:15`); a time without a zone is Prague local time. `None` is the Invalid Date.
 fn parse_js_date(text: &str) -> Option<DateTime<Utc>> {
-    let caps = ES_DATE_RE.captures(text)?;
-    let part = |index: usize| caps.get(index).map(|m| m.as_str());
-    let number = |index: usize, default: i64| -> Option<i64> {
-        match part(index) {
-            Some(digits) => digits.parse().ok(),
-            None => Some(default),
-        }
-    };
-    let year = i32::try_from(number(1, 0)?).ok()?;
-    let month = u32::try_from(number(2, 1)?).ok()?;
-    let day = u32::try_from(number(3, 1)?).ok()?;
-    let date = NaiveDate::from_ymd_opt(year, month, day)?;
-    if part(4).is_none() {
-        return Some(date.and_hms_opt(0, 0, 0)?.and_utc());
-    }
-
-    let mut hour = number(4, 0)?;
-    let minute = number(5, 0)?;
-    let second = number(6, 0)?;
-    let millis = match part(7) {
-        Some(fraction) => {
-            let mut digits: String = fraction.chars().take(3).collect();
-            while digits.len() < 3 {
-                digits.push('0');
-            }
-            digits.parse::<i64>().ok()?
-        }
-        None => 0,
-    };
-    // `24:00` is the end of the day only.
-    let date = if hour == 24 && minute == 0 && second == 0 && millis == 0 {
-        hour = 0;
-        date.succ_opt()?
-    } else {
-        date
-    };
-    let time = NaiveTime::from_hms_milli_opt(
-        u32::try_from(hour).ok()?,
-        u32::try_from(minute).ok()?,
-        u32::try_from(second).ok()?,
-        u32::try_from(millis).ok()?,
-    )?;
-    let naive = NaiveDateTime::new(date, time);
-    match part(8) {
-        None => Some(prague_local_to_utc(naive)),
-        Some("Z") => Some(naive.and_utc()),
-        Some(offset) => {
-            let sign = if offset.starts_with('-') { -1 } else { 1 };
-            let hours: i64 = offset.get(1..3)?.parse().ok()?;
-            let minutes: i64 = offset.get(4..6)?.parse().ok()?;
-            if hours > 23 || minutes > 59 {
-                return None;
-            }
-            Some(naive.and_utc() - TimeDelta::seconds(sign * (hours * 3600 + minutes * 60)))
-        }
-    }
+    crate::js_date::parse(text).and_then(DateTime::from_timestamp_millis)
 }
 
 /// A wall-clock time of Prague as an instant. In the gap of a spring switch the offset from
@@ -1534,9 +1469,12 @@ mod tests {
             "a date alone is UTC"
         );
         assert_eq!(parse_js_date("2026-11-04T24:00Z"), Some(at("2026-11-05T00:00:00Z")));
-        assert_eq!(parse_js_date("2026-02-30T10:00Z"), None);
+        // V8 checks the day against 31 only: Node reads 30 February as 2 March
+        assert_eq!(parse_js_date("2026-02-30T10:00Z"), Some(at("2026-03-02T10:00:00Z")));
         assert_eq!(parse_js_date("2026-11-04T25:00Z"), None);
-        assert_eq!(parse_js_date("Nov 4 2026 07:56"), None, "legacy formats are not read");
+        // V8 reads the legacy formats too (Node: `new Date("Nov 4 2026 07:56")` in Prague time)
+        assert_eq!(parse_js_date("Nov 4 2026 07:56"), Some(at("2026-11-04T06:56:00Z")));
+        assert_eq!(parse_js_date("04.11.2026"), Some(at("2026-04-10T22:00:00Z")), "MM.DD.YYYY, as V8 reads it");
         assert_eq!(parse_js_date("garbage"), None);
     }
 
