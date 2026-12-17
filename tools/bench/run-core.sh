@@ -13,7 +13,7 @@ mkdir -p "$RESULTS"
 
 CASES=(parse_sample parse_embedded parse_school detect_changes summaries aggregates ical)
 # Warm iteration counts, chosen so that the Node loop runs >= 1 s (checked below).
-WARM_ITERS=(6000 4000 12 30000 600000 400 1200)
+WARM_ITERS=(12000 8000 24 60000 1200000 800 2400)
 
 echo "== building Rust example (release, default profile)"
 (cd "$ROOT/server-rs" && cargo build --release --offline --example bench_core)
