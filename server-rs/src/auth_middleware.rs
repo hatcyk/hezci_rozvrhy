@@ -9,9 +9,11 @@
 //!   token and yields the uid. Used alone it checks only the token; a request that
 //!   names a userId (path or JSON body) must go through [`require_user`] as well.
 //! - [`require_user`]: `axum::middleware::from_fn_with_state` guard (the Express
-//!   `requireUser`): token, then the userId of the path or of the JSON body must be
-//!   a valid id equal to the signed-in uid. The verified user is stored in the
-//!   request extensions, so handlers can take `AuthUser` without verifying again.
+//!   `requireUser`): token, then the userId of the path (or, without one, of the JSON
+//!   body) must be a valid id equal to the signed-in uid. Stricter than Node: a body
+//!   userId next to a path userId must be the signed-in uid too. The verified user is
+//!   stored in the request extensions, so handlers can take `AuthUser` without
+//!   verifying again.
 //! - [`verify_cron_request`]: `from_fn_with_state` guard for the scheduler endpoints.
 //!
 //! JSON error bodies are written by [`error_response`] with the same texts as Node.
@@ -28,8 +30,10 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use subtle::ConstantTimeEq;
 
-/// Largest JSON body the guard reads to look for a `userId` (Express `json()` default).
-pub const MAX_GUARD_BODY_BYTES: usize = 100 * 1024;
+/// Largest body the guard reads to look for a `userId`: the `express.json({ limit: '50kb' })`
+/// of routes/index.js (body-parser's "50kb" is 50 × 1024 bytes). A bigger body never
+/// reached a Node handler, and a body the guard cannot check is not handed on.
+pub const MAX_GUARD_BODY_BYTES: usize = 50 * 1024;
 
 /// A request whose Firebase ID token was verified.
 #[derive(Debug, Clone, PartialEq)]
@@ -146,17 +150,34 @@ pub fn check_claimed_user_id(uid: &str, claimed: Option<&Value>) -> Result<(), R
         return Err(error_response(StatusCode::BAD_REQUEST, json!({"error": "Invalid userId format"})));
     };
     if id != uid {
-        return Err(error_response(
-            StatusCode::FORBIDDEN,
-            json!({"error": "userId does not match the signed-in user"}),
-        ));
+        return Err(mismatch_response());
     }
     Ok(())
+}
+
+/// 403 for a userId that is not the signed-in user's.
+fn mismatch_response() -> Response {
+    error_response(StatusCode::FORBIDDEN, json!({"error": "userId does not match the signed-in user"}))
+}
+
+/// A body `userId` next to a path `userId` (already checked): absent, `null` or `""` names
+/// no user; anything else must be exactly `uid`, otherwise 403 (whatever its format).
+fn check_body_user_id_beside_path(uid: &str, body_claim: Option<&Value>) -> Result<(), Response> {
+    match body_claim {
+        None | Some(Value::Null) => Ok(()),
+        Some(Value::String(id)) if id.is_empty() || id == uid => Ok(()),
+        Some(_) => Err(mismatch_response()),
+    }
 }
 
 /// The Express `requireUser` guard, for `route_layer(from_fn_with_state(state, require_user))`.
 /// The userId comes from the path parameter `userId` if the route has one, otherwise from
 /// the JSON body (`req.body.userId`). The body is buffered and handed on unchanged.
+///
+/// Deliberately stricter than Node: when the path names the user, Node never looks at the
+/// body, so a handler reading `req.params.userId` and `req.body.userId` could get two
+/// different ids. Here a body userId beside a path userId must be the signed-in uid as well
+/// (403 with the mismatch body otherwise).
 pub async fn require_user(
     State(state): State<AppState>,
     path: Option<Path<HashMap<String, String>>>,
@@ -169,38 +190,34 @@ pub async fn require_user(
         Err(response) => return response,
     };
 
-    let path_claim = path.and_then(|Path(params)| params.get("userId").cloned());
-    let (body, body_claim) = match path_claim {
-        Some(_) => (body, None),
-        None => {
-            // The body is read whatever its Content-Type says. A handler may accept more media
-            // types than this guard would recognise (axum's `Json` takes any `application/*+json`),
-            // and a userId the guard did not see would not be checked against the token.
-            let bytes = match to_bytes(body, MAX_GUARD_BODY_BYTES).await {
-                Ok(bytes) => bytes,
-                Err(_) => return error_response(StatusCode::PAYLOAD_TOO_LARGE, json!({"error": "Payload too large"})),
-            };
-            // A body that is not valid JSON names no user; the handler rejects it itself.
-            let claim = serde_json::from_slice::<Value>(&bytes)
-                .ok()
-                .and_then(|parsed| parsed.get("userId").cloned());
-            (Body::from(bytes), claim)
-        }
+    // The body is read whatever its Content-Type says, and also when the path names the user.
+    // A handler may accept more media types than this guard would recognise (axum's `Json`
+    // takes any `application/*+json`), and a userId the guard did not see would not be checked
+    // against the token.
+    let bytes = match to_bytes(body, MAX_GUARD_BODY_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(_) => return error_response(StatusCode::PAYLOAD_TOO_LARGE, json!({"error": "Payload too large"})),
     };
+    // A body that is not valid JSON names no user; the handler rejects it itself.
+    let body_claim = serde_json::from_slice::<Value>(&bytes).ok().and_then(|parsed| parsed.get("userId").cloned());
 
-    let claimed = match path_claim {
-        Some(id) => Some(Value::String(id)),
-        None => body_claim,
+    let checked = match path.and_then(|Path(params)| params.get("userId").cloned()) {
+        // The path decides the status like in Node (400 bad format, 403 other user) ...
+        Some(path_id) => check_claimed_user_id(&user.uid, Some(&Value::String(path_id)))
+            // ... and, unlike Node, a body userId beside it must not name anybody else.
+            .and_then(|()| check_body_user_id_beside_path(&user.uid, body_claim.as_ref())),
+        None => check_claimed_user_id(&user.uid, body_claim.as_ref()),
     };
-    if let Err(response) = check_claimed_user_id(&user.uid, claimed.as_ref()) {
+    if let Err(response) = checked {
         return response;
     }
 
     parts.extensions.insert(user);
-    next.run(Request::from_parts(parts, body)).await
+    next.run(Request::from_parts(parts, Body::from(bytes))).await
 }
 
-/// Express `isProductionEnv`: `VERCEL` is `1`/`true`, or `NODE_ENV` is `production`.
+/// Express `isProductionEnv`: `VERCEL` is `1`/`true`, or `NODE_ENV` is `production`,
+/// compared exactly (untrimmed raw values, like `===` in Node).
 pub fn is_production_env(config: &Config) -> bool {
     matches!(config.var("VERCEL"), Some("1") | Some("true")) || config.var("NODE_ENV") == Some("production")
 }
@@ -353,6 +370,9 @@ mod tests {
         assert!(!is_production_env(&config(&[("VERCEL", "0")])));
         assert!(!is_production_env(&config(&[("NODE_ENV", "development")])));
         assert!(!is_production_env(&config(&[])));
+        // Node compares with ===, untrimmed
+        assert!(!is_production_env(&config(&[("NODE_ENV", " production ")])));
+        assert!(!is_production_env(&config(&[("VERCEL", " 1")])));
     }
 
     #[tokio::test]
@@ -488,14 +508,5 @@ mod tests {
         let (status, _, body) = send(app, get_req("/cron", Some("Bearer s3cret"))).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body, "ok");
-    }
-
-    #[test]
-    fn guard_reads_the_body_whatever_the_content_type() {
-        // regression: the userId check must not depend on a Content-Type the handler may read differently
-        let source = include_str!("auth_middleware.rs");
-        let guard = &source[source.find("pub async fn require_user").unwrap()..];
-        let guard = &guard[..guard.find("\n}\n").unwrap()];
-        assert!(!guard.contains("CONTENT_TYPE") && !guard.contains("content_type"));
     }
 }

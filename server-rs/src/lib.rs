@@ -14,6 +14,7 @@ pub mod bakalari_parser;
 pub mod change_detector;
 pub mod cloudflare_ips;
 pub mod cron;
+pub mod custom_token;
 pub mod fcm;
 pub mod ical;
 pub mod lesson_reminder;

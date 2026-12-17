@@ -243,6 +243,11 @@ fn node_env_must_equal_production_exactly() {
         h
     };
     assert!(!wants_hsts(&https, &config(&[("NODE_ENV", " production ")])));
+    assert!(!wants_hsts(&https, &config(&[("NODE_ENV", "production\n")])));
+    assert!(!wants_hsts(&https, &config(&[("NODE_ENV", "production ")])));
+    assert!(wants_hsts(&https, &config(&[("NODE_ENV", "production")])));
+    // `env.VERCEL` is truthy for any non-empty string, whitespace included
+    assert!(!wants_hsts(&https, &config(&[("NODE_ENV", "production"), ("VERCEL", " ")])));
 }
 
 #[test]

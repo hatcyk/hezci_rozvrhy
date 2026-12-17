@@ -167,6 +167,8 @@ pub fn is_admin_path(path: &str) -> bool {
 /// Whether HSTS is sent: production only, not on Vercel (it adds its own), and
 /// only when the first hop of `X-Forwarded-Proto` is https. The Node version
 /// also looks at the TLS socket; this server runs behind a proxy and cannot.
+/// `NODE_ENV` must be exactly `production` (Node: `env.NODE_ENV !== 'production'`,
+/// no trimming; `config.node_env` is the untrimmed value).
 pub fn wants_hsts(headers: &HeaderMap, config: &Config) -> bool {
     if config.node_env != "production" || config.vercel {
         return false;
@@ -355,6 +357,8 @@ mod tests {
         assert!(!wants_hsts(&https, &config(&[("NODE_ENV", "production"), ("VERCEL", "1")])));
         assert!(!wants_hsts(&https, &config(&[("NODE_ENV", "development")])));
         assert!(!wants_hsts(&https, &config(&[])));
+        assert!(!wants_hsts(&https, &config(&[("NODE_ENV", " production ")])), "not trimmed, as in Node");
+        assert!(!wants_hsts(&https, &config(&[("NODE_ENV", "production"), ("VERCEL", " ")])), "a truthy VERCEL");
         let mut http = HeaderMap::new();
         http.insert("x-forwarded-proto", HeaderValue::from_static("http"));
         assert!(!wants_hsts(&http, &prod));
