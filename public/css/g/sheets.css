@@ -17,14 +17,18 @@
      klávesnice ho zakryje a viditelnou oblast případně posune dolů. Panel se drží viditelné oblasti nad
      klávesnicí, nesahá pod stavový řádek a seznam se posouvá uvnitř; domovská lišta je pod klávesnicí. */
   @media (max-width: 1079px) {
+    /* Panel sahá až na spodek obrazovky a o výšku klávesnice (--kb) je dole vycpaný: lišta nad klávesnicí
+       je v iOS 26 průhledná a kolem ní by jinak prosvítala stránka pod panelem. */
     :root[data-keyboard] dialog.g-sheet:modal {
+      --kb: max(0px, calc(100dvh - var(--vv-top, 0px) - var(--vv-h, 100dvh)));
       top: var(--vv-top, 0px);
-      bottom: calc(100% - var(--vv-top, 0px) - var(--vv-h, 100%));
-      max-height: calc(var(--vv-h, 100dvh) - env(safe-area-inset-top) - 8px);
+      bottom: 0;
+      padding-bottom: var(--kb);
+      max-height: calc(var(--vv-h, 100dvh) + var(--kb) - env(safe-area-inset-top) - 8px);
     }
     :root[data-keyboard] dialog.g-sheet:modal > .g-sheet-body { padding-bottom: 24px; }
     :root[data-keyboard] :is(dialog.sheet--tall, dialog.sheet.bottom-sheet-full):modal {
-      height: calc(var(--vv-h, 100dvh) - env(safe-area-inset-top) - 8px);
+      height: calc(var(--vv-h, 100dvh) + var(--kb) - env(safe-area-inset-top) - 8px);
     }
   }
   .sheet .g-sheet-handle { flex: none; }
@@ -72,7 +76,7 @@
   }
   button.set-row, a.set-row, label.set-row { cursor: pointer; }
   /* zvýraznění řádku ztmavením (světlejší podklad by snížil kontrast bílého textu pod 4,5 : 1) */
-  button.set-row:hover, a.set-row:hover, label.set-row:hover { background: var(--solid-strong); }
+  @media (hover: hover) { button.set-row:hover, a.set-row:hover, label.set-row:hover { background: var(--solid-strong); } }
   .set-row-icon, .set-row > svg.i:first-child:not(.set-row-chev) {
     flex: none; box-sizing: content-box; padding: 6px; border-radius: 9px; background: var(--ctl); color: var(--tx);
   }
@@ -282,7 +286,7 @@
     display: inline-flex; align-items: center; gap: 8px; min-height: var(--tap); padding: 0 16px 0 12px;
     border-radius: var(--r-pill); background: var(--chip); color: var(--tx); font-weight: 600; cursor: pointer;
   }
-  .cal-chip:hover { background: var(--chip-hover); }
+  @media (hover: hover) { .cal-chip:hover { background: var(--chip-hover); } }
   .cal-chip input { width: 18px; height: 18px; margin: 0; accent-color: var(--now); }
   .cal-actions { margin-top: 18px; }
   .cal-note { margin-top: 14px; }
@@ -307,7 +311,7 @@
   .toast-title { font-size: var(--fs-sub); font-weight: 600; line-height: 1.3; }
   .toast-body { font-size: var(--fs-foot); font-weight: 500; color: var(--tx-2); line-height: 1.3; overflow-wrap: anywhere; }
   .toast-close { display: grid; place-items: center; flex: none; width: var(--tap); height: var(--tap); border-radius: 50%; color: var(--tx-2); --is: 18px; }
-  .toast-close:hover { color: var(--tx); background: var(--chip); }
+  @media (hover: hover) { .toast-close:hover { color: var(--tx); background: var(--chip); } }
   .toast-action { flex: none; min-height: var(--tap); }
   @media (min-width: 1080px) {
     .toast-container { left: auto; right: max(24px, env(safe-area-inset-right)); bottom: calc(24px + env(safe-area-inset-bottom)); width: min(420px, calc(100vw - 48px)); justify-items: end; }

@@ -26,7 +26,7 @@
     background: var(--glass); border: 1px solid var(--rim);
     box-shadow: inset 0 1px 0 var(--hi), var(--shadow-float);
   }
-  .g-circle.sh-ctl:hover, .g-btn.sh-ctl:hover { background: var(--glass-strong); }
+  @media (hover: hover) { .g-circle.sh-ctl:hover, .g-btn.sh-ctl:hover { background: var(--glass-strong); } }
   .g-circle.sh-ctl:disabled, .g-btn.sh-ctl:disabled { opacity: .45; cursor: default; }
 
   /* ---------- postranní panel: na mobilu z něj zbude spodní lišta ---------- */
@@ -81,7 +81,7 @@
     .view-nav.is-dragging a.is-target { color: var(--nav-on-ink); }
   }
   .search-fab { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-  .view-nav a:not([aria-current]):hover { color: var(--tx); }
+  @media (hover: hover) { .view-nav a:not([aria-current]):hover { color: var(--tx); } }
   .view-nav a, .wk-day, .who, .tt-only, .sr-pick, .side-item { position: relative; }
   .vn-icon { position: relative; display: grid; place-items: center; }
   .vn-count { position: absolute; top: -6px; left: calc(100% - 7px); }
@@ -97,7 +97,7 @@
     border: 1px solid var(--rim); box-shadow: inset 0 1px 0 var(--hi), var(--shadow-float);
   }
   /* najetí myší ztmaví (světlejší tón by nad světlým obsahem snížil kontrast) */
-  .search-fab:hover { background: var(--solid-strong); }
+  @media (hover: hover) { .search-fab:hover { background: var(--solid-strong); } }
   /* pod otevřeným panelem a nad klávesnicí (viewport.js) lišta a lupa nevisí přes obsah. Podle [open],
      ne podle třídy: zavřený dialog vrací fokus na lupu dřív, než se uklidí, a skrytý prvek fokus nepřijme */
   @media (max-width: 1079px) {
@@ -134,14 +134,14 @@
     background: var(--glass); border: 1px solid var(--rim); box-shadow: inset 0 1px 0 var(--hi), var(--shadow-float);
     font-size: var(--fs-em); font-weight: 600; color: var(--tx); --is: 18px;
   }
-  .who:hover { background: var(--glass-strong); }
+  @media (hover: hover) { .who:hover { background: var(--glass-strong); } }
   /* horní lišta bez světlých obrysů (kolo 4 úkol 3): v noci tmavá výplň a tmavá hrana z tokenů --bar-*
      (reference #182A4F – #1A2B50, hrana #010F2B), ráno stejné hodnoty jako dřív. Týká se jen lišty pohledu. */
   .topbar :is(.who, .sh-ctl) {
     background: var(--bar-fill); border-color: var(--bar-rim);
     box-shadow: inset 0 1px 0 var(--bar-gloss), var(--shadow-float);
   }
-  .topbar :is(.who, .sh-ctl):hover { background: var(--bar-fill-hover); }
+  @media (hover: hover) { .topbar :is(.who, .sh-ctl):hover { background: var(--bar-fill-hover); } }
   /* málo místa (úzký telefon, velké písmo): nejdřív se zkrátí druh („Třída“), jméno rozvrhu až potom */
   .who-kind { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .who-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -186,7 +186,8 @@
     display: flex; align-items: center; gap: 12px; min-height: var(--tap); padding: 0 14px 0 12px;
     border-radius: 10px; color: var(--tx); font-size: var(--fs-body); font-weight: 500; text-align: left; --is: 19px;
   }
-  .menu-item:hover, .menu-item:focus-visible { background: var(--chip); }
+  @media (hover: hover) { .menu-item:hover { background: var(--chip); } }
+  .menu-item:focus-visible { background: var(--chip); }
   .menu-item:focus-visible { outline-offset: -3px; }
   .menu-item.refreshing svg { animation: sh-spin 1s linear infinite; }
 
@@ -226,22 +227,25 @@
     flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: var(--tap); padding: 0 10px;
     border-radius: 10px; color: var(--tx); font-size: var(--fs-body); font-weight: 500; text-align: left; --is: 18px;
   }
-  .sr-pick:hover, .sr-pick:focus-visible { background: var(--chip); }
+  @media (hover: hover) { .sr-pick:hover { background: var(--chip); } }
+  .sr-pick:focus-visible { background: var(--chip); }
   .sr-pick:focus-visible, .sr-fav:focus-visible { outline-offset: -3px; }
   .sr-pick[aria-current] { font-weight: 700; }
   .sr-ico { color: var(--tx-2); }
-  .sr-pick:hover .sr-ico, .sr-pick:focus-visible .sr-ico { color: var(--tx); }
+  @media (hover: hover) { .sr-pick:hover .sr-ico { color: var(--tx); } }
+  .sr-pick:focus-visible .sr-ico { color: var(--tx); }
   /* jméno se zalomí, nezkrátí: „Mgr. Jana Ukázková“ a „Mgr. Jana Ukázalová“ by po zkrácení splynuly */
   .sr-name { min-width: 0; overflow-wrap: anywhere; padding-block: 4px; line-height: 1.25; }
   .sr-kind { margin-left: auto; flex: none; font-size: var(--fs-foot); color: var(--tx-2); }
-  .sr-pick:hover .sr-kind, .sr-pick:focus-visible .sr-kind { color: var(--tx); }
+  @media (hover: hover) { .sr-pick:hover .sr-kind { color: var(--tx); } }
+  .sr-pick:focus-visible .sr-kind { color: var(--tx); }
   .sr-check { flex: none; color: var(--now); margin-left: auto; }
   .sr-kind + .sr-check { margin-left: 0; }
   .sr-fav {
     flex: none; display: grid; place-items: center; width: var(--tap); height: var(--tap); border-radius: 50%;
     color: var(--tx-2); --is: 19px;
   }
-  .sr-fav:hover { background: var(--chip); color: var(--tx); }
+  @media (hover: hover) { .sr-fav:hover { background: var(--chip); color: var(--tx); } }
   .sr-fav[aria-pressed="true"] { color: var(--now); background: var(--chip); }
   .sr-hint { display: flex; gap: 10px; padding: 4px 10px 6px; font-size: var(--fs-foot); color: var(--tx-2); line-height: 1.35; --is: 16px; }
   .sr-hint svg { margin-top: 1px; }
@@ -269,10 +273,16 @@
     display: grid; place-items: center; width: min(2.375rem, 100%); aspect-ratio: 1; border-radius: 50%;
     font-size: 1.125rem; font-weight: 600; color: var(--tx);
   }
-  .wk-day:hover .wk-num { background: var(--chip); }
+  @media (hover: hover) { .wk-day:hover .wk-num { background: var(--chip); } }
   .wk-day.today-btn .wk-num { color: var(--now); }
   .wk-day[aria-pressed="true"] .wk-num { background: var(--tx); color: var(--now-ink); }
   .wk-day.today-btn[aria-pressed="true"] .wk-num { background: var(--now); color: var(--now-ink); }
+  /* vybraný den: kroužek přejíždí mezi dny (slide-thumb.js, podklad je ::before pásu, base.css) */
+  @media (forced-colors: none) {
+    .wk-strip[data-thumb]::before { border-radius: 50%; }
+    .wk-strip[data-thumb][data-thumb-now]::before { background: var(--now); }
+    .wk-strip[data-thumb] .wk-day[aria-pressed="true"] .wk-num { background: none; }
+  }
   .wk-day.no-date .wk-dn { display: none; }
   .wk-day.no-date .wk-num { font-size: var(--fs-body); }
   .wk-dot { width: 5px; height: 5px; border-radius: 50%; }
@@ -340,7 +350,7 @@
       display: flex; place-items: initial; align-items: center; gap: 10px; min-height: 40px; padding: 0 10px;
       border-radius: 11px; font-size: var(--fs-body); font-weight: 500; color: var(--tx); --is: 18px;
     }
-    .view-nav a:not([aria-current]):hover { background: var(--hover-strong); }
+    @media (hover: hover) { .view-nav a:not([aria-current]):hover { background: var(--hover-strong); } }
     .view-nav a[aria-current] { font-weight: 600; }
     .vn-icon { display: contents; }
     .vn-count { position: static; order: 3; margin-left: auto; }
@@ -359,7 +369,7 @@
       display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 0 10px; border-radius: 11px;
       color: var(--tx); font-size: var(--fs-body); font-weight: 500; text-align: left; --is: 18px;
     }
-    .side-item:hover { background: var(--hover-strong); }
+    @media (hover: hover) { .side-item:hover { background: var(--hover-strong); } }
     .side-item[aria-current] {
       background-color: var(--nav-on);
       background-image: linear-gradient(var(--nav-on-edge) 0 1px, var(--nav-on-hi) 1px, var(--nav-on-mid) 50%, var(--nav-on-low));
@@ -444,6 +454,9 @@
       transition: background-color var(--t-fast) ease, color var(--t-fast) ease, transform var(--t-fast) ease;
     }
     .view-nav a:active, .search-fab:active, .who:active { transform: scale(.94); }
+    /* posuvný podklad přepínačů a pásu dnů */
+    :is(.g-seg, .wk-strip)[data-thumb="on"]::before { transition: transform .32s cubic-bezier(.3, 1.2, .5, 1), width .32s var(--ease-out), background-color .2s ease; }
+    .g-seg[data-thumb="on"] > *, .wk-strip[data-thumb="on"] .wk-num { transition: color .2s ease; }
     /* kapka vybrané záložky: mezi záložkami dojede s lehkým přetažením, při tahu se nafoukne */
     .vn-pill { transition: transform .42s cubic-bezier(.3, 1.35, .5, 1), scale .2s ease; }
     .view-nav.is-dragging .vn-pill { scale: 1.08 1.12; transition: transform .16s ease-out, scale .2s ease; }
