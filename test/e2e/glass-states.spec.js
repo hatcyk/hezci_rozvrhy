@@ -153,10 +153,11 @@ test.describe('Výsledky hledání v panelu zakryjí, co je pod nimi', () => {
 });
 
 test.describe('Lehčí sklo na telefonu (kolo 7)', () => {
-  test('telefon: lišta s lehčím rozostřením, panel bez rozostření a plný (nic pod ním neprosvítá); počítač beze změny', async ({ page, app, isMobile }) => {
+  test('telefon: lišta bez rozostření, panel bez rozostření a plný (nic pod ním neprosvítá); počítač beze změny', async ({ page, app, isMobile }) => {
     await app.open('/');
     await app.timetableReady();
     const nav = await page.evaluate(() => getComputedStyle(document.querySelector('#viewNav')).backdropFilter);
+    const navUnder = await page.evaluate(() => getComputedStyle(document.querySelector('#viewNav')).backgroundColor);
     await page.click('#settingsToggle');
     await expect(page.locator('#settingsModal')).toHaveAttribute('open', '');
     const sheet = await page.evaluate(() => {
@@ -168,7 +169,8 @@ test.describe('Lehčí sklo na telefonu (kolo 7)', () => {
     const parts = m ? m[1].split(/[\s,/]+/).filter(Boolean) : [];
     const alpha = parts.length > 3 ? Number(parts[3]) : 1;
     if (isMobile) {
-      expect(nav, 'lišta na telefonu').toContain('blur(12px)');
+      expect(nav, 'lišta na telefonu bez rozostření (přepočítávalo se při každém posunu pozadí i obsahu)').toBe('none');
+      expect(navUnder, 'lišta na telefonu má plný podklad (text pod ní neprosvítá)').toMatch(/^rgb\(/);
       expect(sheet.blur, 'panel na telefonu bez rozostření').toBe('none');
       expect(alpha, `průhlednost panelu ${sheet.bg}`).toBe(1);
     } else {
