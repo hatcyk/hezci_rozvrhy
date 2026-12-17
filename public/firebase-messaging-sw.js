@@ -229,6 +229,9 @@ const PRECACHE_URLS = [
     '/badge-96.png',
     '/spsd_logo_white.png',
     '/icons.svg',
+    '/img/sky-band-a.webp',
+    '/img/sky-band-b.webp',
+    '/img/sky-band-c.webp',
     '/css/app.css?v=feb7b41bd8',
     '/js/app.js?v=da2ccc5332',
 ];

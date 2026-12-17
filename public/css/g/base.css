@@ -101,9 +101,9 @@
     display: block; position: fixed; inset: 0; z-index: -1; pointer-events: none;
     overflow: hidden; contain: strict;
   }
-  /* max-width: none: obecné img, svg { max-width: 100% } by pás zúžilo a záře by vpravo končila ostrou hranou */
-  .g-sky svg {
-    position: absolute; inset: -12%; width: 124%; height: 124%; max-width: none;
+  /* max-width: none: obecné img, svg { max-width: 100% } by pás zúžilo (object-fit: cover = dřívější preserveAspectRatio slice) a záře by vpravo končila ostrou hranou */
+  .g-sky img {
+    position: absolute; inset: -12%; width: 124%; height: 124%; max-width: none; object-fit: cover;
   }
   /* omezená průhlednost pásy skryje (po pravidle display výše, aby vyhrálo pořadím) */
   @media (prefers-reduced-transparency: reduce) {
@@ -116,15 +116,6 @@
   .g-sky .r-c { opacity: .5; }
   /* nadpisy a popisky přímo na obloze dostanou jemný stín tmavé oblohy (--text-halo); na skle a závoji nic nemění */
   .view-title, .g-mod-head, .side-h, .side-brand, .now-k { text-shadow: var(--text-halo); }
-  /* stopy pásů: barva z tokenu, průhlednost řídí stop-opacity v SVG */
-  .bd-glow { stop-color: var(--bd-glow); }
-  .bd-glow-2 { stop-color: var(--bd-glow-2); }
-  .bd-navy { stop-color: var(--bd-navy); }
-  .bd-core { stop-color: var(--bd-core); }
-  .bd-bright { stop-color: var(--bd-bright); }
-  .bd-sky { stop-color: var(--bd-sky); }
-  .bd-ice { stop-color: var(--bd-ice); }
-  .bd-deep { stop-color: var(--bd-deep); }
   /* na počítači (≥ 1080 px) je vlna a r-a je skrytý; na mobilu a tabletu vlnu nahrazuje r-a */
   @media (min-width: 1080px) {
     .g-sky .r-a { display: none; }
@@ -381,7 +372,7 @@
      stejný přepínač, kterým se zapnul (test/g-motion.test.js, test/e2e/sky.spec.js). */
   @media screen and (prefers-reduced-motion: no-preference) and (forced-colors: none) {
     /* vlastní vrstvu kompozitoru dostanou pásy jen tehdy, když se opravdu hýbou */
-    :root:not([data-theme="light"]):not([data-background="static"]):not([data-kiosk]) .g-sky svg { will-change: transform, opacity; }
+    :root:not([data-theme="light"]):not([data-background="static"]):not([data-kiosk]) .g-sky img { will-change: transform, opacity; }
     :root:not([data-theme="light"]):not([data-background="static"]):not([data-kiosk]) .g-sky .r-a {
       animation: g-band-a 19s ease-in-out infinite alternate;
     }
@@ -392,7 +383,7 @@
       animation: g-band-c 23s ease-in-out infinite;
     }
     /* pozastavení musí mít větší specifičnost než zkratka animation výše (jinak ji přepíše) */
-    :root:not([data-theme="light"]):not([data-background="static"]):not([data-kiosk]) .g-sky[data-paused] svg { animation-play-state: paused; }
+    :root:not([data-theme="light"]):not([data-background="static"]):not([data-kiosk]) .g-sky[data-paused] img { animation-play-state: paused; }
 
     @keyframes g-band-a {
       0% { transform: translate3d(-2%, 1.5%, 0) rotate(-1.5deg); opacity: .8; }

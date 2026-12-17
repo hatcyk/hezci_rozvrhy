@@ -46,7 +46,7 @@ test.describe('Živé pozadí', () => {
     const m = await page.evaluate(() => ({
       vw: document.documentElement.clientWidth,
       scroll: document.documentElement.scrollWidth,
-      bands: [...document.querySelectorAll('#sky svg')]
+      bands: [...document.querySelectorAll('#sky img')]
         .filter(s => getComputedStyle(s).display !== 'none')
         .map(s => s.getBoundingClientRect().width),
     }));
