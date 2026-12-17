@@ -557,6 +557,27 @@
             </button>
         </div>
         <div class="g-sheet-body">
+            <section class="set-group" aria-labelledby="setMineTitle">
+                <h3 class="sheet-group-title" id="setMineTitle">Můj rozvrh</h3>
+                <div class="set-list">
+                    <label class="set-row" for="settingsMyClass">
+                        <svg class="i set-row-icon" aria-hidden="true"><use href="icons.svg#graduation-cap"></use></svg>
+                        <span class="set-row-text">
+                            <span class="set-row-title">Moje třída</span>
+                            <span class="set-row-desc" id="settingsMyClassDesc">Aplikace se otevře na jejím rozvrhu.</span>
+                        </span>
+                        <select class="g-select set-select" id="settingsMyClass" aria-describedby="settingsMyClassDesc">
+                            <option value="">Nenastaveno</option>
+                        </select>
+                    </label>
+                    <fieldset class="set-mine" id="settingsMyGroupsBox" hidden>
+                        <legend class="set-row-title">Moje skupiny</legend>
+                        <p class="set-row-desc" id="settingsMyGroupsDesc">Přehled ukáže jen tvoje hodiny a změny. Všechny skupiny uvidíš po rozkliknutí dne.</p>
+                        <div class="cal-groups" id="settingsMyGroups" role="group" aria-describedby="settingsMyGroupsDesc"></div>
+                    </fieldset>
+                </div>
+            </section>
+
             <section class="set-group" aria-labelledby="setLookTitle">
                 <h3 class="sheet-group-title" id="setLookTitle">Vzhled</h3>
                 <div class="set-list">

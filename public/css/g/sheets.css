@@ -80,6 +80,14 @@
   .set-row-title { font-weight: 500; }
   .set-row-desc { font-size: var(--fs-foot); color: var(--tx-2); line-height: 1.35; }
   .set-row-value { flex: none; color: var(--tx-2); font-size: var(--fs-body); }
+  /* Můj rozvrh: výběr třídy v řádku a skupiny jako zaškrtávací štítky pod ním */
+  .set-select { flex: none; width: auto; max-width: 46%; min-height: var(--tap); }
+  .set-mine { min-width: 0; margin: 0; border: 0; padding: 12px 16px 14px; display: grid; gap: 8px; }
+  .set-mine[hidden] { display: none; }
+  .set-mine > legend { float: left; width: 100%; padding: 0; }
+  .set-mine > legend + * { clear: both; }
+  .set-mine .cal-chip { background: var(--chip); }
+  .set-mine .cal-chip:has(input:checked) { background: var(--tx); color: var(--now-ink); }
   .set-row-chev { flex: none; color: var(--tx-2); --is: 17px; }
   .set-row[aria-expanded="true"] .set-row-chev { transform: rotate(180deg); }
   .set-check { flex: none; color: var(--tx); visibility: hidden; }

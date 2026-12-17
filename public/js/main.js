@@ -1,3 +1,4 @@
+import { getMyTimetable } from './my-timetable.js';
 import { initDOM, dom } from './dom.js';
 import { state, updateState } from './state.js';
 import { initTheme, initThemeToggle } from './theme.js';
@@ -217,6 +218,9 @@ async function startFirebase() {
 }
 
 function savedSelection() {
+    // Můj rozvrh (Nastavení): aplikace se otevře na mé třídě, ne na naposledy prohlíženém rozvrhu
+    const my = getMyTimetable();
+    if (my) return { type: 'Class', value: my.id };
     try {
         return { type: localStorage.getItem('selectedType'), value: localStorage.getItem('selectedValue') };
     } catch {

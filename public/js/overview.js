@@ -15,6 +15,7 @@
 import { state } from './state.js';
 import { fetchTimetable, fetchAggregate } from './api.js';
 import { getDropdownValue } from './dropdown.js';
+import { getMyTimetable, myGroupsFor, filterMyLessons, MY_TIMETABLE_EVENT } from './my-timetable.js';
 import { esc, getTodayIndex, getMondayOfWeek, abbreviateSubject, addLessonDescription } from './utils.js';
 import { nowState, dayTimeline, slotGroups, progressPct, minutesUntil } from './next-lesson.js';
 import {
@@ -42,8 +43,10 @@ const model = {
 
 const SESSION_DATE = () => getMondayOfWeek(0).toISOString().split('T')[0];
 
-function cleanLessons(data) {
-    return (data || []).filter(l => !(l.type === 'absent' && /^[a-zá-ž]{2,3}\s\d{1,2}\.\d{1,2}\.?$/i.test(l.subject || '') && !l.teacher));
+function cleanLessons(data, type = state.selectedType, id = getDropdownValue()) {
+    const clean = (data || []).filter(l => !(l.type === 'absent' && /^[a-zá-ž]{2,3}\s\d{1,2}\.\d{1,2}\.?$/i.test(l.subject || '') && !l.teacher));
+    // Můj rozvrh: u mé třídy jen hodiny celé třídy a mých skupin (my-timetable.js); rozvrh dne ukazuje vše
+    return filterMyLessons(clean, myGroupsFor(getMyTimetable(), type, id));
 }
 
 /** Klíč vybraného rozvrhu; pondělí je v něm proto, aby se v novém týdnu načetlo znovu. */
@@ -62,10 +65,10 @@ async function loadData(force = false) {
     model.loading = (async () => {
         try {
             const fetchNext = async () => {
-                try { return cleanLessons(await fetchTimetable(type, id, 'next', SESSION_DATE(), { early: true, noWait: true })); } catch { return null; }
+                try { return cleanLessons(await fetchTimetable(type, id, 'next', SESSION_DATE(), { early: true, noWait: true }), type, id); } catch { return null; }
             };
             // early: při startu stačí uložená kopie, po přihlášení se přehled načte znovu (timetableloaded)
-            let actual = cleanLessons(await fetchTimetable(type, id, 'actual', SESSION_DATE(), { early: true }));
+            let actual = cleanLessons(await fetchTimetable(type, id, 'actual', SESSION_DATE(), { early: true }), type, id);
             let next = null;
             let sched = 'actual';
             let stale = '';
@@ -639,6 +642,11 @@ function wire() {
     document.addEventListener('timetableloaded', (e) => {
         model.key = '';
         if (e.detail && e.detail.error) tickOverview();
+    });
+    // Změna mé třídy nebo skupin v Nastavení: přehled se přepočítá hned
+    document.addEventListener(MY_TIMETABLE_EVENT, () => {
+        invalidateOverview();
+        tickOverview({ force: true });
     });
     // Načítá se jiný rozvrh: starý přehled hned pryč, ať není ani chvíli pod novým jménem
     document.addEventListener('timetableloading', () => {
