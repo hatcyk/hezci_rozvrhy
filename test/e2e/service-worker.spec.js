@@ -55,7 +55,7 @@ const VERCEL_SCRIPTS = ['/_vercel/insights/script.js', '/_vercel/speed-insights/
 const swSource = () => fs.readFileSync(path.join(PUBLIC, 'firebase-messaging-sw.js'), 'utf8');
 const SHELL_A = /const SHELL_CACHE = '([^']+)';/.exec(swSource())[1];
 const SHELL_B = 'bakalari-shell-bbbbbbbbbb-bbbbbbbbbb';
-const PRECACHE_COUNT = 9 + 4; // soubory kostry + čtyři skripty Firebase
+const PRECACHE_COUNT = 9 + 3 + 4; // soubory kostry + tři pásy pozadí + čtyři skripty Firebase
 
 /** „Verze B“: jiné hashe balíků a jiný název mezipaměti, jinak stejná aplikace. */
 const asVersionB = (text) => text.replace(/\?v=[a-f0-9]{10}/g, '?v=bbbbbbbbbb').replace(SHELL_A, SHELL_B);

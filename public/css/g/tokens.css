@@ -36,9 +36,9 @@
   /* barvy podle motivu (obloha, sklo, závoj, plné plochy, blok hodiny) jsou níže v @supports */
   :root {
     --glass-blur: blur(26px) saturate(170%);
-    /* na telefonu (< 1080 px) je sklo lehčí: rozostření se přepočítává při každém posunutí pásů pozadí
-       a stojí nejvíc u lišty a hledání (base.css, shell.css). Omezená průhlednost ho vypne jako --glass-blur. */
-    --glass-blur-phone: blur(12px) saturate(150%);
+    /* na telefonu a tabletu (< 1080 px) sklo nerozostřuje: rozostření se přepočítává při každém posunu pásů pozadí
+       i obsahu pod lištou a iPhone se pak zadrhává. Sklo tam drží jen poloprůhledná výplň (pásy jsou měkké samy). */
+    --glass-blur-phone: none;
     /* pás pod spodkem bočního panelu a mřížky na počítači (tmavý motiv): panel a obsah končí nad vlnou,
        aby ji sklo nezakrývalo a text na ni nedosahoval (test/g-wave.test.js); světlý motiv nemá vlnu, pás nulový.
        Je to délka mimo light-dark(), protože light-dark() uvnitř calc() není platná hodnota. */
@@ -198,6 +198,8 @@
       /* panely na telefonu: plné, bez rozostření (levnější vykreslení). Barva = jak vypadal průhledný --sheet
          s rozostřeným pozadím; průhledná plocha bez rozostření by nechala prosvítat ostrý text pod panelem. */
       --sheet-phone: light-dark(rgb(19 55 107), rgb(6 24 68));
+      /* plný podklad pod lištou a lupou na telefonu (shell.css): bez rozostření by pod nimi prosvítal ostrý text */
+      --bar-under-phone: light-dark(rgb(40 110 200), rgb(10 26 70));
 
       /* závoj (obsah, bez rozostření) */
       --veil: light-dark(rgb(0 55 200 / .38), rgb(26 56 103 / .30));
@@ -293,7 +295,7 @@
       --sky-side: rgb(29 77 167 / .35); --sky-side-dark: rgb(2 18 52 / .8);
       --wv-u1: #0B52E0; --wv-u2: #0C4CCB; --wv-u3: #0A3A9C; --wv-u4: #062A80; --wv-d1: #0A47B5; --wv-d2: #0942AB; --wv-d3: #05317F; --wv-c1: #0A3EB8; --wv-c2: #0956F5; --wv-c3: #1180F8; --wv-c4: #22A8FC; --wv-c5: #58E3FE; --wv-c6: #77DFFE; --wv-c7: #46B9FE; --wv-c8: #1A6FF0; --wv-c9: #0A44BA; --wv-c10: #06359F; --wv-c11: #032264;
       --glass: rgb(6 43 106 / .5); --glass-strong: rgb(255 255 255 / .10); --glass-float: rgb(32 53 113 / .80);
-      --sheet: rgb(4 22 66 / .9); --sheet-phone: rgb(6 24 68);
+      --sheet: rgb(4 22 66 / .9); --sheet-phone: rgb(6 24 68); --bar-under-phone: rgb(10 26 70);
       --veil: rgb(26 56 103 / .30); --veil-strong: rgb(110 130 255 / .12);
       --solid: #18213D; --solid-strong: #1E2847; --blk: #304C7F; --blk-hover: #3B5B92;
       --nav-on: #1051D2; --nav-on-ink: #FFFFFF; --nav-on-edge: #0F62EC; --nav-on-hi: #0F4DCD; --nav-on-mid: #0E46B9; --nav-on-low: #0F3CA1; --nav-on-ring: #5B8CFF;
@@ -311,7 +313,7 @@
       --sky-side: transparent; --sky-side-dark: transparent;
       --wv-u1: transparent; --wv-u2: transparent; --wv-u3: transparent; --wv-u4: transparent; --wv-d1: transparent; --wv-d2: transparent; --wv-d3: transparent; --wv-c1: transparent; --wv-c2: transparent; --wv-c3: transparent; --wv-c4: transparent; --wv-c5: transparent; --wv-c6: transparent; --wv-c7: transparent; --wv-c8: transparent; --wv-c9: transparent; --wv-c10: transparent; --wv-c11: transparent;
       --glass: rgb(8 24 60 / .26); --glass-strong: rgb(8 24 60 / .36); --glass-float: rgb(18 82 172 / .88);
-      --sheet: rgb(18 52 104 / .86); --sheet-phone: rgb(19 55 107);
+      --sheet: rgb(18 52 104 / .86); --sheet-phone: rgb(19 55 107); --bar-under-phone: rgb(40 110 200);
       --veil: rgb(0 55 200 / .38); --veil-strong: rgb(0 40 150 / .38);
       --solid: #1D4A85; --solid-strong: #173E72; --blk: #44669A; --blk-hover: #3D5D8F;
       --nav-on: #FFFFFF; --nav-on-ink: #1A2340; --nav-on-edge: #FFFFFF; --nav-on-hi: #FFFFFF; --nav-on-mid: #FFFFFF; --nav-on-low: #FFFFFF; --nav-on-ring: transparent;

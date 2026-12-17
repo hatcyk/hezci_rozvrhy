@@ -89,9 +89,13 @@
     body:has(dialog.g-sheet[open]) :is(.view-nav, .search-fab), :root[data-keyboard] :is(.view-nav, .search-fab) { visibility: hidden; }
   }
 
-  /* na telefonu lehčí rozostření lišty a kulatého hledání (tokens.css --glass-blur-phone) */
+  /* na telefonu lišta a kulaté hledání nerozostřují (tokens.css --glass-blur-phone); pod sklem je plný podklad,
+     aby pod nimi neprosvítal ostrý text stránky */
   @media (max-width: 1079px) {
-    .view-nav, .search-fab { -webkit-backdrop-filter: var(--glass-blur-phone); backdrop-filter: var(--glass-blur-phone); }
+    .view-nav, .search-fab {
+      -webkit-backdrop-filter: var(--glass-blur-phone); backdrop-filter: var(--glass-blur-phone);
+      background: linear-gradient(var(--glass-float), var(--glass-float)), var(--bar-under-phone);
+    }
   }
 
   /* ---------- horní lišta (mobil) ---------- */

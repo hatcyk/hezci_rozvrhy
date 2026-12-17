@@ -197,7 +197,7 @@ self.addEventListener('notificationclick', (event) => {
  * The cache name carries the hashes of the bundles (tools/build.js), so a
  * deploy that changes them installs into a new cache.
  * ──────────────────────────────────────────────────────────────────── */
-const SHELL_CACHE = 'bakalari-shell-feb7b41bd8-da2ccc5332';
+const SHELL_CACHE = 'bakalari-shell-e6b6d00b4d-da2ccc5332';
 
 // The app shell (index.html) is kept under this single key, whatever address
 // it was opened with (deep links, /index.html).
@@ -229,7 +229,10 @@ const PRECACHE_URLS = [
     '/badge-96.png',
     '/spsd_logo_white.png',
     '/icons.svg',
-    '/css/app.css?v=feb7b41bd8',
+    '/img/sky-band-a.webp',
+    '/img/sky-band-b.webp',
+    '/img/sky-band-c.webp',
+    '/css/app.css?v=e6b6d00b4d',
     '/js/app.js?v=da2ccc5332',
 ];
 

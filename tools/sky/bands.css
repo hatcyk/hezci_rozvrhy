@@ -1,0 +1,9 @@
+:root{--bd-glow:#0B52E0;--bd-glow-2:#0C49C4;--bd-navy:#062A80;--bd-core:#0956F5;--bd-bright:#1180F8;--bd-sky:#22A8FC;--bd-ice:#77DFFE;--bd-deep:#0A44BA;}
+.bd-glow { stop-color: var(--bd-glow); }
+.bd-glow-2 { stop-color: var(--bd-glow-2); }
+.bd-navy { stop-color: var(--bd-navy); }
+.bd-core { stop-color: var(--bd-core); }
+.bd-bright { stop-color: var(--bd-bright); }
+.bd-sky { stop-color: var(--bd-sky); }
+.bd-ice { stop-color: var(--bd-ice); }
+.bd-deep { stop-color: var(--bd-deep); }

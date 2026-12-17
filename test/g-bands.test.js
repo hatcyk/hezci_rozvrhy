@@ -27,17 +27,11 @@ function blockAt(text, at) {
     throw new Error('neuzavřený blok');
 }
 
-const SKY = (() => {
-    const start = index.indexOf('<div class="g-sky"');
-    assert.ok(start > 0, 'div.g-sky v index.html');
-    const body = index.slice(start);
-    let depth = 0;
-    for (const m of body.matchAll(/<\/?div\b[^>]*>/g)) {
-        depth += m[0].startsWith('</') ? -1 : 1;
-        if (depth === 0) return body.slice(0, m.index + m[0].length);
-    }
-    throw new Error('neuzavřený div.g-sky');
-})();
+// Návrh pásů (SVG) je zdroj pro obrázky: tools/sky/bands.html + tools/sky/bands.css → tools/sky/render.mjs → public/img.
+// V index.html jsou jen tři <img> (prohlížeč je posouvá, nic nepřekresluje).
+const SKY = fs.readFileSync(path.join(__dirname, '..', 'tools', 'sky', 'bands.html'), 'utf8');
+const BANDS_CSS = fs.readFileSync(path.join(__dirname, '..', 'tools', 'sky', 'bands.css'), 'utf8');
+const IMGS = [...index.slice(index.indexOf('<div class="g-sky"')).split('</div>')[0].matchAll(/<img class="(r-[abc])" src="([^"]+)"([^>]*)>/g)];
 const SVGS = [...SKY.matchAll(/<svg class="(r-[abc])"([^>]*)>([\s\S]*?)<\/svg>/g)];
 
 test('tři pásy v pořadí návrhu (r-c, r-b, r-a: nahoře nejdřív, r-a nakonec), každý jedno SVG s viewBoxem 1000', () => {
@@ -47,7 +41,17 @@ test('tři pásy v pořadí návrhu (r-c, r-b, r-a: nahoře nejdřív, r-a nakon
         assert.match(attrs, /preserveAspectRatio="xMidYMid slice"/);
         assert.match(attrs, /aria-hidden="true"|focusable="false"/, 'dekorace bez čtečky');
     }
-    assert.match(SKY, /<div class="g-sky" id="sky" aria-hidden="true">/);
+    assert.match(index, /<div class="g-sky" id="sky" aria-hidden="true">/);
+});
+
+test('index.html: tři předem vykreslené obrázky pásů ve stejném pořadí, dekorativní, soubory existují', () => {
+    assert.deepStrictEqual(IMGS.map((m) => m[1]), ['r-c', 'r-b', 'r-a'], 'pořadí vrstev');
+    for (const [, name, src, attrs] of IMGS) {
+        assert.strictEqual(src, `img/sky-band-${name.slice(2)}.webp`);
+        assert.match(attrs, /alt=""/, `${name}: dekorace bez popisku`);
+        assert.ok(fs.statSync(path.join(PUBLIC, src)).size > 5000, `${src} existuje`);
+    }
+    assert.doesNotMatch(index.slice(index.indexOf('<div class="g-sky"')).split('</div>')[0], /<svg|filter/, 'žádné SVG s filtrem v pozadí (překreslovalo se při pohybu)');
 });
 
 test('každý pás má cestu s Bézierovou křivkou, záři (rozmazanou) a jádro', () => {
@@ -66,7 +70,9 @@ test('v SVG žádné barevné literály: barvy jsou třídy na tokenech --bd-*, 
     const stopClasses = new Set([...SKY.matchAll(/<stop [^>]*class="([^"]+)"/g)].map((m) => m[1]));
     assert.ok(stopClasses.size >= 8, `třídy stopů: ${[...stopClasses].join(' ')}`);
     for (const cls of stopClasses) {
-        assert.match(base, new RegExp(`\\.${cls}\\s*\\{\\s*stop-color:\\s*var\\(--${cls}\\)\\s*;?\\s*\\}`), `.${cls} čte --${cls}`);
+        assert.match(BANDS_CSS, new RegExp(`\\.${cls}\\s*\\{\\s*stop-color:\\s*var\\(--${cls}\\)\\s*;?\\s*\\}`), `.${cls} čte --${cls}`);
+        const hex = tokens.match(new RegExp(`--${cls}:\\s*(#[0-9A-Fa-f]{6});`));
+        assert.ok(hex && BANDS_CSS.includes(`--${cls}:${hex[1]};`), `--${cls} v tools/sky/bands.css odpovídá tokens.css (po změně tokenu přegeneruj obrázky)`);
         assert.match(tokens, new RegExp(`--${cls}:\\s*#[0-9A-Fa-f]{6};`), `--${cls} je hex v tokens.css`);
     }
     // žádný další barevný literál v CSS pásů (base.css), jen tokeny a průhlednost
@@ -104,13 +110,13 @@ test('animace: jen transform a opacity, délky 19 / 27 / 23 s, jen bez omezenéh
     const media = motionMedia();
     assert.match(media, /:not\(\[data-kiosk\]\)/, 'kiosk bez pohybu');
     assert.match(media, /:not\(\[data-background="static"\]\)/, 'volba „static“ pohyb vypne');
-    assert.match(media, /\[data-paused\][^{]*svg[^{]*\{\s*animation-play-state:\s*paused/, 'skrytá karta pozastaví pásy');
+    assert.match(media, /\[data-paused\][^{]*img[^{]*\{\s*animation-play-state:\s*paused/, 'skrytá karta pozastaví pásy');
 });
 
 test('klidová poloha (bez pohybu) je pás na místě a s průhledností, ne ploché pozadí', () => {
-    assert.match(base, /\.g-sky svg\s*\{[^}]*position:\s*absolute[^}]*inset:\s*-12%/s, 'pásy přesahují o 12 % (jako v návrhu)');
-    assert.match(base, /\.g-sky svg\s*\{[^}]*width:\s*124%[^}]*height:\s*124%/s);
-    assert.match(base, /\.g-sky svg\s*\{[^}]*will-change:\s*transform,\s*opacity/s);
+    assert.match(base, /\.g-sky img\s*\{[^}]*position:\s*absolute[^}]*inset:\s*-12%/s, 'pásy přesahují o 12 % (jako v návrhu)');
+    assert.match(base, /\.g-sky img\s*\{[^}]*width:\s*124%[^}]*height:\s*124%/s);
+    assert.match(base, /\.g-sky img\s*\{[^}]*will-change:\s*transform,\s*opacity/s);
     assert.match(base, /\.g-sky \.r-a\s*\{[^}]*opacity:\s*\.9/s, 'klidová průhlednost r-a (průměr návrhu)');
 });
 
