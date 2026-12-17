@@ -8,6 +8,7 @@
 //! that Cloudflare node (a shared, stricter limit), never as an address they
 //! picked themselves.
 
+use crate::js_compat::js_trim;
 use ipnet::IpNet;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::LazyLock;
@@ -64,7 +65,7 @@ pub fn is_cloudflare_ip(ip: Option<&str>) -> bool {
     let Some(ip) = ip else {
         return false;
     };
-    let lowered = ip.trim_matches(is_js_whitespace).to_lowercase();
+    let lowered = js_trim(ip).to_lowercase();
     let address = match dotted_ipv4_mapped(&lowered) {
         // `::ffff:` followed by digits and dots: only a valid dotted IPv4 address counts
         Some(rest) => match rest.parse::<Ipv4Addr>() {
@@ -92,16 +93,6 @@ fn dotted_ipv4_mapped(address: &str) -> Option<&str> {
         parts += 1;
     }
     (parts == 4).then_some(rest)
-}
-
-/// Whitespace removed by JavaScript `String.prototype.trim` (U+FEFF is, U+0085 is not).
-fn is_js_whitespace(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}'
-            | '\u{2000}'..='\u{200A}'
-            | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}'
-    )
 }
 
 #[cfg(test)]

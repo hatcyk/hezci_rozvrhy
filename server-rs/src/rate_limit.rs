@@ -6,6 +6,7 @@
 
 use crate::cloudflare_ips::is_cloudflare_ip;
 use crate::config::Config;
+use crate::js_compat::js_trim;
 use axum::extract::ConnectInfo;
 use http::{Extensions, HeaderMap};
 use std::collections::{BTreeMap, HashMap};
@@ -192,20 +193,6 @@ fn status_of(entry: Option<&Entry>, now_ms: i64) -> LimitStatus {
         }
         _ => LimitStatus { locked: false, retry_after_sec: 0 },
     }
-}
-
-/// JavaScript's `String.prototype.trim` whitespace set.
-fn is_js_whitespace(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}'
-            | '\u{2000}'..='\u{200A}'
-            | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}'
-    )
-}
-
-fn js_trim(text: &str) -> &str {
-    text.trim_matches(is_js_whitespace)
 }
 
 /// The value of a header as Node gives it: duplicates joined with ", ", bytes read as latin1.

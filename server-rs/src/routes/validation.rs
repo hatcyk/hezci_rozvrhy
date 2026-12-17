@@ -7,6 +7,7 @@
 //! The validators return `None` when the input is valid and `Some(message)` with
 //! the same error text as the Node code otherwise.
 
+use crate::js_compat::{js_length, js_trim};
 use serde_json::Value;
 
 pub const TIMETABLE_TYPES: [&str; 3] = ["Class", "Teacher", "Room"];
@@ -25,27 +26,10 @@ pub fn is_plain_object(v: &Value) -> bool {
     v.is_object()
 }
 
-/// Whitespace as seen by JavaScript `String.prototype.trim` (WhiteSpace and
-/// LineTerminator). Differs from `char::is_whitespace`: U+FEFF is trimmed,
-/// U+0085 is not.
-fn is_js_whitespace(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}'
-            | '\u{2000}'..='\u{200A}'
-            | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}'
-    )
-}
-
-/// JavaScript `String.length` counts UTF-16 code units.
-fn utf16_len(s: &str) -> usize {
-    s.encode_utf16().count()
-}
-
 /// `typeof v === 'string' && v.trim() !== '' && v.length <= max`.
 fn is_short_string(v: &Value, max: usize) -> bool {
     match v {
-        Value::String(s) => !s.trim_matches(is_js_whitespace).is_empty() && utf16_len(s) <= max,
+        Value::String(s) => !js_trim(s).is_empty() && js_length(s) <= max,
         _ => false,
     }
 }
@@ -95,7 +79,7 @@ fn validate_watched_item(item: &Value) -> Option<String> {
     match item.get("name") {
         // name is optional; a present one must be a string of bounded length
         v if is_absent(v) => {}
-        Some(Value::String(s)) if utf16_len(s) <= MAX_NAME_LENGTH => {}
+        Some(Value::String(s)) if js_length(s) <= MAX_NAME_LENGTH => {}
         _ => return invalid("name"),
     }
     match item.get("groupFilters") {
@@ -103,7 +87,7 @@ fn validate_watched_item(item: &Value) -> Option<String> {
         Some(Value::Array(filters))
             if filters.len() <= MAX_GROUP_FILTERS
                 && filters.iter().all(|g| match g {
-                    Value::String(s) => utf16_len(s) <= MAX_ID_LENGTH,
+                    Value::String(s) => js_length(s) <= MAX_ID_LENGTH,
                     _ => false,
                 }) => {}
         _ => return invalid("groupFilters"),
