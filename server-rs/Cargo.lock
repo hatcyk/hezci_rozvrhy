@@ -1353,6 +1353,7 @@ dependencies = [
  "dotenvy",
  "futures",
  "hex",
+ "hmac",
  "http",
  "http-body-util",
  "icu_collator",
