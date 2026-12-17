@@ -197,7 +197,7 @@ self.addEventListener('notificationclick', (event) => {
  * The cache name carries the hashes of the bundles (tools/build.js), so a
  * deploy that changes them installs into a new cache.
  * ──────────────────────────────────────────────────────────────────── */
-const SHELL_CACHE = 'bakalari-shell-e6b6d00b4d-da2ccc5332';
+const SHELL_CACHE = 'bakalari-shell-1a25eee4c3-45be0caa31';
 
 // The app shell (index.html) is kept under this single key, whatever address
 // it was opened with (deep links, /index.html).
@@ -232,8 +232,8 @@ const PRECACHE_URLS = [
     '/img/sky-band-a.webp',
     '/img/sky-band-b.webp',
     '/img/sky-band-c.webp',
-    '/css/app.css?v=e6b6d00b4d',
-    '/js/app.js?v=da2ccc5332',
+    '/css/app.css?v=1a25eee4c3',
+    '/js/app.js?v=45be0caa31',
 ];
 
 /** The Firebase SDK as index.html asks for it: CORS without credentials. */
