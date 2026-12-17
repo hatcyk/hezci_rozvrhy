@@ -31,7 +31,9 @@ pub const DEV_TOKEN_PREFIX: &str = "valid:";
 /// What every binary does first: read `.env` (as `require('dotenv').config()` did),
 /// start logging, and read the configuration from the environment.
 pub fn init() -> Config {
-    let _ = dotenvy::dotenv();
+    // Only `.env` of the working directory, as Node's dotenv: `dotenvy::dotenv()` would also
+    // walk up the parent directories and could pick up the file of another checkout.
+    let _ = dotenvy::from_path(".env");
     init_logging();
     Config::from_env()
 }
