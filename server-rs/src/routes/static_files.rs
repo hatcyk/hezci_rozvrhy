@@ -361,19 +361,28 @@ pub fn has_version_query(query: Option<&str>) -> bool {
 
 /// `etag(stat)`: `W/"<size in hex>-<mtime in ms, hex>"`.
 fn stat_etag(size: u64, modified: Option<SystemTime>) -> String {
-    let ms: i128 = match modified.map(|at| at.duration_since(UNIX_EPOCH)) {
-        Some(Ok(after)) => after.as_millis() as i128,
-        Some(Err(before)) => -(before.duration().as_millis() as i128),
-        None => 0,
-    };
+    let ms = modified.map_or(0, mtime_ms);
     let mtime = if ms < 0 { format!("-{:x}", -ms) } else { format!("{ms:x}") };
     format!("W/\"{size:x}-{mtime}\"")
 }
 
-/// `Date.prototype.toUTCString()` of a file time (seconds; the milliseconds are dropped).
+/// `stats.mtime.getTime()`: Node rounds the nanosecond time to the nearest millisecond
+/// (`Math.round(mtimeMs)`, half up), it does not cut it.
+fn mtime_ms(at: SystemTime) -> i128 {
+    let nanos: i128 = match at.duration_since(UNIX_EPOCH) {
+        Ok(after) => after.as_nanos() as i128,
+        Err(before) => -(before.duration().as_nanos() as i128),
+    };
+    (nanos + 500_000).div_euclid(1_000_000)
+}
+
+/// `Date.prototype.toUTCString()` of a file time: the rounded milliseconds, then the second.
 fn httpdate(at: SystemTime) -> String {
-    let at: chrono::DateTime<chrono::Utc> = at.into();
-    at.format("%a, %d %b %Y %H:%M:%S GMT").to_string()
+    let seconds = mtime_ms(at).div_euclid(1000);
+    match i64::try_from(seconds).ok().and_then(|s| chrono::DateTime::<chrono::Utc>::from_timestamp(s, 0)) {
+        Some(at) => at.format("%a, %d %b %Y %H:%M:%S GMT").to_string(),
+        None => String::new(),
+    }
 }
 
 /// send's `isConditionalGET`.
@@ -558,6 +567,14 @@ mod tests {
         let at = UNIX_EPOCH + std::time::Duration::from_millis(1_793_746_800_123);
         assert_eq!(stat_etag(255, Some(at)), format!("W/\"ff-{:x}\"", 1_793_746_800_123u64));
         assert_eq!(httpdate(at), "Tue, 03 Nov 2026 23:00:00 GMT");
+        // Node: Math.round(mtimeMs), so 1700000000.9996 s is ...001000 ms and the next second
+        let late = UNIX_EPOCH + std::time::Duration::from_nanos(1_700_000_000_999_599_000);
+        assert_eq!(stat_etag(1, Some(late)), format!("W/\"1-{:x}\"", 1_700_000_001_000u64));
+        assert_eq!(httpdate(late), "Tue, 14 Nov 2023 22:13:21 GMT");
+        let early = UNIX_EPOCH + std::time::Duration::from_nanos(1_700_000_000_000_400_000);
+        assert_eq!(stat_etag(1, Some(early)), format!("W/\"1-{:x}\"", 1_700_000_000_000u64));
+        let half = UNIX_EPOCH + std::time::Duration::from_nanos(1_700_000_000_000_500_000);
+        assert_eq!(stat_etag(1, Some(half)), format!("W/\"1-{:x}\"", 1_700_000_000_001u64));
     }
 
     #[test]
