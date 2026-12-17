@@ -490,14 +490,65 @@ async fn set_replace_with_transform_still_replaces() {
 }
 
 #[tokio::test]
-async fn set_merge_masks_top_level_keys() {
+async fn set_merge_masks_leaf_paths() {
+    // Node `set(data, {merge: true})` masks the leaf paths of the data, so a nested map is
+    // merged (masking `nested` would drop its other fields).
     let (fake, store) = setup();
     let w = commit_ok(&store, &fake, set_merge("users/abc", json!({ "name": "x", "nested": { "k": 1 }, "a-b": 2, "a.b": 3 }))).await;
     // keys of a document are literal names: a dot inside a key is part of the name
-    assert_eq!(mask(&w).unwrap(), vec!["`a-b`", "`a.b`", "name", "nested"]);
+    assert_eq!(mask(&w).unwrap(), vec!["`a-b`", "`a.b`", "name", "nested.k"]);
     assert_eq!(w["update"]["fields"]["a.b"], json!({ "integerValue": "3" }));
+    assert_eq!(w["update"]["fields"]["nested"], json!({ "mapValue": { "fields": { "k": { "integerValue": "1" } } } }));
     assert!(w.get("updateTransforms").is_none());
     assert!(w.get("currentDocument").is_none());
+}
+
+#[tokio::test]
+async fn set_merge_deep_mask_with_nested_sentinels_and_empty_map() {
+    // Same data as memory_store::set_merge_deep_scenario_matches_rest_encoding.
+    let (fake, store) = setup();
+    let data = json!({
+        "a": { "b": { "c": 1, "d": {} }, "e": increment(2), "f": delete_field(), "t": { "$timestamp": "2026-01-01T00:00:00Z" } },
+        "g": [{ "x": 1 }],
+        "only": { "n": server_timestamp() }
+    });
+    let w = commit_ok(&store, &fake, set_merge("users/abc", data)).await;
+    // an empty map is a leaf; a timestamp is a value; a delete has no value; transforms stay out
+    assert_eq!(mask(&w).unwrap(), vec!["a.b.c", "a.b.d", "a.f", "a.t", "g"]);
+    assert_eq!(
+        sorted_transforms(&w),
+        vec![
+            json!({ "fieldPath": "a.e", "increment": { "integerValue": "2" } }),
+            json!({ "fieldPath": "only.n", "setToServerValue": "REQUEST_TIME" })
+        ]
+    );
+    // `only` held nothing but a transform, so it is not sent as a (replacing) empty map
+    assert_eq!(
+        w["update"]["fields"],
+        json!({
+            "a": { "mapValue": { "fields": {
+                "b": { "mapValue": { "fields": { "c": { "integerValue": "1" }, "d": { "mapValue": { "fields": {} } } } } },
+                "t": { "timestampValue": "2026-01-01T00:00:00Z" }
+            } } },
+            "g": { "arrayValue": { "values": [{ "mapValue": { "fields": { "x": { "integerValue": "1" } } } }] } }
+        })
+    );
+}
+
+#[tokio::test]
+async fn set_merge_nested_delete_is_a_leaf_mask_entry() {
+    let (fake, store) = setup();
+    let w = commit_ok(&store, &fake, set_merge("users/abc", json!({ "n": { "x": delete_field() } }))).await;
+    assert_eq!(mask(&w).unwrap(), vec!["n.x"]);
+    assert_eq!(w["update"]["fields"], json!({}));
+}
+
+#[tokio::test]
+async fn set_merge_quotes_nested_segments() {
+    let (fake, store) = setup();
+    let w = commit_ok(&store, &fake, set_merge("users/abc", json!({ "a-b": { "c d": 1, "ok": increment(1) } }))).await;
+    assert_eq!(mask(&w).unwrap(), vec!["`a-b`.`c d`"]);
+    assert_eq!(sorted_transforms(&w)[0]["fieldPath"], json!("`a-b`.ok"));
 }
 
 #[tokio::test]
