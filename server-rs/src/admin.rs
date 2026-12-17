@@ -55,8 +55,8 @@ pub const DISPATCH_MIN_INTERVAL_MS: i64 = 10 * 60 * 1000;
 const GITHUB_API: &str = "https://api.github.com";
 pub const GITHUB_API_VERSION: &str = "2026-03-10";
 const GITHUB_TIMEOUT_MS: u64 = 10_000;
-/// Read-modify-write attempts on the dispatch slot (the Firestore transaction limit).
-const DISPATCH_ATTEMPTS: usize = 5;
+/// Read-modify-write attempts on the dispatch slot.
+const DISPATCH_ATTEMPTS: usize = store::CONTENTION_ATTEMPTS;
 const DAY_MS: i64 = 24 * 3600 * 1000;
 
 static REPO_RE: LazyLock<Regex> =
@@ -708,7 +708,10 @@ enum Claim {
 /// Claim the dispatch slot: at most one dispatch per DISPATCH_MIN_INTERVAL_MS,
 /// kept in Firestore because serverless instances share no memory.
 async fn claim_dispatch_slot(state: &AppState, now: DateTime<Utc>) -> AppResult<Claim> {
-    for _ in 0..DISPATCH_ATTEMPTS {
+    for attempt in 0..DISPATCH_ATTEMPTS {
+        if attempt > 0 {
+            store::contention_backoff(attempt).await;
+        }
         let doc = state.store.get_doc(DISPATCH_PATH).await?;
         let previous = doc
             .as_ref()

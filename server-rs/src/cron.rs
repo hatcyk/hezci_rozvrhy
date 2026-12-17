@@ -47,8 +47,8 @@ pub const MAX_AGE_SCHOOL_HOURS_MIN: i64 = 120;
 pub const MAX_AGE_OTHERWISE_MIN: i64 = 12 * 60;
 
 const MAX_ERROR_LENGTH: usize = 500;
-/// Read-modify-write attempts on `system/health` (the Firestore transaction limit).
-const HEALTH_ATTEMPTS: usize = 5;
+/// Read-modify-write attempts on `system/health`.
+const HEALTH_ATTEMPTS: usize = store::CONTENTION_ATTEMPTS;
 /// Rows deleted per batch by the cleanup (Firestore batch limit).
 const CLEANUP_CHUNK: usize = 500;
 const NETWORK_MARKERS: [&str; 8] = [
@@ -372,7 +372,7 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> RunDoc {
     let run = build_run_doc(input, now);
     if let Err(e) = write_run(state, &run, now).await {
         error!(
-            "⚠️  Failed to record {} run: {}",
+            "❌ Failed to record {} run: {}",
             run.job,
             app_error_message(&e)
         );
@@ -389,9 +389,14 @@ async fn write_run(state: &AppState, run: &RunDoc, now: DateTime<Utc>) -> AppRes
     Ok(())
 }
 
-/// The read-modify-write of `system/health` (a transaction in Node).
+/// The read-modify-write of `system/health` (a transaction in Node). Retried while other
+/// runs win the race; when every attempt lost, the error is returned (and logged by
+/// `record_run`), never a silent success.
 async fn update_health(state: &AppState, run: &RunDoc, now: DateTime<Utc>) -> AppResult<()> {
-    for _ in 0..HEALTH_ATTEMPTS {
+    for attempt in 0..HEALTH_ATTEMPTS {
+        if attempt > 0 {
+            store::contention_backoff(attempt).await;
+        }
         let current = state.store.get_doc(HEALTH_PATH).await?;
         let next = next_health(current.as_ref().map(|d| &d.data), run, now);
         let precondition = Precondition {
@@ -407,8 +412,8 @@ async fn update_health(state: &AppState, run: &RunDoc, now: DateTime<Utc>) -> Ap
             return Ok(());
         }
     }
-    Err(AppError::Conflict(format!(
-        "{HEALTH_PATH} changed during {HEALTH_ATTEMPTS} attempts"
+    Err(AppError::Store(format!(
+        "{HEALTH_PATH} changed during {HEALTH_ATTEMPTS} attempts, the health update is lost"
     )))
 }
 
@@ -837,6 +842,52 @@ mod tests {
         async fn add(&self, _collection: &str, _data: Value) -> AppResult<String> {
             Err(AppError::Store("UNAVAILABLE".to_string()))
         }
+    }
+
+    /// Store whose every compare-and-set loses (another writer always got there first).
+    struct AlwaysLosesStore {
+        inner: MemoryStore,
+        commits: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait]
+    impl Store for AlwaysLosesStore {
+        async fn get_doc(&self, path: &str) -> AppResult<Option<Doc>> {
+            self.inner.get_doc(path).await
+        }
+        async fn list(&self, collection: &str, query: Query) -> AppResult<Vec<Doc>> {
+            self.inner.list(collection, query).await
+        }
+        async fn count(&self, collection: &str, query: Query) -> AppResult<usize> {
+            self.inner.count(collection, query).await
+        }
+        async fn commit(&self, writes: Vec<Write>, preconditions: Vec<Precondition>) -> AppResult<bool> {
+            if preconditions.is_empty() {
+                return self.inner.commit(writes, preconditions).await;
+            }
+            self.commits.fetch_add(1, Ordering::SeqCst);
+            Ok(false)
+        }
+        async fn add(&self, collection: &str, data: Value) -> AppResult<String> {
+            self.inner.add(collection, data).await
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_health_update_that_loses_every_race_is_an_error_not_a_silent_success() {
+        let mut ts = test_state("2026-11-04T09:00:00Z");
+        let store = Arc::new(AlwaysLosesStore { inner: MemoryStore::new(), commits: Default::default() });
+        ts.state.store = store.clone();
+        let run = build_run_doc(input("prefetch", RunStatus::Ok), at("2026-11-04T09:00:00Z"));
+        let result = update_health(&ts.state, &run, at("2026-11-04T09:00:00Z")).await;
+        let message = app_error_message(&result.expect_err("the lost update is an error"));
+        assert!(message.contains("the health update is lost"), "{message}");
+        assert_eq!(store.commits.load(Ordering::SeqCst), HEALTH_ATTEMPTS);
+        // record_run still stores the run itself and only logs the lost health update
+        let recorded = record_run(&ts.state, input("prefetch", RunStatus::Ok)).await;
+        assert_eq!(recorded.status, RunStatus::Ok);
+        assert_eq!(docs_in(&store.inner, "runs/").len(), 1);
+        assert!(store.inner.get("system/health").await.unwrap().is_none());
     }
 
     fn docs_in(store: &MemoryStore, prefix: &str) -> Vec<Value> {

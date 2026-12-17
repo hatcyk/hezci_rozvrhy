@@ -24,8 +24,8 @@ use serde_json::{Value, json};
 /// userMigrations/{legacyId} = { migratedTo, migratedAt, authTime, moved }: which new ID a
 /// legacy one became. Server-only (the deny-all rule in firestore.rules).
 const MIGRATIONS_COLLECTION: &str = "userMigrations";
-/// Attempts of one migration in all: Firestore `runTransaction` gives up after 5 (`maxAttempts`).
-const MIGRATION_ATTEMPTS: usize = 5;
+/// Attempts of one migration in all (`runTransaction` in Node); losing all is an error answer.
+const MIGRATION_ATTEMPTS: usize = crate::store::CONTENTION_ATTEMPTS;
 /// `express.json({ limit: '50kb' })` of routes/index.js, which reads the body before the route.
 const JSON_BODY_LIMIT: usize = 50 * 1024;
 
@@ -71,7 +71,10 @@ async fn migrate_legacy_user(
     let record_path = format!("{MIGRATIONS_COLLECTION}/{legacy_id}");
 
     // One attempt = the body of runTransaction: read, decide, commit.
-    for _ in 0..MIGRATION_ATTEMPTS {
+    for attempt in 0..MIGRATION_ATTEMPTS {
+        if attempt > 0 {
+            crate::store::contention_backoff(attempt).await;
+        }
         let record = store.get_doc(&record_path).await?;
         let legacy = store.get_doc(&legacy_path).await?;
 
