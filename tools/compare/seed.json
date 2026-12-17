@@ -1,0 +1,3109 @@
+{
+ "timetables/Class_C1_Actual": {
+  "type": "Class",
+  "id": "C1",
+  "name": "1.A",
+  "scheduleType": "Actual",
+  "weekStart": null,
+  "daysOff": [],
+  "data": [
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 1,
+    "subject": "Matematika",
+    "teacher": "Nováková Jana",
+    "room": "A12",
+    "group": null,
+    "theme": "Rovnice",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 2,
+    "subject": "Programování",
+    "teacher": "Příkladovič Radim",
+    "room": "IT1",
+    "group": "1. sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 2,
+    "subject": "Programování",
+    "teacher": "Dvořák Petr",
+    "room": "IT2",
+    "group": "2. sk",
+    "theme": null,
+    "type": "atom",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Suplování: Dvořák Petr za Malý Jan",
+     "description": "Suplování: Dvořák Petr za Malý Jan"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 3,
+    "subject": "Fyzika",
+    "teacher": "T. Horák",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "removed",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Vyjmuto z rozvrhu (Fyzika, Ing. Horák Tomáš)",
+     "description": "Vyjmuto z rozvrhu (Fyzika, Ing. Horák Tomáš)"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 4,
+    "subject": "Exkurze",
+    "teacher": "",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "absent",
+    "changed": true,
+    "changeInfo": {
+     "raw": "celý den",
+     "description": "exkurze (celý den)"
+    }
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": null,
+    "hour": 0,
+    "subject": "Tělesná výchova",
+    "teacher": "Svoboda Karel",
+    "room": "TV",
+    "group": "TVk1",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   }
+  ],
+  "lessonCount": 6,
+  "lastUpdate": "@now-605s"
+ },
+ "timetables/Class_C1_Next": {
+  "type": "Class",
+  "id": "C1",
+  "name": "1.A",
+  "scheduleType": "Next",
+  "weekStart": "2026-09-07",
+  "daysOff": [
+   {
+    "day": 2,
+    "date": "2026-09-09",
+    "name": "ředitelské volno"
+   }
+  ],
+  "data": [
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 0,
+    "subject": "Dopravní telematika",
+    "teacher": "Ing. Bc. Jan Vzorek MBA",
+    "room": "A104",
+    "group": null,
+    "theme": "Úvod, seznámení s náplní předmětu",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 1,
+    "subject": "Dopravní telematika",
+    "teacher": "Ing. Bc. Jan Vzorek MBA",
+    "room": "A104",
+    "group": null,
+    "theme": "Úvod, seznámení s náplní předmětu",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 2,
+    "subject": "Anglický jazyk",
+    "teacher": "Lee Sample",
+    "room": "A205",
+    "group": "1.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 2,
+    "subject": "Anglický jazyk",
+    "teacher": "Mgr. Michala Ukázková",
+    "room": "A211",
+    "group": "2.sk",
+    "theme": "Review grammar",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 3,
+    "subject": "Telekomunikace a sítě",
+    "teacher": "Mgr. Miroslav Testovský",
+    "room": "D121",
+    "group": null,
+    "theme": "směrování mezi sítěmi",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 4,
+    "subject": "Umělá inteligence",
+    "teacher": "Ing. Radim Příkladovič Ph.D.",
+    "room": "A207",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Přesun z  7.9., 13:25: UI, Příkladovič Radim, A207",
+     "description": "Přesun z  7.9., 13:25: UI, Příkladovič Radim, A207"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 5,
+    "subject": "Modelování a aditivní technologie",
+    "teacher": "Ing. Dagmar Pokusná",
+    "room": "E123",
+    "group": "2.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 5,
+    "subject": "MOD",
+    "teacher": "V. Vzorová",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "removed",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Zrušeno (MOD, Vzorová Věra)",
+     "description": "Zrušeno (MOD, Vzorová Věra)"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 6,
+    "subject": "Modelování a aditivní technologie",
+    "teacher": "Ing. Dagmar Pokusná",
+    "room": "E123",
+    "group": "2.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 6,
+    "subject": "MOD",
+    "teacher": "V. Vzorová",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "removed",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Zrušeno (MOD, Vzorová Věra)",
+     "description": "Zrušeno (MOD, Vzorová Věra)"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 7,
+    "subject": "UI",
+    "teacher": "R. Příkladovič",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "removed",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Přesun na 7.9., 10:50 (UI, Příkladovič Radim)",
+     "description": "Přesun na 7.9., 10:50 (UI, Příkladovič Radim)"
+    }
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 1,
+    "subject": "Občanská nauka",
+    "teacher": "Mgr. Karel Smyšlený",
+    "room": "A210",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 2,
+    "subject": "Doprava a logistika",
+    "teacher": "Ing. Věra Vzorová",
+    "room": "A104",
+    "group": "vol",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 2,
+    "subject": "Seminář z fyziky",
+    "teacher": "Ing. Bc. Jitka Šablonová Ph.D.",
+    "room": "A208",
+    "group": "sem",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 3,
+    "subject": "Matematika",
+    "teacher": "Ing. Jana Cvičná",
+    "room": "A209",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 4,
+    "subject": "Matematika",
+    "teacher": "Ing. Jana Cvičná",
+    "room": "A209",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 5,
+    "subject": "Databázové systémy",
+    "teacher": "Ing. Kamila Návrhová",
+    "room": "A312",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 6,
+    "subject": "Databázové systémy",
+    "teacher": "Ing. Kamila Návrhová",
+    "room": "A312",
+    "group": "1.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 7,
+    "subject": "Databázové systémy",
+    "teacher": "Ing. Kamila Návrhová",
+    "room": "A312",
+    "group": "2.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 8,
+    "subject": "Tělesná výchova",
+    "teacher": "Mgr. Hana Náčrtová",
+    "room": "A125",
+    "group": "xtvd",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 9,
+    "subject": "Tělesná výchova",
+    "teacher": "Mgr. Hana Náčrtová",
+    "room": "A125",
+    "group": "xtvd",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 3,
+    "dayName": "čt",
+    "date": "2026-09-10",
+    "hour": 1,
+    "subject": "Exkurze",
+    "teacher": "",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "absent",
+    "changed": true,
+    "changeInfo": {
+     "raw": "celý den",
+     "description": "exkurze (celý den)"
+    }
+   }
+  ],
+  "lessonCount": 22,
+  "lastUpdate": "@now-605s"
+ },
+ "timetables/Class_C1_Permanent": {
+  "type": "Class",
+  "id": "C1",
+  "name": "1.A",
+  "scheduleType": "Permanent",
+  "weekStart": null,
+  "daysOff": [],
+  "data": [
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 1,
+    "subject": "Matematika",
+    "teacher": "Nováková Jana",
+    "room": "A12",
+    "group": null,
+    "theme": "Rovnice",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 2,
+    "subject": "Programování",
+    "teacher": "Příkladovič Radim",
+    "room": "IT1",
+    "group": "1. sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 2,
+    "subject": "Programování",
+    "teacher": "Dvořák Petr",
+    "room": "IT2",
+    "group": "2. sk",
+    "theme": null,
+    "type": "atom",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Suplování: Dvořák Petr za Malý Jan",
+     "description": "Suplování: Dvořák Petr za Malý Jan"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 3,
+    "subject": "Fyzika",
+    "teacher": "T. Horák",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "removed",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Vyjmuto z rozvrhu (Fyzika, Ing. Horák Tomáš)",
+     "description": "Vyjmuto z rozvrhu (Fyzika, Ing. Horák Tomáš)"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 4,
+    "subject": "Exkurze",
+    "teacher": "",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "absent",
+    "changed": true,
+    "changeInfo": {
+     "raw": "celý den",
+     "description": "exkurze (celý den)"
+    }
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": null,
+    "hour": 0,
+    "subject": "Tělesná výchova",
+    "teacher": "Svoboda Karel",
+    "room": "TV",
+    "group": "TVk1",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   }
+  ],
+  "lessonCount": 6,
+  "lastUpdate": "@now-605s"
+ },
+ "timetables/Class_C2_Actual": {
+  "type": "Class",
+  "id": "C2",
+  "name": "2.B",
+  "scheduleType": "Actual",
+  "weekStart": "2026-09-07",
+  "daysOff": [
+   {
+    "day": 2,
+    "date": "2026-09-09",
+    "name": "ředitelské volno"
+   }
+  ],
+  "data": [
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 0,
+    "subject": "Dopravní telematika",
+    "teacher": "Ing. Bc. Jan Vzorek MBA",
+    "room": "A104",
+    "group": null,
+    "theme": "Úvod, seznámení s náplní předmětu",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 1,
+    "subject": "Dopravní telematika",
+    "teacher": "Ing. Bc. Jan Vzorek MBA",
+    "room": "A104",
+    "group": null,
+    "theme": "Úvod, seznámení s náplní předmětu",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 2,
+    "subject": "Anglický jazyk",
+    "teacher": "Lee Sample",
+    "room": "A205",
+    "group": "1.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 2,
+    "subject": "Anglický jazyk",
+    "teacher": "Mgr. Michala Ukázková",
+    "room": "A211",
+    "group": "2.sk",
+    "theme": "Review grammar",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 3,
+    "subject": "Telekomunikace a sítě",
+    "teacher": "Mgr. Miroslav Testovský",
+    "room": "D121",
+    "group": null,
+    "theme": "směrování mezi sítěmi",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 4,
+    "subject": "Umělá inteligence",
+    "teacher": "Ing. Radim Příkladovič Ph.D.",
+    "room": "A207",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Přesun z  7.9., 13:25: UI, Příkladovič Radim, A207",
+     "description": "Přesun z  7.9., 13:25: UI, Příkladovič Radim, A207"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 5,
+    "subject": "Modelování a aditivní technologie",
+    "teacher": "Ing. Dagmar Pokusná",
+    "room": "E123",
+    "group": "2.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 5,
+    "subject": "MOD",
+    "teacher": "V. Vzorová",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "removed",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Zrušeno (MOD, Vzorová Věra)",
+     "description": "Zrušeno (MOD, Vzorová Věra)"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 6,
+    "subject": "Modelování a aditivní technologie",
+    "teacher": "Ing. Dagmar Pokusná",
+    "room": "E123",
+    "group": "2.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 6,
+    "subject": "MOD",
+    "teacher": "V. Vzorová",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "removed",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Zrušeno (MOD, Vzorová Věra)",
+     "description": "Zrušeno (MOD, Vzorová Věra)"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 7,
+    "subject": "UI",
+    "teacher": "R. Příkladovič",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "removed",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Přesun na 7.9., 10:50 (UI, Příkladovič Radim)",
+     "description": "Přesun na 7.9., 10:50 (UI, Příkladovič Radim)"
+    }
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 1,
+    "subject": "Občanská nauka",
+    "teacher": "Mgr. Karel Smyšlený",
+    "room": "A210",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 2,
+    "subject": "Doprava a logistika",
+    "teacher": "Ing. Věra Vzorová",
+    "room": "A104",
+    "group": "vol",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 2,
+    "subject": "Seminář z fyziky",
+    "teacher": "Ing. Bc. Jitka Šablonová Ph.D.",
+    "room": "A208",
+    "group": "sem",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 3,
+    "subject": "Matematika",
+    "teacher": "Ing. Jana Cvičná",
+    "room": "A209",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 4,
+    "subject": "Matematika",
+    "teacher": "Ing. Jana Cvičná",
+    "room": "A209",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 5,
+    "subject": "Databázové systémy",
+    "teacher": "Ing. Kamila Návrhová",
+    "room": "A312",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 6,
+    "subject": "Databázové systémy",
+    "teacher": "Ing. Kamila Návrhová",
+    "room": "A312",
+    "group": "1.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 7,
+    "subject": "Databázové systémy",
+    "teacher": "Ing. Kamila Návrhová",
+    "room": "A312",
+    "group": "2.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 8,
+    "subject": "Tělesná výchova",
+    "teacher": "Mgr. Hana Náčrtová",
+    "room": "A125",
+    "group": "xtvd",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 9,
+    "subject": "Tělesná výchova",
+    "teacher": "Mgr. Hana Náčrtová",
+    "room": "A125",
+    "group": "xtvd",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 3,
+    "dayName": "čt",
+    "date": "2026-09-10",
+    "hour": 1,
+    "subject": "Exkurze",
+    "teacher": "",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "absent",
+    "changed": true,
+    "changeInfo": {
+     "raw": "celý den",
+     "description": "exkurze (celý den)"
+    }
+   }
+  ],
+  "lessonCount": 22,
+  "lastUpdate": "@now-605s"
+ },
+ "timetables/Class_C2_Next": {
+  "type": "Class",
+  "id": "C2",
+  "name": "2.B",
+  "scheduleType": "Next",
+  "weekStart": "2026-09-07",
+  "daysOff": [
+   {
+    "day": 2,
+    "date": "2026-09-09",
+    "name": "ředitelské volno"
+   }
+  ],
+  "data": [
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 0,
+    "subject": "Dopravní telematika",
+    "teacher": "Ing. Bc. Jan Vzorek MBA",
+    "room": "A104",
+    "group": null,
+    "theme": "Úvod, seznámení s náplní předmětu",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 1,
+    "subject": "Dopravní telematika",
+    "teacher": "Ing. Bc. Jan Vzorek MBA",
+    "room": "A104",
+    "group": null,
+    "theme": "Úvod, seznámení s náplní předmětu",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 2,
+    "subject": "Anglický jazyk",
+    "teacher": "Lee Sample",
+    "room": "A205",
+    "group": "1.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 2,
+    "subject": "Anglický jazyk",
+    "teacher": "Mgr. Michala Ukázková",
+    "room": "A211",
+    "group": "2.sk",
+    "theme": "Review grammar",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 3,
+    "subject": "Telekomunikace a sítě",
+    "teacher": "Mgr. Miroslav Testovský",
+    "room": "D121",
+    "group": null,
+    "theme": "směrování mezi sítěmi",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 4,
+    "subject": "Umělá inteligence",
+    "teacher": "Ing. Radim Příkladovič Ph.D.",
+    "room": "A207",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Přesun z  7.9., 13:25: UI, Příkladovič Radim, A207",
+     "description": "Přesun z  7.9., 13:25: UI, Příkladovič Radim, A207"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 5,
+    "subject": "Modelování a aditivní technologie",
+    "teacher": "Ing. Dagmar Pokusná",
+    "room": "E123",
+    "group": "2.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 5,
+    "subject": "MOD",
+    "teacher": "V. Vzorová",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "removed",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Zrušeno (MOD, Vzorová Věra)",
+     "description": "Zrušeno (MOD, Vzorová Věra)"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 6,
+    "subject": "Modelování a aditivní technologie",
+    "teacher": "Ing. Dagmar Pokusná",
+    "room": "E123",
+    "group": "2.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 6,
+    "subject": "MOD",
+    "teacher": "V. Vzorová",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "removed",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Zrušeno (MOD, Vzorová Věra)",
+     "description": "Zrušeno (MOD, Vzorová Věra)"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 7,
+    "subject": "UI",
+    "teacher": "R. Příkladovič",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "removed",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Přesun na 7.9., 10:50 (UI, Příkladovič Radim)",
+     "description": "Přesun na 7.9., 10:50 (UI, Příkladovič Radim)"
+    }
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 1,
+    "subject": "Občanská nauka",
+    "teacher": "Mgr. Karel Smyšlený",
+    "room": "A210",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 2,
+    "subject": "Doprava a logistika",
+    "teacher": "Ing. Věra Vzorová",
+    "room": "A104",
+    "group": "vol",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 2,
+    "subject": "Seminář z fyziky",
+    "teacher": "Ing. Bc. Jitka Šablonová Ph.D.",
+    "room": "A208",
+    "group": "sem",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 3,
+    "subject": "Matematika",
+    "teacher": "Ing. Jana Cvičná",
+    "room": "A209",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 4,
+    "subject": "Matematika",
+    "teacher": "Ing. Jana Cvičná",
+    "room": "A209",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 5,
+    "subject": "Databázové systémy",
+    "teacher": "Ing. Kamila Návrhová",
+    "room": "A312",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 6,
+    "subject": "Databázové systémy",
+    "teacher": "Ing. Kamila Návrhová",
+    "room": "A312",
+    "group": "1.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 7,
+    "subject": "Databázové systémy",
+    "teacher": "Ing. Kamila Návrhová",
+    "room": "A312",
+    "group": "2.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 8,
+    "subject": "Tělesná výchova",
+    "teacher": "Mgr. Hana Náčrtová",
+    "room": "A125",
+    "group": "xtvd",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 9,
+    "subject": "Tělesná výchova",
+    "teacher": "Mgr. Hana Náčrtová",
+    "room": "A125",
+    "group": "xtvd",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 3,
+    "dayName": "čt",
+    "date": "2026-09-10",
+    "hour": 1,
+    "subject": "Exkurze",
+    "teacher": "",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "absent",
+    "changed": true,
+    "changeInfo": {
+     "raw": "celý den",
+     "description": "exkurze (celý den)"
+    }
+   }
+  ],
+  "lessonCount": 22,
+  "lastUpdate": "@now-605s"
+ },
+ "timetables/Class_C2_Permanent": {
+  "type": "Class",
+  "id": "C2",
+  "name": "2.B",
+  "scheduleType": "Permanent",
+  "weekStart": null,
+  "daysOff": [],
+  "data": [
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 0,
+    "subject": "Dopravní telematika",
+    "teacher": "Ing. Bc. Jan Vzorek MBA",
+    "room": "A104",
+    "group": null,
+    "theme": "Úvod, seznámení s náplní předmětu",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 1,
+    "subject": "Dopravní telematika",
+    "teacher": "Ing. Bc. Jan Vzorek MBA",
+    "room": "A104",
+    "group": null,
+    "theme": "Úvod, seznámení s náplní předmětu",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 2,
+    "subject": "Anglický jazyk",
+    "teacher": "Lee Sample",
+    "room": "A205",
+    "group": "1.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 2,
+    "subject": "Anglický jazyk",
+    "teacher": "Mgr. Michala Ukázková",
+    "room": "A211",
+    "group": "2.sk",
+    "theme": "Review grammar",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 3,
+    "subject": "Telekomunikace a sítě",
+    "teacher": "Mgr. Miroslav Testovský",
+    "room": "D121",
+    "group": null,
+    "theme": "směrování mezi sítěmi",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 4,
+    "subject": "Umělá inteligence",
+    "teacher": "Ing. Radim Příkladovič Ph.D.",
+    "room": "A207",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Přesun z  7.9., 13:25: UI, Příkladovič Radim, A207",
+     "description": "Přesun z  7.9., 13:25: UI, Příkladovič Radim, A207"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 5,
+    "subject": "Modelování a aditivní technologie",
+    "teacher": "Ing. Dagmar Pokusná",
+    "room": "E123",
+    "group": "2.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 5,
+    "subject": "MOD",
+    "teacher": "V. Vzorová",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "removed",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Zrušeno (MOD, Vzorová Věra)",
+     "description": "Zrušeno (MOD, Vzorová Věra)"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 6,
+    "subject": "Modelování a aditivní technologie",
+    "teacher": "Ing. Dagmar Pokusná",
+    "room": "E123",
+    "group": "2.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 6,
+    "subject": "MOD",
+    "teacher": "V. Vzorová",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "removed",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Zrušeno (MOD, Vzorová Věra)",
+     "description": "Zrušeno (MOD, Vzorová Věra)"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 7,
+    "subject": "UI",
+    "teacher": "R. Příkladovič",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "removed",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Přesun na 7.9., 10:50 (UI, Příkladovič Radim)",
+     "description": "Přesun na 7.9., 10:50 (UI, Příkladovič Radim)"
+    }
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 1,
+    "subject": "Občanská nauka",
+    "teacher": "Mgr. Karel Smyšlený",
+    "room": "A210",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 2,
+    "subject": "Doprava a logistika",
+    "teacher": "Ing. Věra Vzorová",
+    "room": "A104",
+    "group": "vol",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 2,
+    "subject": "Seminář z fyziky",
+    "teacher": "Ing. Bc. Jitka Šablonová Ph.D.",
+    "room": "A208",
+    "group": "sem",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 3,
+    "subject": "Matematika",
+    "teacher": "Ing. Jana Cvičná",
+    "room": "A209",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 4,
+    "subject": "Matematika",
+    "teacher": "Ing. Jana Cvičná",
+    "room": "A209",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 5,
+    "subject": "Databázové systémy",
+    "teacher": "Ing. Kamila Návrhová",
+    "room": "A312",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 6,
+    "subject": "Databázové systémy",
+    "teacher": "Ing. Kamila Návrhová",
+    "room": "A312",
+    "group": "1.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 7,
+    "subject": "Databázové systémy",
+    "teacher": "Ing. Kamila Návrhová",
+    "room": "A312",
+    "group": "2.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 8,
+    "subject": "Tělesná výchova",
+    "teacher": "Mgr. Hana Náčrtová",
+    "room": "A125",
+    "group": "xtvd",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 9,
+    "subject": "Tělesná výchova",
+    "teacher": "Mgr. Hana Náčrtová",
+    "room": "A125",
+    "group": "xtvd",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 3,
+    "dayName": "čt",
+    "date": "2026-09-10",
+    "hour": 1,
+    "subject": "Exkurze",
+    "teacher": "",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "absent",
+    "changed": true,
+    "changeInfo": {
+     "raw": "celý den",
+     "description": "exkurze (celý den)"
+    }
+   }
+  ],
+  "lessonCount": 22,
+  "lastUpdate": "@now-605s"
+ },
+ "timetables/Teacher_T1_Actual": {
+  "type": "Teacher",
+  "id": "T1",
+  "name": "Nováková Jana",
+  "scheduleType": "Actual",
+  "weekStart": "2026-09-07",
+  "daysOff": [
+   {
+    "day": 2,
+    "date": "2026-09-09",
+    "name": "ředitelské volno"
+   }
+  ],
+  "data": [
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 0,
+    "subject": "Dopravní telematika",
+    "teacher": "Ing. Bc. Jan Vzorek MBA",
+    "room": "A104",
+    "group": null,
+    "theme": "Úvod, seznámení s náplní předmětu",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 1,
+    "subject": "Dopravní telematika",
+    "teacher": "Ing. Bc. Jan Vzorek MBA",
+    "room": "A104",
+    "group": null,
+    "theme": "Úvod, seznámení s náplní předmětu",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 2,
+    "subject": "Anglický jazyk",
+    "teacher": "Lee Sample",
+    "room": "A205",
+    "group": "1.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 2,
+    "subject": "Anglický jazyk",
+    "teacher": "Mgr. Michala Ukázková",
+    "room": "A211",
+    "group": "2.sk",
+    "theme": "Review grammar",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 3,
+    "subject": "Telekomunikace a sítě",
+    "teacher": "Mgr. Miroslav Testovský",
+    "room": "D121",
+    "group": null,
+    "theme": "směrování mezi sítěmi",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 4,
+    "subject": "Umělá inteligence",
+    "teacher": "Ing. Radim Příkladovič Ph.D.",
+    "room": "A207",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Přesun z  7.9., 13:25: UI, Příkladovič Radim, A207",
+     "description": "Přesun z  7.9., 13:25: UI, Příkladovič Radim, A207"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 5,
+    "subject": "Modelování a aditivní technologie",
+    "teacher": "Ing. Dagmar Pokusná",
+    "room": "E123",
+    "group": "2.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 5,
+    "subject": "MOD",
+    "teacher": "V. Vzorová",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "removed",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Zrušeno (MOD, Vzorová Věra)",
+     "description": "Zrušeno (MOD, Vzorová Věra)"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 6,
+    "subject": "Modelování a aditivní technologie",
+    "teacher": "Ing. Dagmar Pokusná",
+    "room": "E123",
+    "group": "2.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 6,
+    "subject": "MOD",
+    "teacher": "V. Vzorová",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "removed",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Zrušeno (MOD, Vzorová Věra)",
+     "description": "Zrušeno (MOD, Vzorová Věra)"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 7,
+    "subject": "UI",
+    "teacher": "R. Příkladovič",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "removed",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Přesun na 7.9., 10:50 (UI, Příkladovič Radim)",
+     "description": "Přesun na 7.9., 10:50 (UI, Příkladovič Radim)"
+    }
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 1,
+    "subject": "Občanská nauka",
+    "teacher": "Mgr. Karel Smyšlený",
+    "room": "A210",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 2,
+    "subject": "Doprava a logistika",
+    "teacher": "Ing. Věra Vzorová",
+    "room": "A104",
+    "group": "vol",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 2,
+    "subject": "Seminář z fyziky",
+    "teacher": "Ing. Bc. Jitka Šablonová Ph.D.",
+    "room": "A208",
+    "group": "sem",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 3,
+    "subject": "Matematika",
+    "teacher": "Ing. Jana Cvičná",
+    "room": "A209",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 4,
+    "subject": "Matematika",
+    "teacher": "Ing. Jana Cvičná",
+    "room": "A209",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 5,
+    "subject": "Databázové systémy",
+    "teacher": "Ing. Kamila Návrhová",
+    "room": "A312",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 6,
+    "subject": "Databázové systémy",
+    "teacher": "Ing. Kamila Návrhová",
+    "room": "A312",
+    "group": "1.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 7,
+    "subject": "Databázové systémy",
+    "teacher": "Ing. Kamila Návrhová",
+    "room": "A312",
+    "group": "2.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 8,
+    "subject": "Tělesná výchova",
+    "teacher": "Mgr. Hana Náčrtová",
+    "room": "A125",
+    "group": "xtvd",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 9,
+    "subject": "Tělesná výchova",
+    "teacher": "Mgr. Hana Náčrtová",
+    "room": "A125",
+    "group": "xtvd",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 3,
+    "dayName": "čt",
+    "date": "2026-09-10",
+    "hour": 1,
+    "subject": "Exkurze",
+    "teacher": "",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "absent",
+    "changed": true,
+    "changeInfo": {
+     "raw": "celý den",
+     "description": "exkurze (celý den)"
+    }
+   }
+  ],
+  "lessonCount": 22,
+  "lastUpdate": "@now-605s"
+ },
+ "timetables/Teacher_T1_Permanent": {
+  "type": "Teacher",
+  "id": "T1",
+  "name": "Nováková Jana",
+  "scheduleType": "Permanent",
+  "weekStart": null,
+  "daysOff": [],
+  "data": [
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 1,
+    "subject": "Matematika",
+    "teacher": "Nováková Jana",
+    "room": "A12",
+    "group": null,
+    "theme": "Rovnice",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 2,
+    "subject": "Programování",
+    "teacher": "Příkladovič Radim",
+    "room": "IT1",
+    "group": "1. sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 2,
+    "subject": "Programování",
+    "teacher": "Dvořák Petr",
+    "room": "IT2",
+    "group": "2. sk",
+    "theme": null,
+    "type": "atom",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Suplování: Dvořák Petr za Malý Jan",
+     "description": "Suplování: Dvořák Petr za Malý Jan"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 3,
+    "subject": "Fyzika",
+    "teacher": "T. Horák",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "removed",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Vyjmuto z rozvrhu (Fyzika, Ing. Horák Tomáš)",
+     "description": "Vyjmuto z rozvrhu (Fyzika, Ing. Horák Tomáš)"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 4,
+    "subject": "Exkurze",
+    "teacher": "",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "absent",
+    "changed": true,
+    "changeInfo": {
+     "raw": "celý den",
+     "description": "exkurze (celý den)"
+    }
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": null,
+    "hour": 0,
+    "subject": "Tělesná výchova",
+    "teacher": "Svoboda Karel",
+    "room": "TV",
+    "group": "TVk1",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   }
+  ],
+  "lessonCount": 6,
+  "lastUpdate": "@now-605s"
+ },
+ "timetables/Room_R1_Actual": {
+  "type": "Room",
+  "id": "R1",
+  "name": "A12",
+  "scheduleType": "Actual",
+  "weekStart": null,
+  "daysOff": [],
+  "data": [
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 1,
+    "subject": "Matematika",
+    "teacher": "Nováková Jana",
+    "room": "A12",
+    "group": null,
+    "theme": "Rovnice",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 2,
+    "subject": "Programování",
+    "teacher": "Příkladovič Radim",
+    "room": "IT1",
+    "group": "1. sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 2,
+    "subject": "Programování",
+    "teacher": "Dvořák Petr",
+    "room": "IT2",
+    "group": "2. sk",
+    "theme": null,
+    "type": "atom",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Suplování: Dvořák Petr za Malý Jan",
+     "description": "Suplování: Dvořák Petr za Malý Jan"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 3,
+    "subject": "Fyzika",
+    "teacher": "T. Horák",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "removed",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Vyjmuto z rozvrhu (Fyzika, Ing. Horák Tomáš)",
+     "description": "Vyjmuto z rozvrhu (Fyzika, Ing. Horák Tomáš)"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 4,
+    "subject": "Exkurze",
+    "teacher": "",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "absent",
+    "changed": true,
+    "changeInfo": {
+     "raw": "celý den",
+     "description": "exkurze (celý den)"
+    }
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": null,
+    "hour": 0,
+    "subject": "Tělesná výchova",
+    "teacher": "Svoboda Karel",
+    "room": "TV",
+    "group": "TVk1",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   }
+  ],
+  "lessonCount": 6,
+  "lastUpdate": "@now-605s"
+ },
+ "timetables/Room_R1_Next": {
+  "type": "Room",
+  "id": "R1",
+  "name": "A12",
+  "scheduleType": "Next",
+  "weekStart": "2026-09-07",
+  "daysOff": [
+   {
+    "day": 2,
+    "date": "2026-09-09",
+    "name": "ředitelské volno"
+   }
+  ],
+  "data": [
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 0,
+    "subject": "Dopravní telematika",
+    "teacher": "Ing. Bc. Jan Vzorek MBA",
+    "room": "A104",
+    "group": null,
+    "theme": "Úvod, seznámení s náplní předmětu",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 1,
+    "subject": "Dopravní telematika",
+    "teacher": "Ing. Bc. Jan Vzorek MBA",
+    "room": "A104",
+    "group": null,
+    "theme": "Úvod, seznámení s náplní předmětu",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 2,
+    "subject": "Anglický jazyk",
+    "teacher": "Lee Sample",
+    "room": "A205",
+    "group": "1.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 2,
+    "subject": "Anglický jazyk",
+    "teacher": "Mgr. Michala Ukázková",
+    "room": "A211",
+    "group": "2.sk",
+    "theme": "Review grammar",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 3,
+    "subject": "Telekomunikace a sítě",
+    "teacher": "Mgr. Miroslav Testovský",
+    "room": "D121",
+    "group": null,
+    "theme": "směrování mezi sítěmi",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 4,
+    "subject": "Umělá inteligence",
+    "teacher": "Ing. Radim Příkladovič Ph.D.",
+    "room": "A207",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Přesun z  7.9., 13:25: UI, Příkladovič Radim, A207",
+     "description": "Přesun z  7.9., 13:25: UI, Příkladovič Radim, A207"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 5,
+    "subject": "Modelování a aditivní technologie",
+    "teacher": "Ing. Dagmar Pokusná",
+    "room": "E123",
+    "group": "2.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 5,
+    "subject": "MOD",
+    "teacher": "V. Vzorová",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "removed",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Zrušeno (MOD, Vzorová Věra)",
+     "description": "Zrušeno (MOD, Vzorová Věra)"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 6,
+    "subject": "Modelování a aditivní technologie",
+    "teacher": "Ing. Dagmar Pokusná",
+    "room": "E123",
+    "group": "2.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 6,
+    "subject": "MOD",
+    "teacher": "V. Vzorová",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "removed",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Zrušeno (MOD, Vzorová Věra)",
+     "description": "Zrušeno (MOD, Vzorová Věra)"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": "2026-09-07",
+    "hour": 7,
+    "subject": "UI",
+    "teacher": "R. Příkladovič",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "removed",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Přesun na 7.9., 10:50 (UI, Příkladovič Radim)",
+     "description": "Přesun na 7.9., 10:50 (UI, Příkladovič Radim)"
+    }
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 1,
+    "subject": "Občanská nauka",
+    "teacher": "Mgr. Karel Smyšlený",
+    "room": "A210",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 2,
+    "subject": "Doprava a logistika",
+    "teacher": "Ing. Věra Vzorová",
+    "room": "A104",
+    "group": "vol",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 2,
+    "subject": "Seminář z fyziky",
+    "teacher": "Ing. Bc. Jitka Šablonová Ph.D.",
+    "room": "A208",
+    "group": "sem",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 3,
+    "subject": "Matematika",
+    "teacher": "Ing. Jana Cvičná",
+    "room": "A209",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 4,
+    "subject": "Matematika",
+    "teacher": "Ing. Jana Cvičná",
+    "room": "A209",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 5,
+    "subject": "Databázové systémy",
+    "teacher": "Ing. Kamila Návrhová",
+    "room": "A312",
+    "group": null,
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 6,
+    "subject": "Databázové systémy",
+    "teacher": "Ing. Kamila Návrhová",
+    "room": "A312",
+    "group": "1.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 7,
+    "subject": "Databázové systémy",
+    "teacher": "Ing. Kamila Návrhová",
+    "room": "A312",
+    "group": "2.sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 8,
+    "subject": "Tělesná výchova",
+    "teacher": "Mgr. Hana Náčrtová",
+    "room": "A125",
+    "group": "xtvd",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": "2026-09-08",
+    "hour": 9,
+    "subject": "Tělesná výchova",
+    "teacher": "Mgr. Hana Náčrtová",
+    "room": "A125",
+    "group": "xtvd",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 3,
+    "dayName": "čt",
+    "date": "2026-09-10",
+    "hour": 1,
+    "subject": "Exkurze",
+    "teacher": "",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "absent",
+    "changed": true,
+    "changeInfo": {
+     "raw": "celý den",
+     "description": "exkurze (celý den)"
+    }
+   }
+  ],
+  "lessonCount": 22,
+  "lastUpdate": "@now-605s"
+ },
+ "timetables/Room_R2_Permanent": {
+  "type": "Room",
+  "id": "R2",
+  "name": "IT1",
+  "scheduleType": "Permanent",
+  "weekStart": null,
+  "daysOff": [],
+  "data": [
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 1,
+    "subject": "Matematika",
+    "teacher": "Nováková Jana",
+    "room": "A12",
+    "group": null,
+    "theme": "Rovnice",
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 2,
+    "subject": "Programování",
+    "teacher": "Příkladovič Radim",
+    "room": "IT1",
+    "group": "1. sk",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 2,
+    "subject": "Programování",
+    "teacher": "Dvořák Petr",
+    "room": "IT2",
+    "group": "2. sk",
+    "theme": null,
+    "type": "atom",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Suplování: Dvořák Petr za Malý Jan",
+     "description": "Suplování: Dvořák Petr za Malý Jan"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 3,
+    "subject": "Fyzika",
+    "teacher": "T. Horák",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "removed",
+    "changed": true,
+    "changeInfo": {
+     "raw": "Vyjmuto z rozvrhu (Fyzika, Ing. Horák Tomáš)",
+     "description": "Vyjmuto z rozvrhu (Fyzika, Ing. Horák Tomáš)"
+    }
+   },
+   {
+    "day": 0,
+    "dayName": "po",
+    "date": null,
+    "hour": 4,
+    "subject": "Exkurze",
+    "teacher": "",
+    "room": null,
+    "group": null,
+    "theme": null,
+    "type": "absent",
+    "changed": true,
+    "changeInfo": {
+     "raw": "celý den",
+     "description": "exkurze (celý den)"
+    }
+   },
+   {
+    "day": 1,
+    "dayName": "út",
+    "date": null,
+    "hour": 0,
+    "subject": "Tělesná výchova",
+    "teacher": "Svoboda Karel",
+    "room": "TV",
+    "group": "TVk1",
+    "theme": null,
+    "type": "atom",
+    "changed": false,
+    "changeInfo": null
+   }
+  ],
+  "lessonCount": 6,
+  "lastUpdate": "@now-605s"
+ },
+ "definitions/current": {
+  "classes": [
+   {
+    "id": "C1",
+    "name": "1.A"
+   },
+   {
+    "id": "C2",
+    "name": "2.B"
+   },
+   {
+    "id": "C3",
+    "name": "3.C"
+   }
+  ],
+  "teachers": [
+   {
+    "id": "T1",
+    "name": "Nováková Jana"
+   },
+   {
+    "id": "T2",
+    "name": "Dvořák Petr"
+   }
+  ],
+  "rooms": [
+   {
+    "id": "R1",
+    "name": "A12"
+   },
+   {
+    "id": "R2",
+    "name": "IT1"
+   }
+  ],
+  "classGroups": {
+   "C1": [
+    "1. sk",
+    "2. sk"
+   ],
+   "C2": [
+    "TVk1",
+    "TVk2",
+    "Aj1"
+   ],
+   "C3": []
+  },
+  "lastUpdate": "@now-900s"
+ },
+ "system/health": {
+  "lastRunAt": "@now-610s",
+  "lastSuccessAt": "@now-1810s",
+  "lastStatus": "ok",
+  "consecutiveFailures": 0,
+  "lastError": null,
+  "updatedAt": "@now-610s"
+ },
+ "system/prefetchStatus": {
+  "isHealthy": true,
+  "lastSuccess": "@now-86400s",
+  "lastRun": "@now-86400s",
+  "error": null
+ },
+ "system/migrations": {
+  "watchIndexV1": true,
+  "watchIndexV2": true,
+  "watchIndexAt": "@now-100000s"
+ },
+ "users/anon-0b7f6c1e-8a1d-4c3b-9f2e-1a2b3c4d5e6f": {
+  "tokens": [
+   "tok-A-1"
+  ],
+  "notificationsEnabled": true,
+  "preferences": {
+   "watchedTimetables": [
+    {
+     "type": "Class",
+     "id": "C1",
+     "name": "1.A",
+     "scheduleType": "Actual",
+     "groupFilters": [
+      "1. sk"
+     ],
+     "notificationTypes": {
+      "reminders": {
+       "next_lesson_room": true,
+       "next_lesson_teacher": false,
+       "next_lesson_subject": true
+      },
+      "changes": true
+     }
+    },
+    {
+     "type": "Teacher",
+     "id": "T1",
+     "name": "Nováková Jana",
+     "scheduleType": "Actual",
+     "groupFilters": []
+    }
+   ],
+   "favoriteTimetables": [
+    {
+     "type": "Class",
+     "id": "C1",
+     "name": "1.A"
+    },
+    {
+     "type": "Room",
+     "id": "R1"
+    }
+   ],
+   "notificationTypes": {
+    "systemStatus": true
+   }
+  },
+  "watchedKeys": [
+   "Class_C1_Actual",
+   "Teacher_T1_Actual"
+  ],
+  "hasReminders": true,
+  "watchedTypes": [
+   "Class",
+   "Teacher"
+  ],
+  "createdAt": "@now-5000000s",
+  "lastUpdated": "@now-40000s"
+ },
+ "users/anon-1c8e7d2f-9b2e-4d4c-8a3f-2b3c4d5e6f70": {
+  "tokens": [],
+  "notificationsEnabled": false,
+  "preferences": {},
+  "createdAt": "@now-4000000s",
+  "lastUpdated": "@now-30000s"
+ },
+ "users/anon-2d9f8e30-ac3f-4e5d-9b40-3c4d5e6f7081": {
+  "tokens": [
+   "tok-C-1",
+   "tok-C-2"
+  ],
+  "preferences": {
+   "watchedTimetables": [
+    {
+     "type": "Teacher",
+     "id": "T1",
+     "name": "Nováková Jana",
+     "scheduleType": "Next",
+     "groupFilters": []
+    }
+   ],
+   "favoriteTimetables": []
+  },
+  "createdAt": "@now-3000000s",
+  "lastUpdated": "@now-20000s"
+ },
+ "users/anonymous-1700000000000": {
+  "tokens": [
+   "tok-L-1",
+   "tok-A-1"
+  ],
+  "preferences": {
+   "watchedTimetables": [],
+   "favoriteTimetables": [
+    {
+     "type": "Class",
+     "id": "C2"
+    }
+   ]
+  },
+  "createdAt": "@now-9000000s",
+  "lastUpdated": "@now-90000s"
+ },
+ "users/anonymous-1700000000001": {
+  "tokens": [],
+  "preferences": {},
+  "createdAt": "@now-9000000s",
+  "lastUpdated": "@now-90000s"
+ },
+ "userMigrations/anonymous-1700000000099": {
+  "migratedTo": "anon-4fb1a052-ce51-4a7f-9d62-5e6f70819203",
+  "migratedAt": "@now-70000s",
+  "authTime": 1762000000,
+  "moved": true
+ },
+ "runs/run-p1": {
+  "job": "prefetch",
+  "trigger": "schedule",
+  "startedAt": "@now-3600s",
+  "finishedAt": "@now-3596s",
+  "durationMs": 4200,
+  "status": "ok",
+  "counts": {
+   "requests": 220,
+   "changesDetected": 2,
+   "timetablesWritten": 12
+  },
+  "error": null
+ },
+ "runs/run-p2": {
+  "job": "prefetch",
+  "trigger": "dispatch",
+  "startedAt": "@now-2700s",
+  "finishedAt": "@now-2696s",
+  "durationMs": 4200,
+  "status": "ok",
+  "counts": {
+   "requests": 220,
+   "changesDetected": 0,
+   "timetablesWritten": 0
+  },
+  "error": null
+ },
+ "runs/run-p3": {
+  "job": "prefetch",
+  "trigger": "schedule",
+  "startedAt": "@now-1810s",
+  "finishedAt": "@now-1749s",
+  "durationMs": 61000,
+  "status": "ok",
+  "counts": {
+   "requests": 220,
+   "changesDetected": 5,
+   "timetablesWritten": 20
+  },
+  "error": null
+ },
+ "runs/run-p4": {
+  "job": "prefetch",
+  "trigger": "cron",
+  "startedAt": "@now-610s",
+  "finishedAt": "@now-608s",
+  "durationMs": 1500,
+  "status": "network",
+  "counts": {
+   "requests": 3
+  },
+  "error": "getaddrinfo ENOTFOUND"
+ },
+ "runs/run-n1": {
+  "job": "notify",
+  "trigger": "http",
+  "startedAt": "@now-3000s",
+  "finishedAt": "@now-2996s",
+  "durationMs": 4200,
+  "status": "ok",
+  "counts": {
+   "processed": 2,
+   "sent": 3
+  },
+  "error": null
+ },
+ "runs/run-n2": {
+  "job": "notify",
+  "trigger": "cron",
+  "startedAt": "@now-900s",
+  "finishedAt": "@now-896s",
+  "durationMs": 4200,
+  "status": "ok",
+  "counts": {
+   "processed": 0,
+   "sent": 0
+  },
+  "error": null
+ },
+ "runs/run-r1": {
+  "job": "reminders",
+  "trigger": "http",
+  "startedAt": "@now-300s",
+  "finishedAt": "@now-299s",
+  "durationMs": 800,
+  "status": "ok",
+  "counts": {
+   "sent": 1,
+   "users": 1,
+   "skipped": 0,
+   "failed": 0
+  },
+  "error": null
+ },
+ "runs/run-r2": {
+  "job": "reminders",
+  "trigger": "http",
+  "startedAt": "@now-240s",
+  "finishedAt": "@now-240s",
+  "durationMs": 300,
+  "status": "ok",
+  "counts": {
+   "sent": 0,
+   "users": 1,
+   "skipped": 1,
+   "failed": 0,
+   "reason": "weekend"
+  },
+  "error": null
+ },
+ "runs/run-c1": {
+  "job": "cleanup",
+  "trigger": "http",
+  "startedAt": "@now-80000s",
+  "finishedAt": "@now-79999s",
+  "durationMs": 900,
+  "status": "error",
+  "counts": {
+   "notificationsDeleted": 0
+  },
+  "error": "boom"
+ },
+ "runs/run-old": {
+  "job": "prefetch",
+  "trigger": "schedule",
+  "startedAt": "@now-3456000s",
+  "finishedAt": "@now-3455996s",
+  "durationMs": 4200,
+  "status": "ok",
+  "counts": {
+   "requests": 1
+  },
+  "error": null
+ },
+ "changes/chg-pending-1": {
+  "timetable": {
+   "type": "Class",
+   "id": "C1",
+   "name": "1.A",
+   "scheduleType": "Actual"
+  },
+  "weekStart": "2026-09-07",
+  "changes": [
+   {
+    "type": "room_change",
+    "day": 1,
+    "dayName": "út",
+    "hour": 3,
+    "lesson": {
+     "day": 1,
+     "dayName": "út",
+     "hour": 3,
+     "subject": "Matematika",
+     "teacher": "Nováková Jana",
+     "room": "A13"
+    },
+    "change": {
+     "field": "room",
+     "oldValue": "A12",
+     "newValue": "A13",
+     "type": "room_change"
+    },
+    "description": "Změna místnosti: Matematika - A12 → A13"
+   },
+   {
+    "type": "lesson_removed",
+    "day": 2,
+    "dayName": "st",
+    "hour": 2,
+    "lesson": {
+     "day": 2,
+     "dayName": "st",
+     "hour": 2,
+     "subject": "Fyzika",
+     "teacher": "Dvořák Petr",
+     "room": "A14"
+    },
+    "description": "Odpadla hodina: Fyzika"
+   }
+  ],
+  "timestamp": "@now-500s",
+  "sent": false
+ },
+ "changes/chg-pending-2": {
+  "timetable": {
+   "type": "Room",
+   "id": "R1",
+   "name": "A12",
+   "scheduleType": "Next"
+  },
+  "weekStart": "2026-09-14",
+  "changes": [
+   {
+    "type": "lesson_added",
+    "day": 0,
+    "dayName": "po",
+    "hour": 1,
+    "lesson": {
+     "day": 0,
+     "dayName": "po",
+     "hour": 1,
+     "subject": "Programování",
+     "teacher": "Dvořák Petr",
+     "room": "A12"
+    },
+    "description": "Nová hodina: Programování"
+   }
+  ],
+  "timestamp": "@now-400s",
+  "sent": false
+ },
+ "changes/chg-sent-1": {
+  "timetable": {
+   "type": "Teacher",
+   "id": "T1",
+   "name": "Nováková Jana",
+   "scheduleType": "Actual"
+  },
+  "weekStart": "2026-09-07",
+  "changes": [
+   {
+    "type": "substitution",
+    "day": 3,
+    "dayName": "čt",
+    "hour": 4,
+    "lesson": {
+     "day": 3,
+     "dayName": "čt",
+     "hour": 4,
+     "subject": "Fyzika",
+     "teacher": "Dvořák Petr",
+     "room": "A14"
+    },
+    "change": {
+     "field": "teacher",
+     "oldValue": "Novák",
+     "newValue": "Dvořák Petr",
+     "type": "substitution"
+    },
+    "description": "Suplování: Fyzika"
+   }
+  ],
+  "timestamp": "@now-7200s",
+  "sent": true,
+  "sentAt": "@now-7000s",
+  "sentToUsers": 1,
+  "sentToDevices": 1
+ },
+ "changes/chg-sent-2": {
+  "timetable": {
+   "type": "Class",
+   "id": "C2",
+   "name": "2.B",
+   "scheduleType": "Next"
+  },
+  "weekStart": "2026-09-14",
+  "changes": [],
+  "timestamp": "@now-9000s",
+  "sent": true,
+  "sentAt": "@now-8900s",
+  "sentToUsers": 0,
+  "sentToDevices": 0
+ },
+ "changes/chg-sending-1": {
+  "timetable": {
+   "type": "Class",
+   "id": "C3",
+   "name": "3.C",
+   "scheduleType": "Actual"
+  },
+  "weekStart": "2026-09-07",
+  "changes": [
+   {
+    "type": "lesson_removed",
+    "day": 0,
+    "hour": 1
+   }
+  ],
+  "timestamp": "@now-11000s",
+  "sent": true,
+  "sentAt": "@now-10900s"
+ },
+ "audit/aud-1": {
+  "at": "@now-7200s",
+  "action": "view_health",
+  "target": null,
+  "details": null,
+  "ipHash": "a1b2c3d4e5f60718"
+ },
+ "audit/aud-2": {
+  "at": "@now-3600s",
+  "action": "auth_failed",
+  "target": "GET /health",
+  "details": {
+   "failures": 1
+  },
+  "ipHash": "a1b2c3d4e5f60718"
+ },
+ "audit/aud-3": {
+  "at": "@now-1800s",
+  "action": "prefetch_dispatch",
+  "target": "prefetch.yml",
+  "details": {
+   "result": "ok",
+   "githubStatus": 204,
+   "workflowRunId": null
+  },
+  "ipHash": "a1b2c3d4e5f60718"
+ },
+ "audit/aud-old": {
+  "at": "@now-8640000s",
+  "action": "view_runs",
+  "target": null,
+  "details": {
+   "job": null,
+   "limit": 100
+  },
+  "ipHash": "a1b2c3d4e5f60718"
+ },
+ "lesson_notifications_sent/anon-0b7f6c1e-8a1d-4c3b-9f2e-1a2b3c4d5e6f_2026-09-08_3": {
+  "userId": "anon-0b7f6c1e-8a1d-4c3b-9f2e-1a2b3c4d5e6f",
+  "date": "2026-09-08",
+  "lessonHour": 3,
+  "status": "sent",
+  "sentAt": "@now-5000s"
+ },
+ "lesson_notifications_sent/anon-0b7f6c1e-8a1d-4c3b-9f2e-1a2b3c4d5e6f_2026-09-08_4": {
+  "userId": "anon-0b7f6c1e-8a1d-4c3b-9f2e-1a2b3c4d5e6f",
+  "date": "2026-09-08",
+  "lessonHour": 4,
+  "status": "sent",
+  "sentAt": "@now-4900s"
+ },
+ "lesson_notifications_sent/anon-1c8e7d2f-9b2e-4d4c-8a3f-2b3c4d5e6f70_2026-09-09_1": {
+  "userId": "anon-1c8e7d2f-9b2e-4d4c-8a3f-2b3c4d5e6f70",
+  "date": "2026-09-09",
+  "lessonHour": 1,
+  "status": "sending",
+  "sentAt": "@now-4800s"
+ },
+ "aggregates/changes_Actual": {
+  "kind": "changes",
+  "scheduleType": "Actual",
+  "weekStart": "2026-09-07",
+  "items": [],
+  "generatedAt": "@now-700s"
+ },
+ "aggregates/freeRooms_Actual": {
+  "kind": "freeRooms",
+  "scheduleType": "Actual",
+  "weekStart": "2026-09-07",
+  "days": [],
+  "generatedAt": "@now-700s"
+ },
+ "metadata/lastPrefetch": {
+  "at": "@now-610s",
+  "status": "ok"
+ }
+}
