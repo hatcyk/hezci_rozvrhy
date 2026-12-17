@@ -195,6 +195,41 @@ impl Messaging for FakeMessaging {
     }
 }
 
+/// Firebase custom tokens (`admin.auth().createCustomToken(uid)` of
+/// `backend/firebase-admin-init.js`): `/api/auth` hands one to the browser, which signs
+/// in with it. Production: `custom_token::FirebaseCustomTokens`.
+#[async_trait]
+pub trait CustomTokens: Send + Sync {
+    /// A signed custom token for `uid`; an error for an invalid uid or an unusable key.
+    async fn create_custom_token(&self, uid: &str) -> AppResult<String>;
+}
+
+/// Test double: `custom-token-for-<uid>`. Records the uids it signed for;
+/// after `set_failing(true)` every call fails (as a broken service account key would).
+#[derive(Default)]
+pub struct FakeCustomTokens {
+    pub issued: Mutex<Vec<String>>,
+    pub failing: Mutex<bool>,
+}
+impl FakeCustomTokens {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn set_failing(&self, failing: bool) {
+        *self.failing.lock().unwrap() = failing;
+    }
+}
+#[async_trait]
+impl CustomTokens for FakeCustomTokens {
+    async fn create_custom_token(&self, uid: &str) -> AppResult<String> {
+        if *self.failing.lock().unwrap() {
+            return Err(AppError::Config("fake custom token failure".into()));
+        }
+        self.issued.lock().unwrap().push(uid.to_string());
+        Ok(format!("custom-token-for-{uid}"))
+    }
+}
+
 /// OAuth2 access tokens of the service account (Firestore, FCM).
 #[async_trait]
 pub trait AccessTokens: Send + Sync {

@@ -161,6 +161,10 @@ fn production_detection_like_node() {
     assert!(!is_production_env(&cfg(&[("NODE_ENV", "Production")])));
     assert!(!is_production_env(&cfg(&[("NODE_ENV", "development")])));
     assert!(!is_production_env(&cfg(&[])));
+    // `===` in Node: the values are compared as set, never trimmed
+    for (name, value) in [("NODE_ENV", " production "), ("NODE_ENV", "production\n"), ("VERCEL", " 1"), ("VERCEL", "true ")] {
+        assert!(!is_production_env(&cfg(&[(name, value)])), "{name}={value:?}");
+    }
 }
 
 // ------------------------------------------------------------ bearer parsing
@@ -259,7 +263,7 @@ async fn path_user_id_own_passes_other_403_invalid_400() {
     assert_eq!(body, MISMATCH);
     assert_eq!(ct.as_deref(), Some("application/json; charset=utf-8"));
 
-    for bad in ["x", "anon-x", &LEGACY.to_string(), &A.to_uppercase(), &format!("{A}0"), "%20", &format!("{A}%0A")] {
+    for bad in ["x", "anon-x", LEGACY, &A.to_uppercase(), &format!("{A}0"), "%20", &format!("{A}%0A")] {
         let (status, _, body) = send(&app, get_req(&format!("/probe/{bad}"), Some(TOKEN_A))).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
         assert_eq!(body, BAD_FORMAT, "{bad}");
@@ -350,22 +354,47 @@ async fn unparsable_body_is_passed_on_unchanged() {
 }
 
 #[tokio::test]
-async fn path_user_id_wins_over_body_like_js() {
+async fn path_and_body_user_ids_must_both_be_the_signed_in_user() {
+    // Deliberately stricter than Node, where req.params.userId !== undefined means the body is
+    // never consulted: a handler reading both ids could then see two different users. Here a
+    // body userId beside a path userId must be the token's uid as well (403 otherwise).
     let state = state_with(&[]);
     let app = app(&state);
-    // JS: req.params.userId !== undefined -> the body is not consulted
-    let other_body = format!(r#"{{"userId":"{B}"}}"#);
-    let (status, _, body) = send(&app, req("PUT", &format!("/probe/{A}"), Some(TOKEN_A), Some("application/json"), other_body.clone().into_bytes())).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, format!("{A}|{other_body}"));
-    // other user's path with own body is still 403
-    let own_body = format!(r#"{{"userId":"{A}"}}"#);
-    let (status, _, body) = send(&app, req("PUT", &format!("/probe/{B}"), Some(TOKEN_A), Some("application/json"), own_body.into_bytes())).await;
+    let put = |path: &str, body: &str| req("PUT", path, Some(TOKEN_A), Some("application/json"), body.as_bytes().to_vec());
+    let own_path = format!("/probe/{A}");
+
+    // own path, other user's body: 403 (Node let it through)
+    let (status, _, body) = send(&app, put(&own_path, &format!(r#"{{"userId":"{B}"}}"#))).await;
     assert_eq!((status, body.as_str()), (StatusCode::FORBIDDEN, MISMATCH));
-    // invalid path id with valid body is 400
-    let own_body = format!(r#"{{"userId":"{A}"}}"#);
-    let (status, _, body) = send(&app, req("PUT", "/probe/zzz", Some(TOKEN_A), Some("application/json"), own_body.into_bytes())).await;
+    // ... whatever the body userId is, if it is not exactly the signed-in uid
+    for claim in [r#""x""#, &format!(r#""{LEGACY}""#), &format!(r#""{}""#, A.to_uppercase()), "42", "true", "[]", "{}", &format!(r#"["{A}"]"#)] {
+        let (status, _, body) = send(&app, put(&own_path, &format!(r#"{{"userId":{claim}}}"#))).await;
+        assert_eq!((status, body.as_str()), (StatusCode::FORBIDDEN, MISMATCH), "body userId {claim}");
+    }
+    // own path with own, absent, null or empty body userId passes, body unchanged
+    for raw in [format!(r#"{{"userId":"{A}","x":1}}"#), r#"{"x":1}"#.to_string(), r#"{"userId":null}"#.to_string(), r#"{"userId":""}"#.to_string(), String::new(), "not json".to_string()] {
+        let (status, _, body) = send(&app, put(&own_path, &raw)).await;
+        assert_eq!((status, body), (StatusCode::OK, format!("{A}|{raw}")), "{raw:?}");
+    }
+    // the path still decides first: other user's path with own body is 403 ...
+    let (status, _, body) = send(&app, put(&format!("/probe/{B}"), &format!(r#"{{"userId":"{A}"}}"#))).await;
+    assert_eq!((status, body.as_str()), (StatusCode::FORBIDDEN, MISMATCH));
+    // ... and an invalid path id is 400 whatever the body says
+    let (status, _, body) = send(&app, put("/probe/zzz", &format!(r#"{{"userId":"{B}"}}"#))).await;
     assert_eq!((status, body.as_str()), (StatusCode::BAD_REQUEST, BAD_FORMAT));
+}
+
+#[tokio::test]
+async fn security_path_route_rejects_a_foreign_body_id_for_every_content_type() {
+    let state = state_with(&[]);
+    let app = app(&state);
+    let raw = format!(r#"{{"userId":"{B}","favorites":[]}}"#);
+    for ct in CONTENT_TYPES {
+        for method in ["POST", "PUT"] {
+            let (status, _, body) = send(&app, req(method, &format!("/probe/{A}"), Some(TOKEN_A), *ct, raw.clone().into_bytes())).await;
+            assert_eq!((status, body.as_str()), (StatusCode::FORBIDDEN, MISMATCH), "{method} content-type {ct:?}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -453,12 +482,36 @@ async fn body_just_under_the_limit_passes() {
 }
 
 #[tokio::test]
-async fn path_requests_do_not_read_the_body_so_big_ones_are_not_413_here() {
+async fn limit_is_exactly_50_times_1024_bytes_like_body_parser() {
+    assert_eq!(MAX_GUARD_BODY_BYTES, 51_200);
+    let state = state_with(&[]);
+    let app = app(&state);
+    let with_size = |total: usize| {
+        let head = format!(r#"{{"userId":"{A}","pad":""#);
+        format!("{head}{}\"}}", "x".repeat(total - head.len() - 2))
+    };
+    let exact = with_size(MAX_GUARD_BODY_BYTES);
+    assert_eq!(exact.len(), MAX_GUARD_BODY_BYTES);
+    let (status, _, body) = send(&app, post_json("/probe", &exact, Some(TOKEN_A))).await;
+    assert_eq!((status, body.len()), (StatusCode::OK, A.len() + 1 + exact.len()));
+    let (status, _, _) = send(&app, post_json("/probe", &with_size(MAX_GUARD_BODY_BYTES + 1), Some(TOKEN_A))).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
+async fn path_requests_read_the_body_too_so_big_ones_are_413() {
+    // The body is checked beside a path userId as well, and a body the guard cannot read
+    // is not handed on unchecked.
     let state = state_with(&[]);
     let app = app(&state);
     let big = "x".repeat(MAX_GUARD_BODY_BYTES + 10);
-    let (status, _, _) = send(&app, req("POST", &format!("/probe/{A}"), Some(TOKEN_A), Some("text/plain"), big.into_bytes())).await;
-    assert_eq!(status, StatusCode::OK);
+    let (status, ct, body) = send(&app, req("POST", &format!("/probe/{A}"), Some(TOKEN_A), Some("text/plain"), big.into_bytes())).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(ct.as_deref(), Some("application/json; charset=utf-8"));
+    assert_eq!(body, r#"{"error":"Payload too large"}"#);
+    // the token is still checked first
+    let (status, _, body) = send(&app, req("POST", &format!("/probe/{A}"), None, Some("text/plain"), vec![b'x'; MAX_GUARD_BODY_BYTES + 10])).await;
+    assert_eq!((status, body.as_str()), (StatusCode::UNAUTHORIZED, MISSING));
 }
 
 // -------------------------------------------------------------- SECURITY
@@ -516,7 +569,7 @@ async fn security_json_handler_never_sees_a_foreign_body_user_id() {
         format!(r#"{{"user\u0049d":"{B}"}}"#),
         format!(r#"{{ "userId" : "{B}" }}"#),
         format!("\n\t {{\"userId\":\"{B}\"}} \n"),
-        format!(r#"{{"userId":"anon-0B7F6C1E-8A1D-4C3B-9F2E-1A2B3C4D5E6F"}}"#),
+        r#"{"userId":"anon-0B7F6C1E-8A1D-4C3B-9F2E-1A2B3C4D5E6F"}"#.to_string(),
         format!(r#"{{"userId":"{A}\u0000"}}"#),
         format!(r#"{{"userId":["{A}"]}}"#),
         format!(r#"{{"userId":"{B}","nested":{{"userId":"{A}"}}}}"#),
