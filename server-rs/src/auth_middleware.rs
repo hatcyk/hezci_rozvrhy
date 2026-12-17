@@ -222,25 +222,47 @@ pub fn is_production_env(config: &Config) -> bool {
     matches!(config.var("VERCEL"), Some("1") | Some("true")) || config.var("NODE_ENV") == Some("production")
 }
 
-/// Guard for the scheduler endpoints (`/api/cron/*`, `/api/fcm/process-changes`), for
-/// `from_fn_with_state`. Fails closed in production when `CRON_SECRET` is missing.
-pub async fn verify_cron_request(State(state): State<AppState>, request: Request, next: Next) -> Response {
+/// The check of the scheduler endpoints (`/api/cron/*`, `/api/fcm/process-changes`):
+/// `Authorization: Bearer <CRON_SECRET>`. Fails closed in production when `CRON_SECRET`
+/// is missing. `Err` is the response to send.
+pub fn check_cron_request(state: &AppState, headers: &HeaderMap) -> Result<(), Response> {
     let Some(secret) = state.config.var("CRON_SECRET").filter(|s| !s.is_empty()) else {
         if is_production_env(&state.config) {
             tracing::error!("❌ CRON_SECRET not set in production - refusing cron request");
-            return error_response(StatusCode::SERVICE_UNAVAILABLE, json!({"error": "Cron not configured"}));
+            return Err(error_response(StatusCode::SERVICE_UNAVAILABLE, json!({"error": "Cron not configured"})));
         }
         // U+26A0 U+FE0F is the emoji of the Node warning text.
         tracing::warn!("\u{26A0}\u{FE0F}  CRON_SECRET not set - cron endpoint is unprotected (dev only)");
-        return next.run(request).await;
+        return Ok(());
     };
 
-    let authorized = safe_equal(bearer_token(request.headers()).unwrap_or(""), secret);
-    if authorized {
-        return next.run(request).await;
+    if safe_equal(bearer_token(headers).unwrap_or(""), secret) {
+        return Ok(());
     }
     tracing::error!("❌ Unauthorized cron request attempt");
-    error_response(StatusCode::UNAUTHORIZED, json!({"error": "Unauthorized"}))
+    Err(error_response(StatusCode::UNAUTHORIZED, json!({"error": "Unauthorized"})))
+}
+
+/// `check_cron_request` as a guard for `from_fn_with_state`.
+pub async fn verify_cron_request(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    match check_cron_request(&state, request.headers()) {
+        Ok(()) => next.run(request).await,
+        Err(response) => response,
+    }
+}
+
+/// `check_cron_request` as an extractor: a handler that takes `CronAuth` only runs for
+/// the scheduler. Route modules use it because `router()` has no state value to build
+/// the `from_fn_with_state` layer with.
+#[derive(Debug, Clone, Copy)]
+pub struct CronAuth;
+
+impl FromRequestParts<AppState> for CronAuth {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        check_cron_request(state, &parts.headers).map(|()| CronAuth)
+    }
 }
 
 #[cfg(test)]
@@ -263,7 +285,7 @@ mod tests {
     }
 
     fn test_state(vars: &[(&str, &str)]) -> TestState {
-        TestState::new(config(vars), chrono::Utc::now())
+        TestState::new(config(vars), chrono::chrono::Utc::now())
     }
 
     async fn whoami(user: AuthUser) -> Response {
@@ -508,5 +530,31 @@ mod tests {
         let (status, _, body) = send(app, get_req("/cron", Some("Bearer s3cret"))).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body, "ok");
+    }
+
+    #[tokio::test]
+    async fn cron_auth_extractor_applies_the_same_check_as_the_guard() {
+        async fn job(_: CronAuth) -> &'static str {
+            "ran"
+        }
+        let state = TestState::new(config(&[("CRON_SECRET", "tajemstvi-planovace")]), chrono::Utc::now());
+        let app = Router::new().route("/job", post(job)).with_state(state.state.clone());
+        for (header, expected) in [
+            (Some("Bearer tajemstvi-planovace"), StatusCode::OK),
+            (Some("Bearer spatne"), StatusCode::UNAUTHORIZED),
+            (None, StatusCode::UNAUTHORIZED),
+        ] {
+            let mut request = HttpRequest::builder().method("POST").uri("/job");
+            if let Some(value) = header {
+                request = request.header("authorization", value);
+            }
+            let response = app.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(response.status(), expected, "{header:?}");
+        }
+        // Production without a secret: closed.
+        let state = TestState::new(config(&[("NODE_ENV", "production")]), chrono::Utc::now());
+        let app = Router::new().route("/job", post(job)).with_state(state.state.clone());
+        let request = HttpRequest::builder().method("POST").uri("/job").body(Body::empty()).unwrap();
+        assert_eq!(app.oneshot(request).await.unwrap().status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 }
