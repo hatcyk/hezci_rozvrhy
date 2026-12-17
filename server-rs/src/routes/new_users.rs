@@ -65,8 +65,8 @@ fn js_number(text: Option<&str>) -> Option<f64> {
 pub fn admit_new_user(state: &AppState, headers: &HeaderMap, socket_ip: Option<&str>) -> Result<(), Response> {
     let key = rate_limit_key(&client_ip(headers, socket_ip, &state.config));
     let now_ms = state.clock.now().timestamp_millis();
-    let status = state.new_users.status(&key, now_ms);
-    if status.locked {
+    // check and count in one step: parallel creations of one address cannot all pass the check
+    if let Err(status) = state.new_users.fail_unless_locked(&key, now_ms) {
         let mut res = (
             StatusCode::TOO_MANY_REQUESTS,
             Json(json!({
@@ -81,7 +81,6 @@ pub fn admit_new_user(state: &AppState, headers: &HeaderMap, socket_ip: Option<&
         }
         return Err(res);
     }
-    state.new_users.fail(&key, now_ms); // one more new user of this address
     Ok(())
 }
 

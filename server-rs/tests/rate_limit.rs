@@ -140,10 +140,11 @@ fn limiter_simulations_match_the_js_class_call_by_call() {
 }
 
 #[test]
-fn flooding_with_fresh_keys_evicts_a_locked_key_exactly_like_js() {
+fn flooding_with_fresh_keys_does_not_evict_a_locked_key() {
     // JS `prune()` drops expired entries first, then the OLDEST entries, whether they are locked or
     // not. So an attacker with more than `maxEntries` distinct keys (an IPv6 /48 has 65536 /64s)
-    // clears the lock of any key. Rust must do the same, no better and no worse.
+    // clears the lock of any key (the fixture records that). The port evicts the oldest UNLOCKED
+    // entry first (PORTING.md, known differences): the lock survives the flood.
     let fixture = parse(LIMITER_FIXTURE);
     for f in fixture["floods"].as_array().expect("floods") {
         let max_entries = f["maxEntries"].as_u64().expect("n") as usize;
@@ -156,7 +157,8 @@ fn flooding_with_fresh_keys_evicts_a_locked_key_exactly_like_js() {
         for i in 0..max_entries + 5 {
             l.fail(&format!("fresh{i}"), t);
         }
-        assert_eq!(l.status("victim", t).locked, f["lockedAfter"].as_bool().expect("flag"), "maxEntries {max_entries}");
+        assert!(!f["lockedAfter"].as_bool().expect("flag"), "Node loses the lock (maxEntries {max_entries})");
+        assert!(l.status("victim", t).locked, "maxEntries {max_entries}");
     }
     for f in fixture["floods2"].as_array().expect("floods2") {
         let max_entries = f["maxEntries"].as_u64().expect("n") as usize;
@@ -171,7 +173,47 @@ fn flooding_with_fresh_keys_evicts_a_locked_key_exactly_like_js() {
         for i in 0..max_entries {
             l.fail(&format!("fresh{i}"), t);
         }
-        assert_eq!(l.status("victim", t).locked, f["lockedAfter"].as_bool().expect("flag"), "maxEntries {max_entries}");
+        assert!(l.status("victim", t).locked, "maxEntries {max_entries} (Node: {})", f["lockedAfter"]);
+        // the table stays bounded: the unlocked entries made room
+        assert!(l.fail("one-more", t).failures == 1);
+    }
+}
+
+#[test]
+fn a_table_full_of_locked_keys_evicts_the_oldest_lock() {
+    let l = limiter(1, 60_000, 60_000, 3);
+    let t = 1_800_000_000_000;
+    for key in ["a", "b", "c"] {
+        assert!(l.fail(key, t).locked_now);
+    }
+    // only locked entries: the oldest ("a") goes, the others stay
+    l.fail("d", t);
+    assert!(!l.status("a", t).locked);
+    for key in ["b", "c", "d"] {
+        assert!(l.status(key, t).locked, "{key}");
+    }
+}
+
+#[test]
+fn parallel_attempts_of_one_key_are_counted_once_each() {
+    // `fail_unless_locked` checks and counts under one lock: with max 5, exactly 5 of many parallel
+    // attempts get through and the others see the lock.
+    for _ in 0..500 {
+        let l = limiter(5, 60_000, 60_000, 100);
+        let barrier = std::sync::Barrier::new(12);
+        let passed = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..12 {
+                scope.spawn(|| {
+                    barrier.wait();
+                    if l.fail_unless_locked("k", 1_800_000_000_000).is_ok() {
+                        passed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    }
+                });
+            }
+        });
+        assert_eq!(passed.load(std::sync::atomic::Ordering::SeqCst), 5);
+        assert!(l.reset_unless_locked("k", 1_800_000_000_000).is_err(), "a success does not lift the lock");
     }
 }
 

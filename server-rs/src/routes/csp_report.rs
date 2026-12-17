@@ -356,6 +356,25 @@ mod tests {
         assert!(limiter.admit(61_001), "next window admits again");
     }
 
+    #[test]
+    fn parallel_reports_never_log_more_than_the_cap() {
+        // check and count are one step under the lock: of 200 parallel reports exactly 60 are logged
+        let limiter = ReportLimiter::default();
+        let admitted = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    for _ in 0..25 {
+                        if limiter.admit(1_000) {
+                            admitted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        }
+                    }
+                });
+            }
+        });
+        assert_eq!(admitted.load(std::sync::atomic::Ordering::SeqCst), MAX_REPORTS_PER_MINUTE);
+    }
+
     #[tokio::test]
     async fn router_answers_204_for_csp_and_reporting_api_types() {
         let t = test_state();

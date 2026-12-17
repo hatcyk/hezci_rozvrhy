@@ -117,14 +117,15 @@ impl FromRequestParts<AppState> for AdminAuth {
         let ip = client_ip(&parts.headers, socket.as_deref(), config);
         let key = rate_limit_key(&ip);
         let now = state.clock.now().timestamp_millis();
-        let status = limiter.status(&key, now);
-        if status.locked {
-            return Err(locked_response(status.retry_after_sec));
-        }
 
-        // 3. The secret from the Authorization header only, compared in constant time.
+        // 3. The secret from the Authorization header only, compared in constant time. A locked
+        // address is refused whatever it sends. The lock check and the count (or the reset) are
+        // one step of the limiter: parallel guesses cannot all pass the check before one counts.
         if !safe_equal(bearer_token_js(&parts.headers).as_deref().unwrap_or(""), secret) {
-            let failure = limiter.fail(&key, now);
+            let failure = match limiter.fail_unless_locked(&key, now) {
+                Ok(failure) => failure,
+                Err(status) => return Err(locked_response(status.retry_after_sec)),
+            };
             // One record per burst (first failure, lock-out), not one per guess.
             if failure.first || failure.locked_now {
                 let action = if failure.locked_now { "auth_locked" } else { "auth_failed" };
@@ -138,7 +139,9 @@ impl FromRequestParts<AppState> for AdminAuth {
             return Err(error_response(StatusCode::UNAUTHORIZED, json!({"error": MSG_INVALID})));
         }
 
-        limiter.reset(&key);
+        if let Err(status) = limiter.reset_unless_locked(&key, now) {
+            return Err(locked_response(status.retry_after_sec));
+        }
         Ok(AdminAuth { ip })
     }
 }
@@ -566,6 +569,32 @@ mod tests {
             assert_eq!(get(&app, "/health", Some("Bearer wrong")).await.status, StatusCode::UNAUTHORIZED);
         }
         assert_eq!(get(&app, "/health", Some("Bearer wrong")).await.status, StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn parallel_guesses_get_no_more_tries_than_the_limit() {
+        // max 3: of 16 parallel wrong guesses exactly 3 are compared (401), the others see the lock
+        for _ in 0..30 {
+            let t = setup(&[("ADMIN_SECRET", SECRET)]);
+            let app = build_app(&t, small_limiter());
+            let tasks: Vec<_> = (0..16)
+                .map(|_| {
+                    let app = app.clone();
+                    tokio::spawn(async move { get(&app, "/health", Some("Bearer wrong")).await.status })
+                })
+                .collect();
+            let mut unauthorized = 0;
+            for task in tasks {
+                match task.await.expect("task") {
+                    StatusCode::UNAUTHORIZED => unauthorized += 1,
+                    StatusCode::TOO_MANY_REQUESTS => {}
+                    other => panic!("{other}"),
+                }
+            }
+            assert_eq!(unauthorized, 2, "the third guess locks and answers 429 itself");
+            // the right secret does not lift the lock
+            assert_eq!(get(&app, "/health", Some(&format!("Bearer {SECRET}"))).await.status, StatusCode::TOO_MANY_REQUESTS);
+        }
     }
 
     #[tokio::test]

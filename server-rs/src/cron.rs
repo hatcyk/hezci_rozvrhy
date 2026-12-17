@@ -1351,6 +1351,26 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn parallel_manual_prefetches_take_the_flag_once() {
+        let _lock = TEST_LOCK.lock().await;
+        let barrier = std::sync::Barrier::new(16);
+        let guards: Vec<Option<RunningGuard>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..16)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        RunningGuard::acquire()
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().expect("thread")).collect()
+        });
+        assert_eq!(guards.iter().filter(|g| g.is_some()).count(), 1);
+        drop(guards);
+        assert!(!is_prefetch_running());
+    }
+
+    #[tokio::test]
     async fn manual_prefetch_records_each_status_and_sends_pending_changes_only_on_ok_or_partial() {
         let _lock = TEST_LOCK.lock().await;
         let ts = test_state("2026-11-09T06:00:00Z");

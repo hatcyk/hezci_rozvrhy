@@ -85,8 +85,8 @@ fn fail(message: &str) -> Response {
 /// the window. The key is the uid (as the JS keys by `req.uid`), so one network never shares it.
 fn limit_writes(writes: &AttemptLimiter, state: &AppState, uid: &str) -> Result<(), Response> {
     let now_ms = state.clock.now().timestamp_millis();
-    let status = writes.status(uid, now_ms);
-    if status.locked {
+    // check and count in one step: parallel writes of one user cannot all pass the check
+    if let Err(status) = writes.fail_unless_locked(uid, now_ms) {
         let mut response = json_reply(
             StatusCode::TOO_MANY_REQUESTS,
             json!({
@@ -99,7 +99,6 @@ fn limit_writes(writes: &AttemptLimiter, state: &AppState, uid: &str) -> Result<
         }
         return Err(response);
     }
-    writes.fail(uid, now_ms); // counts one write
     Ok(())
 }
 
@@ -1821,4 +1820,26 @@ mod tests {
     // Not ported from test/routes.test.js:
     // - "subscribe: když dotaz na ostatní držitele tokenu selže ...": MemoryStore cannot fail a
     //   query (tests/api_users.rs covers it with a store that fails the lookup).
+
+    #[test]
+    fn parallel_writes_of_one_user_are_counted_once_each() {
+        // the lock check and the count are one step: of 12 parallel writes with max 3, exactly 3 pass
+        for _ in 0..300 {
+            let t = TestState::new(Config::from_map(std::collections::HashMap::new()), DateTime::from_timestamp_millis(1_800_000_000_000).expect("time"));
+            let writes = AttemptLimiter::new(AttemptLimiterOptions { max: 3, window_ms: WRITE_WINDOW_MS, lock_ms: WRITE_WINDOW_MS, max_entries: 100 });
+            let barrier = std::sync::Barrier::new(12);
+            let passed = std::sync::atomic::AtomicUsize::new(0);
+            std::thread::scope(|scope| {
+                for _ in 0..12 {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        if limit_writes(&writes, &t.state, "anon-u").is_ok() {
+                            passed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        }
+                    });
+                }
+            });
+            assert_eq!(passed.load(std::sync::atomic::Ordering::SeqCst), 3);
+        }
+    }
 }

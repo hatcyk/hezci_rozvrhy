@@ -95,6 +95,10 @@ impl Table {
     fn oldest(&self) -> Option<String> {
         self.order.values().next().cloned()
     }
+
+    fn oldest_unlocked(&self, now_ms: i64) -> Option<String> {
+        self.order.values().find(|key| self.get(key).is_some_and(|e| e.locked_until <= now_ms)).cloned()
+    }
 }
 
 /// Counts failed attempts per key (an IP address, a key derived from it) and
@@ -130,7 +134,34 @@ impl AttemptLimiter {
 
     /// Records one failure of `key` at `now_ms`.
     pub fn fail(&self, key: &str, now_ms: i64) -> Failure {
+        self.fail_in(&mut self.table(), key, now_ms)
+    }
+
+    /// `status`, then `fail` when `key` is not locked, under one lock: parallel callers cannot
+    /// all pass the check before any of them is counted (Node runs both in one synchronous
+    /// piece). `Err` is the lock that refused the attempt; nothing is counted then.
+    pub fn fail_unless_locked(&self, key: &str, now_ms: i64) -> Result<Failure, LimitStatus> {
         let mut table = self.table();
+        let status = status_of(table.get(key), now_ms);
+        if status.locked {
+            return Err(status);
+        }
+        Ok(self.fail_in(&mut table, key, now_ms))
+    }
+
+    /// `status`, then `reset` when `key` is not locked, under one lock (a successful attempt
+    /// that raced a lock-out does not lift it). `Err` is the lock.
+    pub fn reset_unless_locked(&self, key: &str, now_ms: i64) -> Result<(), LimitStatus> {
+        let mut table = self.table();
+        let status = status_of(table.get(key), now_ms);
+        if status.locked {
+            return Err(status);
+        }
+        table.remove(key);
+        Ok(())
+    }
+
+    fn fail_in(&self, table: &mut Table, key: &str, now_ms: i64) -> Failure {
         let previous = table.get(key).copied();
         // A new window starts when there is none, the window is over, or a lock has expired.
         let mut entry = match previous {
@@ -146,7 +177,7 @@ impl AttemptLimiter {
         }
         table.set(key, entry);
         if table.entries.len() > self.options.max_entries {
-            self.prune_table(&mut table, now_ms);
+            self.prune_table(table, now_ms);
         }
         // Read after pruning, as the JS does: the key itself may have been evicted.
         let status = status_of(table.get(key), now_ms);
@@ -158,8 +189,10 @@ impl AttemptLimiter {
         self.table().remove(key);
     }
 
-    /// Drops the entries that are neither locked nor in their window, then the oldest
-    /// ones while there are still more than `max_entries`.
+    /// Drops the entries that are neither locked nor in their window, then, while there are
+    /// still more than `max_entries`, the oldest unlocked one (the oldest of all only when
+    /// every entry is locked). Node evicts the oldest entry whatever it is, so a flood of
+    /// single failures from many addresses lifted the lock of an attacker; here it does not.
     pub fn prune(&self, now_ms: i64) {
         self.prune_table(&mut self.table(), now_ms);
     }
@@ -174,9 +207,10 @@ impl AttemptLimiter {
         for key in expired {
             table.remove(&key);
         }
-        // Still too many (attack from many addresses): drop the oldest.
+        // Still too many (attack from many addresses): drop the oldest unlocked entry, so
+        // that flooding the table does not lift a lock.
         while table.entries.len() > self.options.max_entries {
-            match table.oldest() {
+            match table.oldest_unlocked(now_ms).or_else(|| table.oldest()) {
                 Some(key) => table.remove(&key),
                 None => break,
             }
