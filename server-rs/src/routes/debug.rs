@@ -43,7 +43,7 @@ use tracing::{error, info};
 
 use crate::auth_middleware::{error_response, is_production_env};
 use crate::bakalari_parser::js_number_to_string;
-use crate::error::{AppError, AppResult};
+use crate::error::AppResult;
 use crate::fcm::{Notification, SendResult, process_pending_changes, send_notification_to_tokens};
 use crate::js_compat::{is_js_whitespace, js_length, js_trim};
 use crate::lesson_reminder::{LESSON_TIMES, send_lesson_reminders_with_options};
@@ -732,32 +732,11 @@ async fn run_test_lesson_reminder(state: &AppState, body: &Value) -> AppResult<R
         }
         None => state.clone(),
     };
-    let result = send_reminders_on_own_thread(run_state, dry_run).await?;
+    let result = send_lesson_reminders_with_options(&run_state, dry_run).await?;
     Ok(error_response(
         StatusCode::OK,
         json!({ "success": true, "mockTime": mock_at.map(iso), "result": result }),
     ))
-}
-
-/// `send_lesson_reminders_with_options` on a thread of its own, with a current-thread runtime.
-/// The handler cannot await it directly: its future is not provably `Send` (rustc cannot
-/// check the closure of `lesson_reminder::map_with_concurrency` for every lifetime), and axum
-/// needs `Send`. The future is created and polled on that thread only, so no `Send` is needed.
-async fn send_reminders_on_own_thread(state: AppState, dry_run: bool) -> AppResult<Value> {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    std::thread::Builder::new()
-        .name("debug-lesson-reminders".to_string())
-        .spawn(move || {
-            let outcome = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-                Ok(runtime) => runtime.block_on(send_lesson_reminders_with_options(&state, dry_run)),
-                Err(e) => Err(AppError::Other(anyhow::Error::from(e))),
-            };
-            // The receiver is gone only when the request was dropped meanwhile.
-            let _ = tx.send(outcome);
-        })
-        .map_err(|e| AppError::Other(anyhow::Error::from(e)))?;
-    rx.await
-        .unwrap_or_else(|_| Err(AppError::Other(anyhow::anyhow!("lesson reminder thread stopped"))))
 }
 
 fn instant_or_invalid(at: Option<DateTime<Utc>>) -> MockTime {

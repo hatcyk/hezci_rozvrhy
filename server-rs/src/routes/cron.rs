@@ -73,21 +73,16 @@ pub enum Budget<T> {
     Pending,
 }
 
-/// Runs the job (`make_job()`) in the background and waits at most `budget` for it
+/// Runs the job (`make_job()`) in its own task and waits at most `budget` for it
 /// (`withBudget` of routes/cron.js). Giving up does not cancel the job: dropping the join
 /// handle only detaches it. `Err` only when the job panicked or was cancelled.
-///
-/// The job is driven by `Handle::block_on` on a blocking thread, not by `tokio::spawn`: the
-/// reminder future does not pass the `Send` check of `tokio::spawn` (a higher-ranked closure
-/// in `lesson_reminder::map_with_concurrency`), and `block_on` does not need `Send`.
 pub async fn run_with_budget<T, F, Fut>(make_job: F, budget: Duration) -> Result<Budget<T>, JoinError>
 where
     F: FnOnce() -> Fut + Send + 'static,
-    Fut: Future<Output = T>,
+    Fut: Future<Output = T> + Send + 'static,
     T: Send + 'static,
 {
-    let runtime = tokio::runtime::Handle::current();
-    let mut task = tokio::task::spawn_blocking(move || runtime.block_on(make_job()));
+    let mut task = tokio::spawn(async move { make_job().await });
     match tokio::time::timeout(budget, &mut task).await {
         Ok(joined) => joined.map(Budget::Finished),
         Err(_elapsed) => Ok(Budget::Pending),
