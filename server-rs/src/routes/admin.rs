@@ -24,7 +24,7 @@ use crate::auth_middleware::{bearer_token_js, error_response, is_production_env,
 use crate::error::{AppError, AppResult, app_error_message};
 use crate::rate_limit::socket_ip;
 pub use crate::rate_limit::{client_ip, rate_limit_key};
-use crate::routes::express::not_found;
+use crate::routes::express::{express_json, not_found};
 use crate::state::AppState;
 use axum::Router;
 use axum::extract::{Extension, FromRequestParts, OriginalUri, RawQuery, Request, State};
@@ -77,6 +77,9 @@ fn router_with_limiter(limiter: Arc<AttemptLimiter>) -> Router<AppState> {
         .fallback(unmatched)
         .layer(Extension(limiter))
         .layer(middleware::from_fn(admin_headers))
+        // the app-wide body parser runs before the router (a no-op inside the app): a malformed
+        // body is Express' 400 page, without the checks, the admin headers or an audit record
+        .layer(middleware::from_fn(express_json))
 }
 
 /// The client of an admin request that passed the checks.
@@ -569,6 +572,30 @@ mod tests {
             assert_eq!(get(&app, "/health", Some("Bearer wrong")).await.status, StatusCode::UNAUTHORIZED);
         }
         assert_eq!(get(&app, "/health", Some("Bearer wrong")).await.status, StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[tokio::test]
+    async fn bodies_that_do_not_parse_are_refused_before_the_checks() {
+        let t = setup(&[("ADMIN_SECRET", SECRET), ("GITHUB_DISPATCH_TOKEN", "ghp_x"), ("GITHUB_REPO", "a/b")]);
+        let app = build_app(&t, small_limiter());
+        let right = format!("Bearer {SECRET}");
+        let big = format!("{{\"a\":\"{}\"}}", "x".repeat(60 * 1024));
+        for (auth, body, status) in [
+            (right.as_str(), "{", StatusCode::BAD_REQUEST),
+            ("Bearer wrong", "{", StatusCode::BAD_REQUEST),
+            (right.as_str(), big.as_str(), StatusCode::PAYLOAD_TOO_LARGE),
+            ("Bearer wrong", big.as_str(), StatusCode::PAYLOAD_TOO_LARGE),
+        ] {
+            let headers = [("authorization", auth), ("content-type", "application/json")];
+            let reply = send(&app, "POST", "/prefetch/dispatch", &headers, body).await;
+            assert_eq!(reply.status, status, "{auth}");
+            assert!(reply.text().contains("<!DOCTYPE html>"), "{}", reply.text());
+            assert_eq!(reply.header("cache-control"), None, "Express sends the page before the admin router");
+        }
+        assert!(audit_records(&t).await.is_empty(), "nothing audited, nothing counted");
+        assert!(t.http.requests.lock().unwrap().is_empty(), "no dispatch");
+        // and no guess was counted: three wrong secrets are still three 401/429 answers as usual
+        assert_eq!(get(&app, "/health", Some("Bearer wrong")).await.status, StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
