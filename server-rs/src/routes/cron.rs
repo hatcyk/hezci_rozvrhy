@@ -358,8 +358,8 @@ mod tests {
 
     const SECRET: &str = "tajemstvi-planovace";
 
-    /// The process-wide prefetch flag is shared by the tests that start a prefetch.
-    static TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    /// The process-wide prefetch flag is shared with the tests of `crate::cron`: one lock.
+    use crate::cron::tests::TEST_LOCK;
 
     fn now() -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 12, 17, 10, 0, 0).unwrap()

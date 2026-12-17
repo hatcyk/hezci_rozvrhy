@@ -145,8 +145,8 @@ fn parse_instant(value: &Value) -> Option<DateTime<Utc>> {
     store::as_ts(value).or_else(|| {
         value
             .as_str()
-            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-            .map(|d| d.with_timezone(&Utc))
+            .and_then(crate::js_date::parse)
+            .and_then(DateTime::from_timestamp_millis)
     })
 }
 
@@ -763,7 +763,7 @@ pub async fn trigger_manual_prefetch(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::config::Config;
     use crate::state::TestState;
@@ -772,8 +772,9 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::Arc;
 
-    /// Tests that touch the process-wide prefetch flag (or read it) run one at a time.
-    static TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    /// Tests that touch the process-wide prefetch flag (or read it) run one at a time, also
+    /// against those of `routes::cron`.
+    pub(crate) static TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     fn at(text: &str) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339(text)
