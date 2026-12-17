@@ -193,6 +193,40 @@ async fn concurrent_callers_share_one_request() {
     assert_eq!(http.count(), 1, "one token request for all concurrent callers");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn slow_request_for_one_scope_does_not_block_cached_tokens() {
+    let (http, _clock, auth) = setup();
+    let auth = Arc::new(auth);
+    auth.access_token(&[SCOPE_A]).await.expect("primed");
+    http.set_delay(Duration::from_secs(3));
+    let slow = {
+        let auth = auth.clone();
+        tokio::spawn(async move { auth.access_token(&[SCOPE_B]).await })
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let cached = tokio::time::timeout(Duration::from_secs(1), auth.access_token(&[SCOPE_A])).await;
+    assert!(cached.is_ok(), "a cached token waited behind another scope's token request");
+    assert_eq!(cached.unwrap().expect("token"), "token-1");
+    slow.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_callers_share_a_failed_request() {
+    let (http, _clock, auth) = setup();
+    http.set_body(500, &[], "oops");
+    http.set_delay(Duration::from_millis(300));
+    let auth = Arc::new(auth);
+    let mut handles = Vec::new();
+    for _ in 0..10 {
+        let auth = auth.clone();
+        handles.push(tokio::spawn(async move { auth.access_token(&[SCOPE_A]).await }));
+    }
+    for h in handles {
+        assert!(matches!(h.await.unwrap(), Err(AppError::Upstream(_))));
+    }
+    assert_eq!(http.count(), 1, "waiters use the outcome of the request they waited for");
+}
+
 #[tokio::test]
 async fn failed_request_is_not_cached() {
     let (http, _clock, auth) = setup();

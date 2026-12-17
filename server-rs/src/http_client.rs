@@ -10,6 +10,10 @@
 //!   Callers that need axios' default (follow up to 5 redirects) must follow `location`
 //!   themselves.
 //! - A non-2xx status is a normal `HttpResponse`, never an error.
+//! - The body is read up to `MAX_BODY_BYTES` (after gzip decoding); a bigger body is an
+//!   `Upstream` error, so a broken or hostile server (or a gzip bomb) cannot exhaust memory.
+//! - Error texts name the method and host only: paths, query strings and user info may
+//!   carry secrets.
 
 use crate::error::{AppError, AppResult};
 use crate::ports::{HttpFetch, HttpRequest, HttpResponse};
@@ -24,11 +28,14 @@ use std::time::Duration;
 
 /// Timeout of a request that has no `timeout_ms`.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+/// Largest accepted response body, in bytes after decoding.
+pub const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 
 /// Outgoing HTTP over reqwest. Cheap to clone (the inner client is shared).
 #[derive(Clone)]
 pub struct ReqwestHttp {
     client: reqwest::Client,
+    max_body_bytes: usize,
 }
 
 impl ReqwestHttp {
@@ -39,7 +46,13 @@ impl ReqwestHttp {
             .timeout(DEFAULT_TIMEOUT)
             .build()
             .map_err(|e| AppError::Config(format!("HTTP client: {}", e.without_url())))?;
-        Ok(Self { client })
+        Ok(Self { client, max_body_bytes: MAX_BODY_BYTES })
+    }
+
+    /// Another body size limit (tests use a small one).
+    pub fn with_max_body_bytes(mut self, limit: usize) -> Self {
+        self.max_body_bytes = limit;
+        self
     }
 }
 
@@ -143,17 +156,30 @@ impl HttpFetch for ReqwestHttp {
             builder = builder.body(body);
         }
 
-        let response = builder
+        let mut response = builder
             .send()
             .await
             .map_err(|e| transport_error(&method, &host, timeout, e))?;
         let status = response.status().as_u16();
         let headers = collect_headers(response.headers());
         // The timeout covers the body too, so a body cut short is an Upstream error as well.
-        let body = response
-            .text()
+        let mut bytes: Vec<u8> = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
             .await
-            .map_err(|e| transport_error(&method, &host, timeout, e))?;
+            .map_err(|e| transport_error(&method, &host, timeout, e))?
+        {
+            // `bytes.len() <= max_body_bytes` holds, so the subtraction cannot underflow.
+            if chunk.len() > self.max_body_bytes - bytes.len() {
+                return Err(AppError::Upstream(format!(
+                    "response body larger than {} bytes: {method} {host}",
+                    self.max_body_bytes
+                )));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        // Same as reqwest's `text()` without its `charset` feature: lossy UTF-8.
+        let body = String::from_utf8_lossy(&bytes).into_owned();
         Ok(HttpResponse { status, headers, body })
     }
 }

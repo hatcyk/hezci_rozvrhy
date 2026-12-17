@@ -236,6 +236,33 @@ async fn invalid_requests_fail_cleanly_without_leaking() {
 }
 
 #[tokio::test]
+async fn oversized_bodies_are_upstream_errors_including_gzip_bombs() {
+    let server = MockServer::start().await;
+    let limit = 1024;
+    Mock::given(path("/fits")).respond_with(ResponseTemplate::new(200).set_body_string("a".repeat(limit))).mount(&server).await;
+    Mock::given(path("/big/secret-path")).respond_with(ResponseTemplate::new(200).set_body_string("a".repeat(limit + 1))).mount(&server).await;
+    // Small on the wire, too big once decoded.
+    let decoded = "b".repeat(4 * limit);
+    let wire = gzip_stored(decoded.as_bytes());
+    Mock::given(path("/gz"))
+        .respond_with(ResponseTemplate::new(200).insert_header("Content-Encoding", "gzip").set_body_bytes(wire))
+        .mount(&server)
+        .await;
+    let c = client().with_max_body_bytes(limit);
+    let u = |p: &str| format!("{}{p}", server.uri());
+    assert_eq!(c.send(req("GET", u("/fits"))).await.expect("exactly the limit").body.len(), limit);
+    for p in ["/big/secret-path?token=SECRETQ", "/gz"] {
+        let err = c.send(req("GET", u(p))).await.expect_err("over the limit");
+        let text = format!("{err} | {err:?}");
+        assert!(matches!(err, AppError::Upstream(_)), "{text}");
+        assert!(text.contains("larger than"), "{text}");
+        assert!(!text.contains("secret-path") && !text.contains("SECRETQ"), "{text}");
+    }
+    // The default limit is generous enough for any real page.
+    const { assert!(lepsi_rozvrh_server::http_client::MAX_BODY_BYTES >= 8 * 1024 * 1024) };
+}
+
+#[tokio::test]
 async fn usable_as_trait_object_and_concurrently() {
     let server = MockServer::start().await;
     Mock::given(path("/c")).respond_with(ResponseTemplate::new(200).set_body_string("ok").set_delay(Duration::from_millis(100))).mount(&server).await;

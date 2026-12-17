@@ -12,8 +12,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-// DUMMY KEYS: generated with `openssl genrsa 2048` only for these tests. They sign
-// nothing real and grant access to nothing.
+// TEST-ONLY KEYS, NOT SECRETS: generated with `openssl genrsa 2048` for these tests only.
+// They belong to no account (Google, Firebase or any other) and grant access to nothing.
 pub const KEY_PEM: &str = r#"-----BEGIN PRIVATE KEY-----
 MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQCkv+ntFtsohOvd
 vD+/K3l7SbVzWU8yqd/iWfsoRHmrVXj+gLhjA4kw1v2PWbfWjgx0UdD4BjpzswSy
