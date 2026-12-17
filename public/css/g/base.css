@@ -18,7 +18,10 @@
 }
 
 @layer base {
-  html { min-height: 100%; background: var(--sky-1); }
+  /* 100lvh: v aplikaci na ploše iOS zmenší viewport o stavový řádek, jakmile se stránka nedá posouvat
+     (zámek posunu pod otevřeným panelem dá <body> position: fixed). Dole pak zůstal tmavý pruh a pozadí
+     poskočilo. S dokumentem vysokým jako celá obrazovka viewport zůstává (ověřeno v iOS Simulatoru). */
+  html { min-height: 100%; min-height: 100lvh; background: var(--sky-1); }
   body {
     min-height: 100vh; min-height: 100dvh;
     color: var(--tx);
