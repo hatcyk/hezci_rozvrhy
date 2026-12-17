@@ -12,6 +12,7 @@ use crate::timezone_manager::{format_prague_time, get_prague_time, get_prague_ut
 use async_trait::async_trait;
 use chrono::{DateTime, Datelike, Duration as ChronoDuration, Timelike, Utc};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
@@ -170,7 +171,10 @@ pub struct Scheduler {
     timeout: Duration,
     /// Held while a cycle runs; `try_lock` is the running guard, `stop` waits on it.
     run_lock: Mutex<()>,
+    /// true: the running job is dropped.
     stop_tx: watch::Sender<bool>,
+    /// Set by `stop_within`: no cycle and no further job of a cycle starts.
+    draining: AtomicBool,
     timer: TimerSlot,
 }
 
@@ -183,6 +187,7 @@ impl Scheduler {
             timeout: PREFETCH_TIMEOUT,
             run_lock: Mutex::new(()),
             stop_tx: watch::channel(false).0,
+            draining: AtomicBool::new(false),
             timer: TimerSlot::new(),
         }
     }
@@ -201,16 +206,27 @@ impl Scheduler {
             return finished_task();
         };
         self.stop_tx.send_replace(false);
+        self.draining.store(false, Ordering::SeqCst);
         tokio::spawn(self.timer_loop(generation))
     }
 
     /// Cancels the timer, ends a running cycle (its job is dropped) and waits until it is gone.
     pub async fn stop(&self) {
+        self.stop_within(Duration::ZERO).await;
+    }
+
+    /// Shutdown: cancels the timer, starts no further cycle or job, gives a running job up to
+    /// `grace` to finish, then drops it (at its next await: a Firestore write is one request,
+    /// sent whole or not at all) and waits until it is gone. Node sends SIGTERM to the child,
+    /// which has no handler and dies at once, then SIGKILL; the grace only lets a job that is
+    /// about to end write its results (timetables, the run record) instead of losing them.
+    pub async fn stop_within(&self, grace: Duration) {
         self.timer.disarm();
-        self.stop_tx.send_replace(true);
-        if self.is_running() {
+        self.draining.store(true, Ordering::SeqCst);
+        if timeout(grace, self.run_lock.lock()).await.is_err() {
             info!("[plánovač] zastavuji, ukončuji běžící sběr");
         }
+        self.stop_tx.send_replace(true);
         let _finished = self.run_lock.lock().await;
     }
 
@@ -239,7 +255,7 @@ impl Scheduler {
     }
 
     fn is_stopped(&self) -> bool {
-        *self.stop_tx.borrow()
+        *self.stop_tx.borrow() || self.draining.load(Ordering::SeqCst)
     }
 
     /// Runs one job under the timeout and the stop signal; true only on success.
@@ -308,6 +324,8 @@ pub struct ReminderScheduler {
     timeout: Duration,
     run_lock: Mutex<()>,
     stop_tx: watch::Sender<bool>,
+    /// Set by `stop_within`: no further run starts.
+    draining: AtomicBool,
     timer: TimerSlot,
 }
 
@@ -319,6 +337,7 @@ impl ReminderScheduler {
             timeout: REMINDER_TIMEOUT,
             run_lock: Mutex::new(()),
             stop_tx: watch::channel(false).0,
+            draining: AtomicBool::new(false),
             timer: TimerSlot::new(),
         }
     }
@@ -337,12 +356,22 @@ impl ReminderScheduler {
             return finished_task();
         };
         self.stop_tx.send_replace(false);
+        self.draining.store(false, Ordering::SeqCst);
         tokio::spawn(self.tick_loop(generation))
     }
 
     /// Ends the tick and a running reminder run (its job is dropped) and waits until it is gone.
     pub async fn stop(&self) {
+        self.stop_within(Duration::ZERO).await;
+    }
+
+    /// Shutdown: ends the tick, starts no further run, gives a running one up to `grace` to
+    /// finish (a reminder is claimed before it is sent, so a run cut between the claim and the
+    /// send loses that reminder), then drops it and waits until it is gone.
+    pub async fn stop_within(&self, grace: Duration) {
         self.timer.disarm();
+        self.draining.store(true, Ordering::SeqCst);
+        let _ = timeout(grace, self.run_lock.lock()).await;
         self.stop_tx.send_replace(true);
         let _finished = self.run_lock.lock().await;
     }
@@ -357,6 +386,9 @@ impl ReminderScheduler {
         let Ok(_guard) = self.run_lock.try_lock() else {
             return; // previous minute still running
         };
+        if self.draining.load(Ordering::SeqCst) || *self.stop_tx.borrow() {
+            return;
+        }
         let mut stop = self.stop_tx.subscribe();
         tokio::select! {
             outcome = timeout(self.timeout, self.job.run()) => match outcome {
@@ -427,6 +459,8 @@ mod tests {
     #[derive(Default)]
     struct FakeJob {
         calls: AtomicUsize,
+        /// runs that got to their end (not dropped)
+        finished: AtomicUsize,
         fail: Option<String>,
         hang: bool,
         gate: Option<Arc<Notify>>,
@@ -441,6 +475,7 @@ mod tests {
             if self.hang {
                 std::future::pending::<()>().await;
             }
+            self.finished.fetch_add(1, Ordering::SeqCst);
             match &self.fail {
                 Some(message) => Err(message.clone()),
                 None => Ok(()),
@@ -642,6 +677,83 @@ mod tests {
         cycle.await.unwrap();
         assert!(!s.is_running());
         assert_eq!(calls(&notifications), 0, "nothing after stop");
+    }
+
+    #[tokio::test]
+    async fn shutdown_lets_a_job_finish_within_the_grace_and_starts_nothing_after_it() {
+        let gate = Arc::new(Notify::new());
+        let prefetch = Arc::new(FakeJob { gate: Some(gate.clone()), ..Default::default() });
+        let notifications = Arc::new(FakeJob::default());
+        let s = Arc::new(scheduler_with(prefetch.clone(), notifications.clone(), at("2026-12-03T16:59:00Z")));
+        let cycle = tokio::spawn({
+            let s = s.clone();
+            async move { s.run_cycle().await }
+        });
+        eventually(|| calls(&prefetch) == 1).await;
+        let stopping = tokio::spawn({
+            let s = s.clone();
+            async move { s.stop_within(Duration::from_secs(5)).await }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!stopping.is_finished(), "waits for the running job");
+        gate.notify_one();
+        tokio::time::timeout(Duration::from_secs(5), stopping).await.expect("stop ends").unwrap();
+        cycle.await.unwrap();
+        assert_eq!(prefetch.finished.load(Ordering::SeqCst), 1, "the job wrote its results");
+        assert_eq!(calls(&notifications), 0, "no further job during shutdown");
+        s.run_cycle().await;
+        assert_eq!(calls(&prefetch), 1, "no cycle after stop");
+    }
+
+    #[tokio::test]
+    async fn shutdown_drops_a_job_that_outlives_the_grace() {
+        let prefetch = Arc::new(FakeJob { hang: true, ..Default::default() });
+        let notifications = Arc::new(FakeJob::default());
+        let s = Arc::new(scheduler_with(prefetch.clone(), notifications.clone(), at("2026-12-03T16:59:00Z")));
+        let cycle = tokio::spawn({
+            let s = s.clone();
+            async move { s.run_cycle().await }
+        });
+        eventually(|| calls(&prefetch) == 1).await;
+        let started = Instant::now();
+        tokio::time::timeout(Duration::from_secs(5), s.stop_within(Duration::from_millis(100))).await.expect("stop ends");
+        assert!(started.elapsed() >= Duration::from_millis(100), "the grace was given");
+        cycle.await.unwrap();
+        assert!(!s.is_running());
+        assert_eq!(prefetch.finished.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn reminder_shutdown_waits_for_the_run_within_the_grace() {
+        let gate = Arc::new(Notify::new());
+        let job = Arc::new(FakeJob { gate: Some(gate.clone()), ..Default::default() });
+        let r = Arc::new(ReminderScheduler::new(job.clone(), ShiftedClock::new(at("2026-12-03T08:00:00Z"))));
+        let run = tokio::spawn({
+            let r = r.clone();
+            async move { r.run_once().await }
+        });
+        eventually(|| calls(&job) == 1).await;
+        let stopping = tokio::spawn({
+            let r = r.clone();
+            async move { r.stop_within(Duration::from_secs(5)).await }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        gate.notify_one();
+        tokio::time::timeout(Duration::from_secs(5), stopping).await.expect("stop ends").unwrap();
+        run.await.unwrap();
+        assert_eq!(job.finished.load(Ordering::SeqCst), 1);
+        r.run_once().await;
+        assert_eq!(calls(&job), 1, "no run after stop");
+        // and a hung run is dropped after the grace
+        let hung = Arc::new(FakeJob { hang: true, ..Default::default() });
+        let r = Arc::new(ReminderScheduler::new(hung.clone(), ShiftedClock::new(at("2026-12-03T08:00:00Z"))));
+        let run = tokio::spawn({
+            let r = r.clone();
+            async move { r.run_once().await }
+        });
+        eventually(|| calls(&hung) == 1).await;
+        tokio::time::timeout(Duration::from_secs(5), r.stop_within(Duration::from_millis(50))).await.expect("stop ends");
+        run.await.unwrap();
     }
 
     #[tokio::test]

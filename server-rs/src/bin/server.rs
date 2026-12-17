@@ -4,14 +4,17 @@
 //! Start-up: `.env` and logging (`bootstrap::init`), the state from the environment,
 //! the router, the TCP listener (`listen_host` and `PORT`), the start lines, then the
 //! schedulers, then `axum::serve` until Ctrl-C or SIGTERM. On shutdown the listener
-//! stops accepting, both schedulers are stopped and the process exits with 0.
+//! stops accepting and, at the same time, the schedulers start nothing new; open requests
+//! and a running job get `SHUTDOWN_GRACE` to finish, then they are dropped and the process
+//! exits with 0 (see `serve_until_shutdown`).
 //!
 //! Node runs the scheduler's scripts as child processes (with `RUN_TRIGGER=cron`); here
 //! the same work runs in-process behind the `Job` trait, one `Job` per script.
 
-use std::future::Future;
+use std::future::{Future, IntoFuture};
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use lepsi_rozvrh_server::bootstrap;
@@ -26,6 +29,7 @@ use lepsi_rozvrh_server::scheduler::{
 use lepsi_rozvrh_server::state::AppState;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 use tracing::{error, info, warn};
 
 /// Trigger the scheduler gives its children (`RUN_TRIGGER: 'cron'` in index.js / scheduler.js).
@@ -150,19 +154,84 @@ fn start_schedulers(scheduler: &Option<Arc<Scheduler>>, reminders: &Option<Arc<R
     }
 }
 
-/// Stops both schedulers; a running job is ended and waited for, as Node waits for its child.
-async fn stop_schedulers(scheduler: &Option<Arc<Scheduler>>, reminders: &Option<Arc<ReminderScheduler>>) {
+/// What open requests and a running scheduler job get after Ctrl-C / SIGTERM before they are
+/// dropped: well under the 10 s `docker stop` waits before SIGKILL (systemd waits 90 s).
+///
+/// Node sends its child SIGTERM, which the scripts do not handle: the child dies at once, so
+/// a run is cut wherever it is. Here the job is dropped at its next await instead, which never
+/// leaves half a document: a Firestore write is one request and a change document goes in one
+/// batch with its snapshot (prefetch). What a cut run loses is the same as in Node: the run
+/// record (written at the end), the timetables not reached yet (the next run fetches them),
+/// a reminder already claimed but not sent, a change already pushed but not marked (pushed
+/// again by the next run). The grace lets a job that is about to end avoid that.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+
+/// Stops both schedulers at the same time: nothing new starts, a running job gets `grace` to
+/// finish, then it is dropped and waited for.
+async fn stop_schedulers(scheduler: &Option<Arc<Scheduler>>, reminders: &Option<Arc<ReminderScheduler>>, grace: Duration) {
     let stop_scheduler = async {
         if let Some(scheduler) = scheduler {
-            scheduler.stop().await;
+            scheduler.stop_within(grace).await;
         }
     };
     let stop_reminders = async {
         if let Some(reminders) = reminders {
-            reminders.stop().await;
+            reminders.stop_within(grace).await;
         }
     };
     tokio::join!(stop_scheduler, stop_reminders);
+}
+
+/// Serves `app` until `trigger` (or Ctrl-C / SIGTERM) and shuts down. From the signal on, the
+/// listener accepts nothing and the schedulers start nothing new (the HTTP drain does not hold
+/// them back: a slow client could otherwise let the next prefetch start after SIGTERM); open
+/// requests and a running job both get `grace`, then they are dropped. Work an HTTP request
+/// started in the background (a manual prefetch through /api/cron, /api/fcm/process-changes)
+/// ends with the process, as with Node's `process.exit`.
+async fn serve_until_shutdown(
+    listener: TcpListener,
+    app: axum::Router,
+    scheduler: &Option<Arc<Scheduler>>,
+    reminders: &Option<Arc<ReminderScheduler>>,
+    trigger: impl Future<Output = ()> + Send + 'static,
+    grace: Duration,
+) -> std::io::Result<()> {
+    let (signalled, mut on_signal) = watch::channel(false);
+    let served = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+        .with_graceful_shutdown(async move {
+            shutdown_signal(trigger).await;
+            signalled.send_replace(true);
+        })
+        .into_future();
+    tokio::pin!(served);
+    // The sender lives in the server's shutdown future: dropped unsent only when the server
+    // has ended, and then the first branch has its result.
+    let signal = async move {
+        if on_signal.wait_for(|signalled| *signalled).await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::select! {
+        biased;
+        result = &mut served => {
+            // the server failed on its own: no signal, stop the schedulers all the same
+            stop_schedulers(scheduler, reminders, grace).await;
+            result
+        }
+        () = signal => {
+            let drain = async {
+                match tokio::time::timeout(grace, &mut served).await {
+                    Ok(result) => result,
+                    Err(_) => {
+                        warn!("open requests did not finish within {} s, closing them", grace.as_secs());
+                        Ok(())
+                    }
+                }
+            };
+            let (result, ()) = tokio::join!(drain, stop_schedulers(scheduler, reminders, grace));
+            result
+        }
+    }
 }
 
 /// Resolves on Ctrl-C, on SIGTERM, or when `trigger` resolves (production passes a
@@ -256,11 +325,15 @@ async fn run() -> i32 {
     let (scheduler, reminders) = build_schedulers(&state);
     start_schedulers(&scheduler, &reminders);
 
-    let served = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
-        .with_graceful_shutdown(shutdown_signal(std::future::pending::<()>()))
-        .await;
-
-    stop_schedulers(&scheduler, &reminders).await;
+    let served = serve_until_shutdown(
+        listener,
+        app,
+        &scheduler,
+        &reminders,
+        std::future::pending::<()>(),
+        SHUTDOWN_GRACE,
+    )
+    .await;
     match served {
         Ok(()) => 0,
         Err(e) => {
@@ -277,7 +350,9 @@ mod tests {
     use lepsi_rozvrh_server::config::Config;
     use lepsi_rozvrh_server::state::TestState;
     use std::collections::HashMap;
-    use std::time::Duration;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::sync::Notify;
 
     fn at(text: &str) -> DateTime<Utc> {
         text.parse().expect("valid RFC 3339 instant")
@@ -405,7 +480,7 @@ mod tests {
     #[tokio::test]
     async fn stopping_without_schedulers_returns_at_once() {
         let (scheduler, reminders) = (None, None);
-        tokio::time::timeout(Duration::from_secs(5), stop_schedulers(&scheduler, &reminders))
+        tokio::time::timeout(Duration::from_secs(5), stop_schedulers(&scheduler, &reminders, SHUTDOWN_GRACE))
             .await
             .expect("nothing to wait for");
     }
@@ -415,10 +490,123 @@ mod tests {
         let ts = state_with(&[("RUN_SCHEDULER", "1")], SCHOOL_DAY);
         let (scheduler, reminders) = build_schedulers(&ts.state);
         start_schedulers(&scheduler, &reminders);
-        tokio::time::timeout(Duration::from_secs(5), stop_schedulers(&scheduler, &reminders))
+        tokio::time::timeout(Duration::from_secs(5), stop_schedulers(&scheduler, &reminders, SHUTDOWN_GRACE))
             .await
             .expect("stop must not wait for the next slot");
         assert!(scheduler.as_ref().is_some_and(|s| !s.is_running()));
         assert!(reminders.as_ref().is_some_and(|r| !r.is_running()));
+    }
+
+    /// A job that waits for `gate` (or forever without one) and counts its ends.
+    #[derive(Default)]
+    struct GatedJob {
+        started: AtomicUsize,
+        finished: AtomicUsize,
+        gate: Option<Arc<Notify>>,
+    }
+    #[async_trait]
+    impl Job for GatedJob {
+        async fn run(&self) -> Result<(), String> {
+            self.started.fetch_add(1, Ordering::SeqCst);
+            match &self.gate {
+                Some(gate) => gate.notified().await,
+                None => std::future::pending::<()>().await,
+            }
+            self.finished.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    async fn eventually(mut condition: impl FnMut() -> bool) {
+        for _ in 0..500 {
+            if condition() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("condition not reached");
+    }
+
+    struct Running {
+        scheduler: Option<Arc<Scheduler>>,
+        prefetch: Arc<GatedJob>,
+        fire: tokio::sync::oneshot::Sender<()>,
+        server: tokio::task::JoinHandle<std::io::Result<()>>,
+        addr: SocketAddr,
+    }
+
+    /// A server on a loopback port with a scheduler whose prefetch is running (`gate`).
+    async fn running_server(gate: Option<Arc<Notify>>, grace: Duration) -> Running {
+        let ts = state_with(&[("RUN_SCHEDULER", "1")], SCHOOL_DAY);
+        let prefetch = Arc::new(GatedJob { gate, ..Default::default() });
+        let scheduler = Some(Arc::new(Scheduler::new(prefetch.clone(), Arc::new(GatedJob::default()), ts.state.clock.clone())));
+        tokio::spawn({
+            let s = scheduler.clone().expect("scheduler");
+            async move { s.run_cycle().await }
+        });
+        eventually(|| prefetch.started.load(Ordering::SeqCst) == 1).await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("loopback port");
+        let addr = listener.local_addr().expect("address");
+        let app = create_app(ts.state.clone(), AppOptions::from_config(&ts.state.config));
+        let (fire, trigger) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn({
+            let scheduler = scheduler.clone();
+            async move {
+                let trigger = async move {
+                    let _ = trigger.await;
+                };
+                serve_until_shutdown(listener, app, &scheduler, &None, trigger, grace).await
+            }
+        });
+        Running { scheduler, prefetch, fire, server, addr }
+    }
+
+    #[tokio::test]
+    async fn shutdown_lets_the_running_job_finish_within_the_grace() {
+        let gate = Arc::new(Notify::new());
+        let run = running_server(Some(gate.clone()), Duration::from_secs(5)).await;
+        let _ = run.fire.send(());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!run.server.is_finished(), "waits for the job");
+        assert!(run.scheduler.as_ref().is_some_and(|s| s.is_running()));
+        gate.notify_one();
+        tokio::time::timeout(Duration::from_secs(5), run.server).await.expect("ends").expect("joined").expect("served");
+        assert_eq!(run.prefetch.finished.load(Ordering::SeqCst), 1, "the job got to its end");
+    }
+
+    #[tokio::test]
+    async fn shutdown_drops_a_job_and_a_slow_request_after_the_grace() {
+        let run = running_server(None, Duration::from_millis(200)).await;
+        // a client that sends half a request and never the rest
+        let mut slow = tokio::net::TcpStream::connect(run.addr).await.expect("connect");
+        slow.write_all(b"GET /api/status HTTP/1.1\r\nHost: x\r\n").await.expect("write");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let started = std::time::Instant::now();
+        let _ = run.fire.send(());
+        tokio::time::timeout(Duration::from_secs(5), run.server).await.expect("ends after the grace").expect("joined").expect("served");
+        assert!(started.elapsed() >= Duration::from_millis(200), "the grace was given");
+        assert!(run.scheduler.as_ref().is_some_and(|s| !s.is_running()), "the job is gone");
+        assert_eq!(run.prefetch.finished.load(Ordering::SeqCst), 0);
+        let mut rest = Vec::new();
+        let _ = tokio::time::timeout(Duration::from_secs(1), slow.read_to_end(&mut rest)).await;
+    }
+
+    #[tokio::test]
+    async fn the_schedulers_stop_while_requests_still_drain() {
+        let gate = Arc::new(Notify::new());
+        let run = running_server(Some(gate.clone()), Duration::from_secs(3)).await;
+        let mut slow = tokio::net::TcpStream::connect(run.addr).await.expect("connect");
+        slow.write_all(b"GET /api/status HTTP/1.1\r\nHost: x\r\n").await.expect("write");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let _ = run.fire.send(());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        gate.notify_one();
+        let scheduler = run.scheduler.clone().expect("scheduler");
+        eventually(|| !scheduler.is_running()).await;
+        assert!(!run.server.is_finished(), "the slow request still holds the HTTP drain");
+        scheduler.run_cycle().await;
+        assert_eq!(run.prefetch.started.load(Ordering::SeqCst), 1, "no cycle starts after the signal");
+        assert_eq!(run.prefetch.finished.load(Ordering::SeqCst), 1);
+        tokio::time::timeout(Duration::from_secs(5), run.server).await.expect("ends").expect("joined").expect("served");
     }
 }
