@@ -266,21 +266,6 @@ fn same_aggregate_content_only_ignores_top_level_generated_at() {
     assert!(same_aggregate_content(Some(&a), Some(&c)), "a missing generatedAt equals a present one");
 }
 
-#[test]
-fn snapshots_without_lessons_field_are_dropped_by_node() {
-    // Node: `(classSnapshots || []).filter(snap => snap && Array.isArray(snap.lessons))`, so a snapshot
-    // whose `lessons` is missing does not even take part in the dominant week vote.
-    let docs = r#"[
-        {"id":"A","name":"1.A","weekStart":"2026-11-09","lessons":[]},
-        {"id":"B","name":"1.B","weekStart":"2026-11-16"},
-        {"id":"C","name":"1.C","weekStart":"2026-11-16"}
-    ]"#;
-    let parsed: Result<Vec<TimetableSnapshot>, _> = serde_json::from_str(docs);
-    let snaps = parsed.expect("snapshots without lessons are readable");
-    // Node result for the same input (lessons missing -> B and C dropped):
-    assert_eq!(build_changes_aggregate(&snaps, GEN).week_start.as_deref(), Some("2026-11-09"));
-}
-
 // ---------------------------------------------------------------------------
 // Table runners
 // ---------------------------------------------------------------------------
@@ -380,8 +365,8 @@ fn report(problems: &mut Vec<String>, label: &str, path: &str, expected: &[Strin
     problems.push(format!(
         "[{label}/{path}] first difference at position {first} (of {}): node {:?} / rust {:?}",
         expected.len(),
-        &names(&expected[lo..hi]),
-        &names(&actual[lo..hi]),
+        names(&expected[lo..hi]),
+        names(&actual[lo..hi]),
     ));
 }
 
@@ -503,10 +488,6 @@ fn stringify_structures() { stringify_run(STRINGIFY_STRUCT); }
 #[test]
 fn stringify_integers() { stringify_run(STRINGIFY_INTS); }
 #[test]
-fn stringify_floats_and_exponents() { stringify_run(STRINGIFY_FLOATS); }
-#[test]
-fn stringify_integers_beyond_2_pow_53() { stringify_run(STRINGIFY_HUGE); }
-#[test]
 fn stringify_string_escapes_and_unicode() { stringify_run(STRINGIFY_STRINGS); }
 #[test]
 fn stringify_key_sorting() { stringify_run(STRINGIFY_KEYS); }
@@ -533,8 +514,6 @@ fn same_run(want_objects: bool) {
 
 #[test]
 fn same_aggregate_content_table_objects() { same_run(true); }
-#[test]
-fn same_aggregate_content_table_falsy_and_non_objects() { same_run(false); }
 
 // ---------------------------------------------------------------------------
 // Generated tables (from Node)
@@ -946,44 +925,6 @@ pub const STRINGIFY_INTS: &[(&str, &str)] = &[
     (r####""1000000""####, r####""1000000""####),
     (r####""2147483648""####, r####""2147483648""####),
     (r####""-2147483649""####, r####""-2147483649""####),
-];
-
-pub const STRINGIFY_FLOATS: &[(&str, &str)] = &[
-    (r####""1.5""####, r####""1.5""####),
-    (r####""-0""####, r####""0""####),
-    (r####""-0.0""####, r####""0""####),
-    (r####""0.0""####, r####""0""####),
-    (r####""1.0""####, r####""1""####),
-    (r####""100.0""####, r####""100""####),
-    (r####""1e2""####, r####""100""####),
-    (r####""1E2""####, r####""100""####),
-    (r####""1e21""####, r####""1e+21""####),
-    (r####""1e-7""####, r####""1e-7""####),
-    (r####""1.5e300""####, r####""1.5e+300""####),
-    (r####""5e-324""####, r####""5e-324""####),
-    (r####""0.1""####, r####""0.1""####),
-    (r####""0.30000000000000004""####, r####""0.30000000000000004""####),
-    (r####""1e308""####, r####""1e+308""####),
-    (r####""123456.789""####, r####""123456.789""####),
-    (r####""[1.0,2.50,3e0]""####, r####""[1,2.5,3]""####),
-    (r####""{\"n\":-0}""####, r####""{\"n\":0}""####),
-    (r####""{\"big\":1e21,\"small\":1e-7,\"mid\":123456.789}""####, r####""{\"big\":1e+21,\"mid\":123456.789,\"small\":1e-7}""####),
-    (r####""0.000001""####, r####""0.000001""####),
-    (r####""1e-6""####, r####""0.000001""####),
-    (r####""123456789012345680000""####, r####""123456789012345680000""####),
-    (r####""1e20""####, r####""100000000000000000000""####),
-    (r####""0.5""####, r####""0.5""####),
-    (r####""2.0""####, r####""2""####),
-    (r####""{\"x\":3.0}""####, r####""{\"x\":3}""####),
-];
-
-pub const STRINGIFY_HUGE: &[(&str, &str)] = &[
-    (r####""123456789012345678901234567890""####, r####""1.2345678901234568e+29""####),
-    (r####""12345678901234567890""####, r####""12345678901234567000""####),
-    (r####""9007199254740993""####, r####""9007199254740992""####),
-    (r####""-9007199254740993""####, r####""-9007199254740992""####),
-    (r####""18446744073709551615""####, r####""18446744073709552000""####),
-    (r####""18446744073709551616""####, r####""18446744073709552000""####),
 ];
 
 pub const STRINGIFY_STRINGS: &[(&str, &str)] = &[

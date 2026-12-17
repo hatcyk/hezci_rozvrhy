@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tracing::{error, info, warn};
 
-use crate::bakalari_parser::matches_group_filters;
+use crate::bakalari_parser::{js_number_to_string, matches_group_filters};
 use crate::change_detector::{
     create_change_summary, create_detailed_change_summary, fit_fcm_data_payload, is_describable_change,
     Change, DETAILED_BODY_MAX_BYTES, FCM_SAFE_DATA_BYTES,
@@ -145,22 +145,20 @@ fn js_string(value: Option<&Value>) -> String {
         Some(Value::Bool(b)) => b.to_string(),
         Some(Value::Number(n)) => match n.as_i64() {
             Some(i) => i.to_string(),
-            None => n.as_f64().map(|f| f.to_string()).unwrap_or_default(),
+            None => n.as_f64().map(js_number_to_string).unwrap_or_default(),
         },
-        Some(other) => other.to_string(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| if item.is_null() { String::new() } else { js_string(Some(item)) })
+            .collect::<Vec<_>>()
+            .join(","),
+        Some(Value::Object(_)) => "[object Object]".to_string(),
     }
 }
 
 /// ISO 8601 with milliseconds and `Z`, like JS `Date.prototype.toISOString`.
 fn iso(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(SecondsFormat::Millis, true)
-}
-
-/// Sets `key` to `default` when it is missing or null.
-fn fill(map: &mut serde_json::Map<String, Value>, key: &str, default: Value) {
-    if map.get(key).is_none_or(Value::is_null) {
-        map.insert(key.to_string(), default);
-    }
 }
 
 /// `timetable && timetable.name` as the JS log texts print it.
@@ -176,38 +174,12 @@ fn timetable_name(timetable: &Value) -> String {
 // Changes
 // ───────────────────────────────────────────────────────────────────────────
 
-/// Parses a stored change into the `Change` type of the change detector.
-/// Fields that older (or newer) prefetch documents may lack get the empty value
-/// the text code can cope with: a missing `lesson` or `change` object, empty
-/// texts, a missing `timetable`. A change without `type`, `day` or `hour` is not
-/// a change (None).
+/// Parses a stored change into the `Change` type of the change detector, as
+/// leniently as the Node sender reads it (`Change::from_stored`): a missing or
+/// oddly typed `lesson`, `change`, `day`, `hour` or text field does not drop the
+/// change. None only for an entry that is not an object.
 pub fn parse_change(value: &Value) -> Option<Change> {
-    let mut obj = value.as_object()?.clone();
-    fill(&mut obj, "dayName", json!(""));
-    fill(&mut obj, "description", json!(""));
-    fill(&mut obj, "timestamp", json!(""));
-    fill(&mut obj, "timetable", Value::Null);
-
-    let mut lesson = match obj.get("lesson") {
-        Some(l) if l.is_object() => l.clone(),
-        _ => json!({}),
-    };
-    if let Some(fields) = lesson.as_object_mut() {
-        fill(fields, "day", json!(0));
-        fill(fields, "dayName", json!(""));
-        fill(fields, "hour", json!(0));
-        fill(fields, "subject", json!(""));
-        fill(fields, "teacher", json!(""));
-        fill(fields, "type", json!("normal"));
-        fill(fields, "changed", json!(false));
-    }
-    obj.insert("lesson".to_string(), lesson);
-
-    if let Some(fields) = obj.get_mut("change").and_then(Value::as_object_mut) {
-        fill(fields, "field", json!(""));
-        fill(fields, "type", json!(""));
-    }
-    serde_json::from_value(Value::Object(obj)).ok()
+    Change::from_stored(value)
 }
 
 fn is_describable_value(value: &Value) -> bool {
@@ -299,8 +271,9 @@ pub fn filter_changes_by_group(changes: &[Value], group_filters: &[String]) -> V
                 info!("[FILTER CHANGE] ✅ PASS (no lesson info): {change_type}");
                 return true;
             };
-            let group = lesson.get("group").and_then(Value::as_str);
-            let passes = matches_group_filters(group, group_filters);
+            // JS hands `lesson.group` to `standardizeGroupName`, which reads it with String().
+            let group = lesson.get("group").filter(|g| truthy(Some(g))).map(|g| js_string(Some(g)));
+            let passes = matches_group_filters(group.as_deref(), group_filters);
             let subject = if truthy(lesson.get("subject")) {
                 js_string(lesson.get("subject"))
             } else {
@@ -328,7 +301,7 @@ pub fn build_change_notification(timetable: &Value, changes: &[Change], clock: &
         None if truthy(schedule_type) => js_string(schedule_type),
         None => String::new(),
     };
-    let day = changes.first().map(|c| c.day.to_string()).unwrap_or_default();
+    let day = changes.first().map(Change::day_data).unwrap_or_default();
 
     let data = BTreeMap::from([
         ("type".to_string(), "timetable_change".to_string()),
@@ -610,18 +583,23 @@ pub async fn get_users_watching_timetable(
             }) else {
                 continue;
             };
-            let tokens: Vec<String> = user
-                .data
-                .get("tokens")
-                .and_then(Value::as_array)
-                .map(|list| list.iter().filter_map(|t| t.as_str().map(str::to_owned)).collect())
-                .unwrap_or_default();
+            // Node iterates whatever `tokens` is: a string would be sent to each of its
+            // characters, a null entry to `null`. A string is one token here, and only
+            // string entries are tokens.
+            let tokens: Vec<String> = match user.data.get("tokens") {
+                Some(Value::String(token)) => vec![token.clone()],
+                Some(Value::Array(list)) => list.iter().filter_map(|t| t.as_str().map(str::to_owned)).collect(),
+                _ => Vec::new(),
+            };
             if tokens.is_empty() {
                 continue;
             }
 
             // Backwards compatibility: groupFilter (one group) becomes groupFilters.
+            // A single filter stored as a string is that one filter (Node fails on it
+            // and the user gets nothing).
             let group_filters: Vec<String> = match watched.get("groupFilters").filter(|v| truthy(Some(v))) {
+                Some(Value::String(filter)) => vec![filter.clone()],
                 Some(filters) => filters
                     .as_array()
                     .map(|list| list.iter().map(|f| js_string(Some(f))).collect())

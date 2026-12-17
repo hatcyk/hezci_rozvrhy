@@ -10,12 +10,13 @@
 //! Timestamps are passed in as strings (`generated_at`), the caller formats `Clock::now()`.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::bakalari_parser::{Lesson, add_days_iso};
+use crate::collate::compare_czech_numeric;
 
 /// Working week, Monday = 0 .. Friday = 4.
 const WEEK_DAYS: [i64; 5] = [0, 1, 2, 3, 4];
@@ -136,82 +137,45 @@ pub fn dominant_week_start(snapshots: &[TimetableSnapshot]) -> Option<String> {
     best.map(str::to_string)
 }
 
-/// Token of a sort key: punctuation < numbers < letters.
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Token {
-    Punct(char),
-    Num(u128),
-    Letter(u32),
+/// Name in the output: the display name, or the id when the name is empty
+/// (JS `String(snap.name || snap.id)`).
+fn display_name(snap: &TimetableSnapshot) -> &str {
+    if snap.name.is_empty() { &snap.id } else { &snap.name }
 }
 
-/// Letter without its Czech diacritics (primary strength only).
-fn base_letter(c: char) -> char {
-    match c {
-        'á' => 'a',
-        'č' => 'c',
-        'ď' => 'd',
-        'é' | 'ě' => 'e',
-        'í' => 'i',
-        'ň' => 'n',
-        'ó' => 'o',
-        'ř' => 'r',
-        'š' => 's',
-        'ť' => 't',
-        'ú' | 'ů' => 'u',
-        'ý' => 'y',
-        'ž' => 'z',
-        other => other,
-    }
+/// Rank of every name in the order of `Intl.Collator('cs', { numeric: true })`
+/// (`collate::compare_czech_numeric`). Names the collator finds equal ("01" and "1")
+/// share a rank, so a stable sort by rank gives exactly the order of a stable sort
+/// with the collator, but the collator runs once per pair of distinct names instead
+/// of once per comparison of the items carrying them.
+struct NameRanks<'a> {
+    ranks: HashMap<&'a str, u32>,
 }
 
-/// Weight of a letter in the Czech alphabet; "ch" sits between "h" and "i".
-fn letter_weight(c: char) -> u32 {
-    if c.is_ascii_lowercase() {
-        (c as u32 - 'a' as u32) * 2
-    } else {
-        1000 + c as u32
-    }
-}
-
-/// Sort key of a name: digit runs compare by value ("2" < "10"), letters by Czech order.
-fn sort_key(text: &str) -> Vec<Token> {
-    let chars: Vec<char> = text
-        .chars()
-        .flat_map(char::to_lowercase)
-        .map(base_letter)
-        .collect();
-    let mut tokens = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
-        if c.is_ascii_digit() {
-            let start = i;
-            while i < chars.len() && chars[i].is_ascii_digit() {
-                i += 1;
+impl<'a> NameRanks<'a> {
+    fn new(names: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut distinct: Vec<&'a str> = names.into_iter().collect();
+        distinct.sort_unstable();
+        distinct.dedup();
+        distinct.sort_by(|a, b| compare_czech_numeric(a, b));
+        let mut ranks = HashMap::with_capacity(distinct.len());
+        let mut rank = 0u32;
+        for (i, name) in distinct.iter().enumerate() {
+            if i > 0 && compare_czech_numeric(distinct[i - 1], name) != Ordering::Equal {
+                rank += 1;
             }
-            let digits: String = chars[start..i].iter().collect();
-            tokens.push(Token::Num(digits.parse::<u128>().unwrap_or(u128::MAX)));
-        } else if c.is_alphabetic() {
-            if c == 'c' && chars.get(i + 1) == Some(&'h') {
-                tokens.push(Token::Letter(letter_weight('h') + 1));
-                i += 2;
-            } else {
-                tokens.push(Token::Letter(letter_weight(c)));
-                i += 1;
-            }
-        } else {
-            tokens.push(Token::Punct(c));
-            i += 1;
+            ranks.insert(*name, rank);
         }
+        Self { ranks }
     }
-    tokens
+
+    fn rank(&self, name: &str) -> u32 {
+        self.ranks.get(name).copied().unwrap_or(0)
+    }
 }
 
-/// Natural Czech order (JS `Intl.Collator('cs', { numeric: true })`, approximated:
-/// diacritics and case are only a tie-break).
-fn collate(a: &str, b: &str) -> Ordering {
-    sort_key(a).cmp(&sort_key(b)).then_with(|| a.cmp(b))
-}
+/// Sort key of a change item: the JS `byName(className) || hour || byName(group)`.
+type ItemKey = (u32, i64, u32);
 
 /// `aggregates/changes_{Actual|Next}`.
 /// Lessons that are changed, removed or absent of every snapshot of the dominant week,
@@ -221,40 +185,38 @@ pub fn build_changes_aggregate(
     generated_at: &str,
 ) -> ChangesAggregate {
     let week_start = dominant_week_start(class_snapshots);
-    let mut days: Vec<ChangeDay> = WEEK_DAYS
-        .iter()
-        .map(|&day| ChangeDay {
-            day,
-            date: week_start
-                .as_deref()
-                .and_then(|week| add_days_iso(week, day)),
-            items: Vec::new(),
-        })
-        .collect();
 
+    // (day index, snapshot, lesson) of every entry, in input order
+    let mut entries: Vec<(usize, &TimetableSnapshot, &Lesson)> = Vec::new();
     for snap in class_snapshots {
         if week_of(snap) != week_start.as_deref() {
             continue;
         }
         for lesson in &snap.lessons {
             let relevant = lesson.changed || lesson.kind == "removed" || lesson.kind == "absent";
-            if !relevant {
-                continue;
-            }
             // weekend or unknown day index: no bucket
-            let Some(bucket) = usize::try_from(lesson.day)
-                .ok()
-                .and_then(|index| days.get_mut(index))
-            else {
-                continue;
-            };
-            bucket.items.push(ChangeItem {
+            match usize::try_from(lesson.day) {
+                Ok(day) if relevant && day < WEEK_DAYS.len() => entries.push((day, snap, lesson)),
+                _ => {}
+            }
+        }
+    }
+
+    let classes = NameRanks::new(entries.iter().map(|(_, snap, _)| display_name(snap)));
+    let groups = NameRanks::new(
+        entries.iter().map(|(_, _, lesson)| lesson.group.as_deref().unwrap_or("")),
+    );
+    // (rank of the class name, hour, rank of the group) of each item, per day
+    let mut keyed: Vec<Vec<(ItemKey, ChangeItem)>> = vec![Vec::new(); WEEK_DAYS.len()];
+    for (day, snap, lesson) in entries {
+        let class_name = display_name(snap);
+        let group = lesson.group.as_deref().unwrap_or("");
+        let key = (classes.rank(class_name), lesson.hour, groups.rank(group));
+        keyed[day].push((
+            key,
+            ChangeItem {
                 class_id: snap.id.clone(),
-                class_name: if snap.name.is_empty() {
-                    snap.id.clone()
-                } else {
-                    snap.name.clone()
-                },
+                class_name: class_name.to_string(),
                 hour: lesson.hour,
                 group: non_empty(lesson.group.as_deref()),
                 subject: lesson.subject.clone(),
@@ -266,22 +228,23 @@ pub fn build_changes_aggregate(
                     .as_ref()
                     .map(|info| info.description.clone())
                     .unwrap_or_default(),
-            });
-        }
+            },
+        ));
     }
 
-    for bucket in &mut days {
-        bucket.items.sort_by(|a, b| {
-            collate(&a.class_name, &b.class_name)
-                .then(a.hour.cmp(&b.hour))
-                .then_with(|| {
-                    collate(
-                        a.group.as_deref().unwrap_or(""),
-                        b.group.as_deref().unwrap_or(""),
-                    )
-                })
-        });
-    }
+    let days = WEEK_DAYS
+        .iter()
+        .zip(keyed)
+        .map(|(&day, mut items)| {
+            // stable, like Array.prototype.sort
+            items.sort_by_key(|(key, _)| *key);
+            ChangeDay {
+                day,
+                date: week_start.as_deref().and_then(|week| add_days_iso(week, day)),
+                items: items.into_iter().map(|(_, item)| item).collect(),
+            }
+        })
+        .collect();
 
     ChangesAggregate {
         week_start,
@@ -315,7 +278,9 @@ pub fn build_free_rooms_aggregate(
         .iter()
         .filter(|snap| week_of(snap) == week_start.as_deref())
         .collect();
-    known.sort_by(|a, b| collate(&a.name, &b.name));
+    // JS sorts by `String(snap.name || '')`, not by the displayed fallback
+    let names = NameRanks::new(known.iter().map(|snap| snap.name.as_str()));
+    known.sort_by_key(|snap| names.rank(&snap.name));
 
     let hour_list: Vec<i64> = if hours.is_empty() {
         infer_hours(&known)
@@ -323,28 +288,43 @@ pub fn build_free_rooms_aggregate(
         hours.to_vec()
     };
 
-    // A later snapshot with the same id replaces the earlier one (as with a JS Map).
-    let mut busy: HashMap<&str, HashSet<(i64, i64)>> = HashMap::new();
-    for snap in &known {
-        let slots = snap
-            .lessons
-            .iter()
-            .filter(|lesson| lesson.kind != "removed")
-            .map(|lesson| (lesson.day, lesson.hour))
-            .collect();
-        busy.insert(snap.id.as_str(), slots);
+    // Busy slots of every room as a bit per (day, position of the hour in the raster).
+    // A lesson outside the working week or the raster can never make a slot busy.
+    let mut position: HashMap<i64, usize> = HashMap::with_capacity(hour_list.len());
+    for (index, &hour) in hour_list.iter().enumerate() {
+        position.entry(hour).or_insert(index);
     }
+    let width = hour_list.len();
+    let busy_of = |snap: &TimetableSnapshot| -> Vec<bool> {
+        let mut busy = vec![false; WEEK_DAYS.len() * width];
+        for lesson in snap.lessons.iter().filter(|lesson| lesson.kind != "removed") {
+            let day = usize::try_from(lesson.day).ok().filter(|&day| day < WEEK_DAYS.len());
+            if let (Some(day), Some(&at)) = (day, position.get(&lesson.hour)) {
+                busy[day * width + at] = true;
+            }
+        }
+        busy
+    };
+    // A later snapshot with the same id replaces the earlier one (as with a JS Map).
+    let mut last_with_id: HashMap<&str, usize> = HashMap::with_capacity(known.len());
+    for (index, snap) in known.iter().enumerate() {
+        last_with_id.insert(snap.id.as_str(), index);
+    }
+    let busy: Vec<Vec<bool>> = known.iter().map(|snap| busy_of(snap)).collect();
+    let busy_by_room: Vec<&[bool]> = known
+        .iter()
+        .map(|snap| busy[last_with_id[snap.id.as_str()]].as_slice())
+        .collect();
 
     let mut free = BTreeMap::new();
-    for day in WEEK_DAYS {
+    for (day_index, day) in WEEK_DAYS.iter().enumerate() {
         for &hour in &hour_list {
+            let slot = day_index * width + position[&hour];
             let free_rooms: Vec<String> = known
                 .iter()
-                .filter(|snap| {
-                    busy.get(snap.id.as_str())
-                        .is_none_or(|slots| !slots.contains(&(day, hour)))
-                })
-                .map(|snap| snap.id.clone())
+                .zip(&busy_by_room)
+                .filter(|(_, busy)| !busy[slot])
+                .map(|(snap, _)| snap.id.clone())
                 .collect();
             free.insert(format!("{day}-{hour}"), free_rooms);
         }
@@ -357,11 +337,7 @@ pub fn build_free_rooms_aggregate(
             .iter()
             .map(|snap| RoomRef {
                 id: snap.id.clone(),
-                name: if snap.name.is_empty() {
-                    snap.id.clone()
-                } else {
-                    snap.name.clone()
-                },
+                name: display_name(snap).to_string(),
             })
             .collect(),
         free,
@@ -379,48 +355,88 @@ fn infer_hours(snapshots: &[&TimetableSnapshot]) -> Vec<i64> {
     (min..=max).collect()
 }
 
+/// Order of `Object.keys(...).sort()`: UTF-16 code units. It equals the UTF-8 byte
+/// order except between U+E000..U+FFFF and the characters above U+FFFF.
+fn cmp_utf16(a: &str, b: &str) -> Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        a.cmp(b)
+    } else {
+        a.encode_utf16().cmp(b.encode_utf16())
+    }
+}
+
 /// JSON with sorted object keys (Firestore does not promise to keep map key order).
 pub fn stable_stringify(value: &Value) -> String {
+    let mut out = Vec::with_capacity(256);
+    write_stable(&mut out, value);
+    // Only JSON text written by serde_json and ASCII punctuation: always UTF-8.
+    String::from_utf8(out).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
+}
+
+fn write_stable(out: &mut Vec<u8>, value: &Value) {
     match value {
         Value::Array(items) => {
-            let parts: Vec<String> = items.iter().map(stable_stringify).collect();
-            format!("[{}]", parts.join(","))
+            out.push(b'[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                write_stable(out, item);
+            }
+            out.push(b']');
         }
         Value::Object(map) => {
-            let mut keys: Vec<&String> = map.keys().collect();
-            keys.sort();
-            let parts: Vec<String> = keys
-                .into_iter()
-                .map(|key| {
-                    let member = map.get(key).unwrap_or(&Value::Null);
-                    format!(
-                        "{}:{}",
-                        Value::String(key.clone()),
-                        stable_stringify(member)
-                    )
-                })
-                .collect();
-            format!("{{{}}}", parts.join(","))
+            let mut members: Vec<(&String, &Value)> = map.iter().collect();
+            members.sort_by(|(a, _), (b, _)| cmp_utf16(a, b));
+            out.push(b'{');
+            for (i, (key, member)) in members.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                write_json(out, key);
+                out.push(b':');
+                write_stable(out, member);
+            }
+            out.push(b'}');
         }
-        other => other.to_string(),
+        scalar => write_json(out, scalar),
     }
+}
+
+/// A string or scalar as JSON text (the escaping of `JSON.stringify`).
+fn write_json<T: Serialize + ?Sized>(out: &mut Vec<u8>, value: &T) {
+    // Writing a string or scalar into a Vec cannot fail.
+    let _ = serde_json::to_writer(&mut *out, value);
 }
 
 /// Same content apart from `generatedAt`, so no write is needed.
 /// A missing or null document never matches.
 pub fn same_aggregate_content(a: Option<&Value>, b: Option<&Value>) -> bool {
-    let present = |value: Option<&Value>| value.filter(|v| !v.is_null()).cloned();
-    let (Some(a), Some(b)) = (present(a), present(b)) else {
+    let (Some(a), Some(b)) = (a.filter(|v| !v.is_null()), b.filter(|v| !v.is_null())) else {
         return false;
     };
-    stable_stringify(&without_generated_at(a)) == stable_stringify(&without_generated_at(b))
+    match (a.as_object(), b.as_object()) {
+        (Some(a), Some(b)) => stable_stringify_without_generated_at(a) == stable_stringify_without_generated_at(b),
+        _ => stable_stringify(a) == stable_stringify(b),
+    }
 }
 
-fn without_generated_at(mut value: Value) -> Value {
-    if let Some(map) = value.as_object_mut() {
-        map.remove("generatedAt");
+/// `stable_stringify` of an object without its top-level `generatedAt`.
+fn stable_stringify_without_generated_at(map: &serde_json::Map<String, Value>) -> String {
+    let mut out = Vec::with_capacity(256);
+    let mut members: Vec<(&String, &Value)> = map.iter().filter(|(key, _)| key.as_str() != "generatedAt").collect();
+    members.sort_by(|(a, _), (b, _)| cmp_utf16(a, b));
+    out.push(b'{');
+    for (i, (key, member)) in members.into_iter().enumerate() {
+        if i > 0 {
+            out.push(b',');
+        }
+        write_json(&mut out, key);
+        out.push(b':');
+        write_stable(&mut out, member);
     }
-    value
+    out.push(b'}');
+    String::from_utf8(out).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
 }
 
 #[cfg(test)]
@@ -722,13 +738,17 @@ mod tests {
     }
 
     #[test]
-    fn collation_is_natural_and_czech() {
-        assert_eq!(collate("2.A", "10.A"), Ordering::Less);
-        assert_eq!(collate("A20", "A104"), Ordering::Less);
-        assert_eq!(collate("Tělocvična", "A104"), Ordering::Greater);
-        assert_eq!(collate("", "x"), Ordering::Less);
-        // "ch" is a letter after "h", before "i"
-        assert_eq!(collate("chata", "i"), Ordering::Less);
-        assert_eq!(collate("hala", "chata"), Ordering::Less);
+    fn names_are_ranked_like_the_czech_numeric_collator() {
+        // node: [...].sort(new Intl.Collator('cs', { numeric: true }).compare)
+        let names = ["10.A", "2.A", "Čermák", "Cibulka", "chata", "hala", "i", "01", "1", ""];
+        let ranks = NameRanks::new(names.iter().copied());
+        let mut sorted = names.to_vec();
+        sorted.sort_by_key(|name| ranks.rank(name));
+        assert_eq!(
+            sorted,
+            ["", "01", "1", "2.A", "10.A", "Cibulka", "Čermák", "hala", "chata", "i"]
+        );
+        // equal for the collator: one rank, so the stable sort keeps the input order
+        assert_eq!(ranks.rank("01"), ranks.rank("1"));
     }
 }

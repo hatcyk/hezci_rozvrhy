@@ -83,6 +83,66 @@ pub fn next_run(from: DateTime<Utc>) -> AppResult<DateTime<Utc>> {
     Err(anyhow::anyhow!("nextRun: no run found within a week").into())
 }
 
+/// Which timer loop of a scheduler is armed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Armed {
+    active: bool,
+    /// Counts the loops ever armed, so a loop that missed a stop + start sees it is stale.
+    generation: u64,
+}
+
+/// The one timer loop a scheduler may have.
+///
+/// Deliberate improvement over Node: there a second `start()` arms a second timer and
+/// every slot runs twice. Here a second `start()` while a loop is armed does nothing;
+/// after `stop()` a new `start()` arms a fresh loop, and the old one (still sleeping)
+/// ends at its next wake-up because its generation is no longer the armed one.
+struct TimerSlot {
+    state: watch::Sender<Armed>,
+}
+
+impl TimerSlot {
+    fn new() -> Self {
+        Self { state: watch::channel(Armed::default()).0 }
+    }
+
+    /// Arms a new loop and returns its generation; None when one is armed already.
+    fn arm(&self) -> Option<u64> {
+        let mut armed = None;
+        self.state.send_if_modified(|state| {
+            if state.active {
+                return false;
+            }
+            state.active = true;
+            state.generation += 1;
+            armed = Some(state.generation);
+            true
+        });
+        armed
+    }
+
+    fn disarm(&self) {
+        self.state.send_if_modified(|state| std::mem::replace(&mut state.active, false));
+    }
+
+    fn is_armed(&self, generation: u64) -> bool {
+        let state = *self.state.borrow();
+        state.active && state.generation == generation
+    }
+
+    /// Resolves once the loop of `generation` is no longer the armed one.
+    async fn disarmed(&self, generation: u64) {
+        let mut state = self.state.subscribe();
+        // The sender lives as long as `self`, so the wait cannot fail.
+        let _ = state.wait_for(|s| !s.active || s.generation != generation).await;
+    }
+}
+
+/// A task that has nothing to do: what a second `start()` returns.
+fn finished_task() -> JoinHandle<()> {
+    tokio::spawn(async {})
+}
+
 /// Enabled by RUN_SCHEDULER=1, never on Vercel (its functions do not live long enough).
 /// `Config::run_scheduler` already applies both rules.
 pub fn is_scheduler_enabled(config: &Config) -> bool {
@@ -111,6 +171,7 @@ pub struct Scheduler {
     /// Held while a cycle runs; `try_lock` is the running guard, `stop` waits on it.
     run_lock: Mutex<()>,
     stop_tx: watch::Sender<bool>,
+    timer: TimerSlot,
 }
 
 impl Scheduler {
@@ -122,6 +183,7 @@ impl Scheduler {
             timeout: PREFETCH_TIMEOUT,
             run_lock: Mutex::new(()),
             stop_tx: watch::channel(false).0,
+            timer: TimerSlot::new(),
         }
     }
 
@@ -132,13 +194,19 @@ impl Scheduler {
     }
 
     /// Arms the timer loop and returns its task. Call `stop` to end it.
+    /// A second call while the loop is armed is a no-op and returns a finished task
+    /// (deliberate: Node would arm a second timer and run every slot twice).
     pub fn start(self: Arc<Self>) -> JoinHandle<()> {
+        let Some(generation) = self.timer.arm() else {
+            return finished_task();
+        };
         self.stop_tx.send_replace(false);
-        tokio::spawn(self.timer_loop())
+        tokio::spawn(self.timer_loop(generation))
     }
 
     /// Cancels the timer, ends a running cycle (its job is dropped) and waits until it is gone.
     pub async fn stop(&self) {
+        self.timer.disarm();
         self.stop_tx.send_replace(true);
         if self.is_running() {
             info!("[plánovač] zastavuji, ukončuji běžící sběr");
@@ -199,8 +267,7 @@ impl Scheduler {
         }
     }
 
-    async fn timer_loop(self: Arc<Self>) {
-        let mut stop = self.stop_tx.subscribe();
+    async fn timer_loop(self: Arc<Self>, generation: u64) {
         loop {
             let at = match next_run(self.clock.now()) {
                 Ok(at) => at,
@@ -215,11 +282,14 @@ impl Scheduler {
             loop {
                 tokio::select! {
                     _ = sleep(until(at, self.clock.now())) => {}
-                    _ = stop.wait_for(|stopped| *stopped) => return,
+                    _ = self.timer.disarmed(generation) => return,
                 }
                 if self.clock.now() >= at {
                     break;
                 }
+            }
+            if !self.timer.is_armed(generation) {
+                return;
             }
             // Detached, as in Node: the next slot is armed while this cycle runs.
             let scheduler = Arc::clone(&self);
@@ -238,6 +308,7 @@ pub struct ReminderScheduler {
     timeout: Duration,
     run_lock: Mutex<()>,
     stop_tx: watch::Sender<bool>,
+    timer: TimerSlot,
 }
 
 impl ReminderScheduler {
@@ -248,6 +319,7 @@ impl ReminderScheduler {
             timeout: REMINDER_TIMEOUT,
             run_lock: Mutex::new(()),
             stop_tx: watch::channel(false).0,
+            timer: TimerSlot::new(),
         }
     }
 
@@ -258,13 +330,19 @@ impl ReminderScheduler {
     }
 
     /// Arms the minute tick and returns its task. Call `stop` to end it.
+    /// A second call while the tick is armed is a no-op and returns a finished task
+    /// (deliberate: Node would arm a second interval and run every minute twice).
     pub fn start(self: Arc<Self>) -> JoinHandle<()> {
+        let Some(generation) = self.timer.arm() else {
+            return finished_task();
+        };
         self.stop_tx.send_replace(false);
-        tokio::spawn(self.tick_loop())
+        tokio::spawn(self.tick_loop(generation))
     }
 
     /// Ends the tick and a running reminder run (its job is dropped) and waits until it is gone.
     pub async fn stop(&self) {
+        self.timer.disarm();
         self.stop_tx.send_replace(true);
         let _finished = self.run_lock.lock().await;
     }
@@ -290,18 +368,20 @@ impl ReminderScheduler {
         }
     }
 
-    async fn tick_loop(self: Arc<Self>) {
-        let mut stop = self.stop_tx.subscribe();
+    async fn tick_loop(self: Arc<Self>, generation: u64) {
         loop {
             let at = next_minute(self.clock.now());
             loop {
                 tokio::select! {
                     _ = sleep(until(at, self.clock.now())) => {}
-                    _ = stop.wait_for(|stopped| *stopped) => return,
+                    _ = self.timer.disarmed(generation) => return,
                 }
                 if self.clock.now() >= at {
                     break;
                 }
+            }
+            if !self.timer.is_armed(generation) {
+                return;
             }
             if is_reminder_due(at) {
                 let scheduler = Arc::clone(&self);
