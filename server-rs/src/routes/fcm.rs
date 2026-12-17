@@ -6,28 +6,22 @@
 //!   names (path or body) is checked with `check_claimed_user_id` (400 / 403). The user id of
 //!   every write is the verified uid, never the body's.
 //! - `limitWrites`: `limit_writes` on the per-router limiter (429), after the guard as in Node.
-//! - `verifyCronRequest` for `process-changes`: `check_cron`, the same checks as the middleware.
-//!
-//! Known difference: the FCM dry run of `isTokenAccepted` is not ported, because the
-//! `Messaging` port has no dry-run (`validate_only`) and a real send would deliver a push.
-//! Tokens are therefore accepted after the format check (see the TODO in `subscribe_inner`).
+//! - `verifyCronRequest` for `process-changes`: the [`CronAuth`] extractor, before the handler.
 
-use crate::auth_middleware::{
-    AuthUser, MAX_GUARD_BODY_BYTES, bearer_token, check_claimed_user_id, error_response,
-    is_legacy_user_id, is_production_env, safe_equal,
-};
+use crate::auth_middleware::{AuthUser, CronAuth, check_claimed_user_id, error_response, is_legacy_user_id};
 use crate::error::{AppError, AppResult};
 use crate::fcm::{derive_watch_index, process_pending_changes};
 use crate::rate_limit::{AttemptLimiter, AttemptLimiterOptions, socket_ip};
+use crate::routes::express::{decode_params, express_json, not_found, request_body};
 use crate::routes::new_users::admit_new_user;
 use crate::routes::validation::{is_plain_object, validate_fcm_token, validate_watched_timetables};
+use crate::ports::SendOutcome;
 use crate::state::AppState;
 use crate::store::{Doc, Op, Query, Write, array_remove};
-use axum::Router;
-use axum::body::to_bytes;
-use axum::extract::{Extension, OriginalUri, Path, Request, State};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::extract::{Extension, Path, Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::{Router, middleware};
+use axum::response::Response;
 use axum::routing::{MethodRouter, get, post};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -60,6 +54,10 @@ pub fn router() -> Router<AppState> {
     // Express answers other methods on these paths with its 404 page, not 405.
     app.layer(Extension(writes))
         .method_not_allowed_fallback(not_found)
+        // a `:userId` that does not decode is Express' 400 page, before the guard
+        .route_layer(middleware::from_fn(decode_params))
+        // the app-wide body parser (a no-op inside the app, where it ran already)
+        .layer(middleware::from_fn(express_json))
 }
 
 /// Registers `path` and, as Express does (non-strict routing), `path/` too.
@@ -83,73 +81,12 @@ fn fail(message: &str) -> Response {
     json_reply(StatusCode::BAD_REQUEST, json!({ "error": message }))
 }
 
-/// Express' default error page (finalhandler), for the errors of `express.json()`.
-fn express_error_page(status: StatusCode, message: &str) -> Response {
-    let escaped = message
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;");
-    let html = format!(
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>{escaped}</pre>\n</body>\n</html>\n"
-    );
-    (
-        status,
-        [
-            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (header::CONTENT_SECURITY_POLICY, "default-src 'none'"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        ],
-        html,
-    )
-        .into_response()
-}
-
-/// Express' 404 for a method this path has no route for.
-async fn not_found(method: Method, OriginalUri(uri): OriginalUri) -> Response {
-    express_error_page(StatusCode::NOT_FOUND, &format!("Cannot {method} {uri}"))
-}
-
-/// Whether `express.json()` (type-is `application/json`) parses this request's body.
-fn is_json(headers: &HeaderMap) -> bool {
-    headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(';').next())
-        .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"))
-}
-
-/// `req.body` as `express.json({ limit: '50kb' })` leaves it. `None` (undefined in Express 5)
-/// when the body is not JSON; an empty JSON body is `{}`, as body-parser gives. A body that
-/// does not parse is Express' 400 page.
-fn parse_body(headers: &HeaderMap, bytes: &[u8]) -> Result<Option<Value>, Response> {
-    if !is_json(headers) {
-        return Ok(None);
-    }
-    if bytes.is_empty() {
-        return Ok(Some(json!({})));
-    }
-    let decoded = String::from_utf8_lossy(bytes);
-    let text = decoded.strip_prefix('\u{FEFF}').unwrap_or(&decoded);
-    let first = text
-        .trim_start_matches([' ', '\t', '\n', '\r'])
-        .chars()
-        .next();
-    if !matches!(first, Some('{' | '[')) {
-        return Err(express_error_page(StatusCode::BAD_REQUEST, "Bad Request"));
-    }
-    serde_json::from_str::<Value>(text)
-        .map(Some)
-        .map_err(|_| express_error_page(StatusCode::BAD_REQUEST, "Bad Request"))
-}
-
 /// `limitWrites`: counts one write of the signed-in user; answers 429 once the user has used up
 /// the window. The key is the uid (as the JS keys by `req.uid`), so one network never shares it.
 fn limit_writes(writes: &AttemptLimiter, state: &AppState, uid: &str) -> Result<(), Response> {
     let now_ms = state.clock.now().timestamp_millis();
-    let status = writes.status(uid, now_ms);
-    if status.locked {
+    // check and count in one step: parallel writes of one user cannot all pass the check
+    if let Err(status) = writes.fail_unless_locked(uid, now_ms) {
         let mut response = json_reply(
             StatusCode::TOO_MANY_REQUESTS,
             json!({
@@ -162,7 +99,6 @@ fn limit_writes(writes: &AttemptLimiter, state: &AppState, uid: &str) -> Result<
         }
         return Err(response);
     }
-    writes.fail(uid, now_ms); // counts one write
     Ok(())
 }
 
@@ -185,11 +121,9 @@ impl Call {
         request: Request,
         writes: Option<&AttemptLimiter>,
     ) -> Result<Self, Response> {
-        let (parts, body) = request.into_parts();
-        let bytes = to_bytes(body, MAX_GUARD_BODY_BYTES)
-            .await
-            .map_err(|_| express_error_page(StatusCode::PAYLOAD_TOO_LARGE, "Payload Too Large"))?;
-        let body = parse_body(&parts.headers, &bytes)?;
+        let (parts, _) = request.into_parts();
+        // `req.body` of the app-wide express.json, which ran before the token check
+        let body = request_body(&parts.extensions).cloned();
         // requireUser: the userId the body names must be the signed-in one (400 bad format, 403 other user).
         check_claimed_user_id(&user.uid, body.as_ref().and_then(|b| b.get("userId")))?;
         if let Some(writes) = writes {
@@ -235,31 +169,6 @@ fn or_internal(result: AppResult<Response>, label: &str, message: &str) -> Respo
             )
         }
     }
-}
-
-/// `verifyCronRequest`: the same checks as `auth_middleware::verify_cron_request`, which needs a
-/// `Next` and so cannot be used from a handler.
-fn check_cron(state: &AppState, headers: &HeaderMap) -> Result<(), Response> {
-    let Some(secret) = state.config.var("CRON_SECRET").filter(|s| !s.is_empty()) else {
-        if is_production_env(&state.config) {
-            error!("❌ CRON_SECRET not set in production - refusing cron request");
-            return Err(json_reply(
-                StatusCode::SERVICE_UNAVAILABLE,
-                json!({ "error": "Cron not configured" }),
-            ));
-        }
-        // U+26A0 U+FE0F is the emoji of the Node warning text.
-        warn!("\u{26A0}\u{FE0F}  CRON_SECRET not set - cron endpoint is unprotected (dev only)");
-        return Ok(());
-    };
-    if safe_equal(bearer_token(headers).unwrap_or(""), secret) {
-        return Ok(());
-    }
-    error!("❌ Unauthorized cron request attempt");
-    Err(json_reply(
-        StatusCode::UNAUTHORIZED,
-        json!({ "error": "Unauthorized" }),
-    ))
 }
 
 /// JavaScript truthiness of an optional JSON value.
@@ -343,6 +252,40 @@ async fn subscribe(
     or_internal(result, "FCM subscribe error:", "Failed to save token")
 }
 
+/// What FCM answers for a token that is malformed, of another project or no longer
+/// registered (with a valid message, as the dry run sends).
+const REJECTED_TOKEN_ERRORS: [&str; 3] = [
+    "messaging/invalid-argument",
+    "messaging/invalid-registration-token",
+    "messaging/registration-token-not-registered",
+];
+
+/// `isTokenAccepted`: asks FCM whether the token can receive messages, without delivering
+/// anything (dry run). Any other failure (FCM unreachable, quota) accepts the token: an
+/// outage at Google must not keep users from turning notifications on; a dead token is
+/// pruned at the next send. The warning never contains the token.
+async fn is_token_accepted(state: &AppState, token: &Value) -> bool {
+    let token_text = token.as_str().unwrap_or_default();
+    let (code, message) = match state.messaging.dry_run(json!({ "token": token, "data": {} })).await {
+        SendOutcome::Sent(_) => return true,
+        SendOutcome::InvalidToken(code) => (code, String::new()),
+        SendOutcome::Failed { code, message } => (code, message),
+    };
+    if REJECTED_TOKEN_ERRORS.contains(&code.as_str()) {
+        return false;
+    }
+    let reason = if !code.is_empty() {
+        code
+    } else if !message.is_empty() {
+        message
+    } else {
+        "unknown error".to_string()
+    };
+    let reason = if token_text.is_empty() { reason } else { reason.replace(token_text, "<token>") };
+    warn!("⚠️ FCM token check unavailable ({reason}) - token accepted");
+    true
+}
+
 async fn subscribe_inner(state: &AppState, call: &Call) -> AppResult<Response> {
     let body = call.body()?;
     let token = match (truthy(body.get("userId")), body.get("token")) {
@@ -361,9 +304,9 @@ async fn subscribe_inner(state: &AppState, call: &Call) -> AppResult<Response> {
         return Ok(refused);
     }
 
-    // TODO: the Node code asks FCM for a dry run here (`isTokenAccepted`, 400 "FCM rejected the
-    // token"). The `Messaging` port has no dry-run yet; until it has one, the format check above
-    // is the only validation of the token.
+    if !is_token_accepted(state, token).await {
+        return Ok(fail("FCM rejected the token"));
+    }
 
     let others = other_holders(state, uid, token).await;
     let now = iso_now(state);
@@ -697,10 +640,7 @@ async fn get_preferences(
 
 // Manually trigger notification processing. Sends pushes to every watcher, so
 // it is a scheduler endpoint (CRON_SECRET), not a public one.
-async fn process_changes(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(response) = check_cron(&state, &headers) {
-        return response;
-    }
+async fn process_changes(_cron: CronAuth, State(state): State<AppState>) -> Response {
     info!("Manual notification processing triggered via API");
     let store = state.store.clone();
     let messaging = state.messaging.clone();
@@ -723,7 +663,7 @@ async fn process_changes(State(state): State<AppState>, headers: HeaderMap) -> R
 mod tests {
     use super::*;
     use crate::config::Config;
-    use crate::ports::VerifiedToken;
+    use crate::ports::{Messaging, VerifiedToken};
     use crate::state::TestState;
     use crate::store::Store;
     use axum::body::Body;
@@ -1766,8 +1706,140 @@ mod tests {
         assert_eq!(doc(&t, &format!("users/{A}")).await, None);
     }
 
-    // Not ported from test/routes.test.js, both need something the ports do not offer yet:
-    // - "subscribe: token se nanečisto ověří u FCM" and "subscribe: výpadek FCM ...": the FCM dry
-    //   run (`Messaging` has no dry-run).
-    // - "subscribe: když dotaz na ostatní držitele tokenu selže ...": MemoryStore cannot fail a query.
+    // ---- the FCM dry run of /subscribe (test/routes.test.js) ----
+
+    /// `Messaging` whose dry run answers `outcome`; records the dry-run messages.
+    struct DryRunAnswers {
+        outcome: std::sync::Mutex<SendOutcome>,
+        checked: std::sync::Mutex<Vec<Value>>,
+    }
+
+    #[async_trait::async_trait]
+    impl Messaging for DryRunAnswers {
+        async fn send(&self, _message: Value) -> SendOutcome {
+            panic!("a subscription never delivers a message")
+        }
+        async fn dry_run(&self, message: Value) -> SendOutcome {
+            self.checked.lock().unwrap().push(message);
+            self.outcome.lock().unwrap().clone()
+        }
+    }
+
+    fn with_dry_run(t: &mut TestState, outcome: SendOutcome) -> Arc<DryRunAnswers> {
+        let messaging = Arc::new(DryRunAnswers { outcome: std::sync::Mutex::new(outcome), checked: Default::default() });
+        t.state.messaging = messaging.clone();
+        messaging
+    }
+
+    /// Log lines written while the guard lives.
+    #[derive(Clone, Default)]
+    struct Logs(Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Logs {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl Logs {
+        fn capture(&self) -> tracing::subscriber::DefaultGuard {
+            let sink = self.clone();
+            let subscriber = tracing_subscriber::fmt().with_ansi(false).with_writer(move || sink.clone()).finish();
+            tracing::subscriber::set_default(subscriber)
+        }
+        fn lines(&self) -> Vec<String> {
+            String::from_utf8_lossy(&self.0.lock().unwrap()).lines().map(str::to_string).collect()
+        }
+    }
+
+    #[tokio::test]
+    async fn subscribe_checks_the_token_with_an_fcm_dry_run_and_stores_nothing_it_rejects() {
+        let t = test_state(&[]);
+        let c = sign_in(&t, C);
+        let r = call(&app(&t), "POST", "/subscribe", Some(&c), Some(json!({"userId": C, "token": "fcm-c"}))).await;
+        assert_eq!(r.status, StatusCode::OK);
+        assert_eq!(*t.messaging.dry_runs.lock().unwrap(), vec![json!({"token": "fcm-c", "data": {}})], "dry run");
+        assert!(t.messaging.sent.lock().unwrap().is_empty(), "nothing is delivered");
+
+        let mut t = t;
+        for code in REJECTED_TOKEN_ERRORS {
+            let outcome = if code == "messaging/invalid-argument" {
+                SendOutcome::Failed { code: code.to_string(), message: format!("synthetic {code}") }
+            } else {
+                SendOutcome::InvalidToken(code.to_string())
+            };
+            with_dry_run(&mut t, outcome);
+            let r = call(&app(&t), "POST", "/subscribe", Some(&c), Some(json!({"userId": C, "token": "x".repeat(4096)}))).await;
+            assert_eq!(r.status, StatusCode::BAD_REQUEST, "{code}");
+            assert_eq!(r.body, json!({"error": "FCM rejected the token"}));
+            assert_eq!(doc(&t, &format!("users/{C}")).await.unwrap()["tokens"], json!(["fcm-c"]), "{code}: the stored token stays");
+        }
+    }
+
+    #[tokio::test]
+    async fn subscribe_accepts_the_token_when_fcm_cannot_check_it_and_logs_no_token() {
+        let mut t = test_state(&[]);
+        let c = sign_in(&t, C);
+        let logs = Logs::default();
+        let _guard = logs.capture();
+        let failures = [
+            SendOutcome::Failed { code: "messaging/internal-error".into(), message: "synthetic".into() },
+            SendOutcome::Failed { code: "messaging/server-unavailable".into(), message: "synthetic".into() },
+            SendOutcome::Failed { code: String::new(), message: "getaddrinfo ENOTFOUND fcm.googleapis.com for fcm-c2".into() },
+            SendOutcome::Failed { code: String::new(), message: String::new() },
+        ];
+        for failure in failures {
+            with_dry_run(&mut t, failure.clone());
+            let r = call(&app(&t), "POST", "/subscribe", Some(&c), Some(json!({"userId": C, "token": "fcm-c2"}))).await;
+            assert_eq!(r.status, StatusCode::OK, "{failure:?}");
+            assert_eq!(doc(&t, &format!("users/{C}")).await.unwrap()["tokens"], json!(["fcm-c2"]));
+        }
+        let warnings: Vec<String> = logs.lines().into_iter().filter(|l| l.contains("FCM token check unavailable")).collect();
+        assert_eq!(warnings.len(), 4, "{warnings:?}");
+        assert!(warnings[0].contains("(messaging/internal-error) - token accepted"), "{}", warnings[0]);
+        assert!(warnings[2].contains("(getaddrinfo ENOTFOUND fcm.googleapis.com for <token>)"), "{}", warnings[2]);
+        assert!(warnings[3].contains("(unknown error)"), "{}", warnings[3]);
+        assert!(logs.lines().iter().all(|l| !l.contains("fcm-c2")), "the log does not contain the token");
+    }
+
+    #[tokio::test]
+    async fn a_refused_new_user_costs_no_fcm_call() {
+        let t = test_state(&[("NEW_USERS_PER_IP_LIMIT", "1")]);
+        let first = new_uid(1);
+        let second = new_uid(2);
+        for (uid, status) in [(&first, StatusCode::OK), (&second, StatusCode::TOO_MANY_REQUESTS)] {
+            let token = sign_in(&t, uid);
+            let r = call_from(&app(&t), "POST", "/subscribe", Some(&token), Some(json!({"userId": uid, "token": "fcm-new"})), Some("203.0.113.9"), &[]).await;
+            assert_eq!(r.status, status, "{uid}");
+        }
+        assert_eq!(t.messaging.dry_runs.lock().unwrap().len(), 1, "only the admitted user was checked");
+    }
+
+    // Not ported from test/routes.test.js:
+    // - "subscribe: když dotaz na ostatní držitele tokenu selže ...": MemoryStore cannot fail a
+    //   query (tests/api_users.rs covers it with a store that fails the lookup).
+
+    #[test]
+    fn parallel_writes_of_one_user_are_counted_once_each() {
+        // the lock check and the count are one step: of 12 parallel writes with max 3, exactly 3 pass
+        for _ in 0..300 {
+            let t = TestState::new(Config::from_map(std::collections::HashMap::new()), DateTime::from_timestamp_millis(1_800_000_000_000).expect("time"));
+            let writes = AttemptLimiter::new(AttemptLimiterOptions { max: 3, window_ms: WRITE_WINDOW_MS, lock_ms: WRITE_WINDOW_MS, max_entries: 100 });
+            let barrier = std::sync::Barrier::new(12);
+            let passed = std::sync::atomic::AtomicUsize::new(0);
+            std::thread::scope(|scope| {
+                for _ in 0..12 {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        if limit_writes(&writes, &t.state, "anon-u").is_ok() {
+                            passed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        }
+                    });
+                }
+            });
+            assert_eq!(passed.load(std::sync::atomic::Ordering::SeqCst), 3);
+        }
+    }
 }

@@ -2,24 +2,19 @@
 //! of one timetable. Public like the app itself (see the Node file header).
 //! Mounted under `/api` by the caller.
 use crate::bakalari_parser::{js_number_to_string, lenient};
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, app_error_message};
 use crate::ical::{build_calendar, is_ical_enabled, parse_schedule_param, Schedule, ScheduleSource, TimetableRef, TimetableSnapshot};
-use crate::js_compat::js_trim;
-use crate::routes::csp_report::not_found;
+use crate::routes::express::{decode_uri_component, etag_of, not_found, not_modified, request_is_fresh, status_page};
 use crate::routes::validation::TIMETABLE_TYPES;
 use crate::state::AppState;
-use axum::body::{Body, Bytes};
-use axum::extract::{Path, RawQuery, State};
+use axum::extract::{OriginalUri, RawQuery, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use base64::Engine;
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sha1::{Digest, Sha1};
-use std::convert::Infallible;
 use std::sync::LazyLock;
 
 const MAX_GROUPS: usize = 10;
@@ -47,13 +42,22 @@ async fn get_ical(
     State(state): State<AppState>,
     method: Method,
     request_headers: HeaderMap,
-    Path((kind, file)): Path<(String, String)>,
+    OriginalUri(uri): OriginalUri,
     RawQuery(query): RawQuery,
 ) -> Response {
-    // Express matches only `:id.ics` with a non-empty id; anything else is not a route.
-    let Some(id) = file.strip_suffix(".ics").filter(|id| !id.is_empty()) else {
-        return StatusCode::NOT_FOUND.into_response();
+    // Express matches `/ical/:type/:id.ics` on the raw path: the id must be followed by `.ics`
+    // and not be empty; anything else is no route (its 404 page)
+    let path = uri.path();
+    let mut segments = path.strip_suffix('/').unwrap_or(path).rsplit('/');
+    let (raw_file, raw_kind) = (segments.next().unwrap_or_default(), segments.next().unwrap_or_default());
+    let Some(raw_id) = raw_file.strip_suffix(".ics").filter(|id| !id.is_empty()) else {
+        return not_found(method, OriginalUri(uri)).await;
     };
+    // then both parameters are decoded (`decodeURIComponent`; 400 page when that throws)
+    let (Some(kind), Some(id)) = (decode_uri_component(raw_kind), decode_uri_component(raw_id)) else {
+        return status_page(StatusCode::BAD_REQUEST);
+    };
+    let id = id.as_str();
     if !is_ical_enabled(state.config.var("ICAL_ENABLED")) {
         return json_response(StatusCode::NOT_FOUND, json!({ "error": "iCal export je vypnutý" }));
     }
@@ -78,7 +82,7 @@ async fn get_ical(
         Ok(Some(ics)) => calendar_response(&method, &request_headers, &kind, id, ics),
         Ok(None) => json_response(StatusCode::NOT_FOUND, json!({ "error": "Timetable not found" })),
         Err(e) => {
-            tracing::error!("iCal export error: {}", raw_message(&e));
+            tracing::error!("iCal export error: {}", app_error_message(&e));
             json_response(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": "Failed to build calendar" }))
         }
     }
@@ -119,9 +123,10 @@ async fn build_ics(state: &AppState, kind: &str, id: &str, schedules: &[Schedule
     Ok(Some(ics))
 }
 
-/// 200 with the calendar, or 304 when the client already has this exact text.
+/// `res.send(ics)`: 200 with the calendar and Express' ETag, or 304 when the client already has
+/// this exact text.
 fn calendar_response(method: &Method, request_headers: &HeaderMap, kind: &str, id: &str, ics: String) -> Response {
-    let etag = etag_of(&ics);
+    let etag = etag_of(ics.as_bytes());
     let disposition = format!("inline; filename=\"rozvrh-{kind}-{id}.ics\"");
     let (Ok(etag_value), Ok(disposition_value)) = (HeaderValue::from_str(&etag), HeaderValue::from_str(&disposition)) else {
         return json_response(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": "Failed to build calendar" }));
@@ -132,79 +137,11 @@ fn calendar_response(method: &Method, request_headers: &HeaderMap, kind: &str, i
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(CACHE_CONTROL));
     headers.insert(header::ETAG, etag_value);
 
-    if is_fresh(method, request_headers, &etag) {
-        // Express drops Content-Type, Content-Length and Transfer-Encoding from a 304.
-        headers.remove(header::CONTENT_TYPE);
-        // axum adds `content-length: 0` to a body of exactly known (zero) size; a body
-        // of unknown size gets none, and hyper sends no body with a 304 anyway.
-        let no_body = Body::from_stream(futures::stream::empty::<Result<Bytes, Infallible>>());
-        return (StatusCode::NOT_MODIFIED, headers, no_body).into_response();
+    let response = (StatusCode::OK, headers, ics).into_response();
+    if request_is_fresh(method, response.status(), request_headers, response.headers()) {
+        return not_modified(response);
     }
-    (StatusCode::OK, headers, ics).into_response()
-}
-
-/// Express's weak ETag of a string body (the `etag` package):
-/// `W/"<byte length in hex>-<first 27 chars of the base64 SHA-1>"`.
-fn etag_of(body: &str) -> String {
-    let digest = Sha1::digest(body.as_bytes());
-    let hash = base64::engine::general_purpose::STANDARD.encode(digest);
-    format!("W/\"{:x}-{}\"", body.len(), &hash[..27])
-}
-
-/// Express `req.fresh` (the `fresh` package) for GET/HEAD without Last-Modified:
-/// `If-None-Match` is `*` or lists the ETag (weak comparison), and the request does not
-/// say `Cache-Control: no-cache`.
-fn is_fresh(method: &Method, request_headers: &HeaderMap, etag: &str) -> bool {
-    if *method != Method::GET && *method != Method::HEAD {
-        return false;
-    }
-    // no If-None-Match: unconditional, or If-Modified-Since alone, which is stale
-    // without a Last-Modified header
-    let Some(none_match) = joined_header(request_headers, header::IF_NONE_MATCH).filter(|value| !value.is_empty()) else {
-        return false;
-    };
-    let no_cache = joined_header(request_headers, header::CACHE_CONTROL)
-        .is_some_and(|cc| cc.split(',').any(|directive| js_trim(directive) == "no-cache"));
-    if no_cache {
-        return false;
-    }
-    if none_match == "*" {
-        return true;
-    }
-    let weak = format!("W/{etag}");
-    token_list(&none_match)
-        .into_iter()
-        .any(|tag| tag == etag || tag == weak || format!("W/{tag}") == etag)
-}
-
-/// A request header as Node reads it: repeated fields joined with ", ".
-fn joined_header(headers: &HeaderMap, name: header::HeaderName) -> Option<String> {
-    let values: Vec<&str> = headers.get_all(name).iter().filter_map(|v| v.to_str().ok()).collect();
-    (!values.is_empty()).then(|| values.join(", "))
-}
-
-/// `parseTokenList` of `fresh`: split on commas, dropping spaces (only U+0020) around tokens.
-fn token_list(value: &str) -> Vec<&str> {
-    let mut list = Vec::new();
-    let (mut start, mut end) = (0, 0);
-    for (i, byte) in value.bytes().enumerate() {
-        match byte {
-            b' ' => {
-                if start == end {
-                    start = i + 1;
-                    end = i + 1;
-                }
-            }
-            b',' => {
-                list.push(&value[start..end]);
-                start = i + 1;
-                end = i + 1;
-            }
-            _ => end = i + 1,
-        }
-    }
-    list.push(&value[start..end]);
-    list
+    response
 }
 
 /// `String(value)` of a JSON value, as a template string writes it.
@@ -251,26 +188,10 @@ fn parse_group_param(params: &[(String, String)]) -> Vec<String> {
         return Vec::new();
     }
     raw.split(',')
-        .map(js_trim)
+        .map(crate::js_compat::js_trim)
         .filter(|g| !g.is_empty())
         .map(str::to_string)
         .collect()
-}
-
-/// The message without the `Display` prefix, as Node logs `error.message`.
-fn raw_message(e: &AppError) -> String {
-    match e {
-        AppError::NotFound(m)
-        | AppError::BadRequest(m)
-        | AppError::Unauthorized(m)
-        | AppError::Forbidden(m)
-        | AppError::Conflict(m)
-        | AppError::TooManyRequests(m)
-        | AppError::Upstream(m)
-        | AppError::Store(m)
-        | AppError::Config(m) => m.clone(),
-        AppError::Other(err) => err.to_string(),
-    }
 }
 
 /// `res.json()` in Express: JSON body with `application/json; charset=utf-8`.
@@ -430,8 +351,10 @@ mod tests {
             ("/ical/Class/SYN.ics?schedule=tomorrow", StatusCode::BAD_REQUEST, Some("schedule must be permanent, actual, next or actual,next")),
             ("/ical/Class/SYN.ics?group=%3Cscript%3E", StatusCode::BAD_REQUEST, Some("Invalid group")),
             ("/ical/Class/NOPE.ics", StatusCode::NOT_FOUND, Some("Timetable not found")),
-            // without the .ics suffix there is no route at all
+            // without the .ics suffix there is no route at all: Express' 404 page
             ("/ical/Class/SYN", StatusCode::NOT_FOUND, None),
+            ("/ical/Class/SYN%2Eics", StatusCode::NOT_FOUND, None),
+            ("/ical/Class/.ics", StatusCode::NOT_FOUND, None),
         ];
         for (uri, expected, error) in cases {
             let (status, headers, body) = send(&t.state, uri, &[]).await;
@@ -442,9 +365,21 @@ mod tests {
                     let json: Value = serde_json::from_str(&body).unwrap();
                     assert_eq!(json, json!({ "error": message }), "{uri}");
                 }
-                None => assert!(body.is_empty(), "{uri}"),
+                None => {
+                    assert_eq!(headers[header::CONTENT_TYPE], "text/html; charset=utf-8", "{uri}");
+                    assert!(body.contains(&format!("<pre>Cannot GET {uri}</pre>")), "{uri}: {body}");
+                }
             }
         }
+        // a parameter that does not decode is Express' 400 page (URIError), after the match
+        for uri in ["/ical/Class/%ZZ.ics", "/ical/Cl%C0%AEss/SYN.ics"] {
+            let (status, headers, body) = send(&t.state, uri, &[]).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
+            assert_eq!(headers[header::CONTENT_TYPE], "text/html; charset=utf-8", "{uri}");
+            assert!(body.contains("<pre>Bad Request</pre>"), "{uri}: {body}");
+        }
+        // ... but a path that is no route stays the 404 page
+        assert_eq!(send(&t.state, "/ical/Class/%ZZ", &[]).await.0, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
@@ -487,14 +422,18 @@ mod tests {
 
     #[test]
     fn etag_and_freshness() {
-        let etag = etag_of("BEGIN:VCALENDAR\r\n");
+        let etag = etag_of(b"BEGIN:VCALENDAR\r\n");
         assert!(etag.starts_with("W/\"11-"), "{etag}");
-        assert_eq!(etag, etag_of("BEGIN:VCALENDAR\r\n"));
         let mut headers = HeaderMap::new();
         headers.insert(header::IF_NONE_MATCH, HeaderValue::from_str(&format!("\"x\", {etag}")).unwrap());
-        assert!(is_fresh(&Method::GET, &headers, &etag));
-        assert!(!is_fresh(&Method::POST, &headers, &etag));
+        let response = calendar_response(&Method::GET, &headers, "Class", "C2", "BEGIN:VCALENDAR\r\n".to_string());
+        assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(response.headers()[header::ETAG], etag.as_str());
+        assert!(!response.headers().contains_key(header::CONTENT_TYPE));
+        let response = calendar_response(&Method::POST, &headers, "Class", "C2", "BEGIN:VCALENDAR\r\n".to_string());
+        assert_eq!(response.status(), StatusCode::OK);
         headers.insert(header::IF_NONE_MATCH, HeaderValue::from_static("*"));
-        assert!(is_fresh(&Method::HEAD, &headers, &etag));
+        let response = calendar_response(&Method::HEAD, &headers, "Class", "C2", "BEGIN:VCALENDAR\r\n".to_string());
+        assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
     }
 }

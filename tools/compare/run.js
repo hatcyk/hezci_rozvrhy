@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 'use strict';
+const crypto = require('crypto');
 // Differential test: the same HTTP requests against the Node server and the
 // Rust port, both on 127.0.0.1 with in-memory fake backends and the same seed.
 // See README.md. Usage:
@@ -267,7 +268,8 @@ function headerView(res) {
             view[k] = value;
         }
     }
-    if (res.headers.etag !== undefined) { view['etag'] = '<etag>'; used('ETag value and weak/strong flag (only presence is compared; the 304 answers show whether validation works)'); }
+    // the kind here; compareResponses compares the exact value when the bodies were compared unaltered
+    if (res.headers.etag !== undefined) view['etag'] = /^W\//.test(String(res.headers.etag)) ? '<weak etag>' : '<strong etag>';
     return view;
 }
 
@@ -330,11 +332,55 @@ function compareResponses(spec, node, rust, ctxs, now) {
     // headers (content-length only when the body was not altered by a normalisation)
     // (not for HEAD: the length of a body that is not sent cannot be judged once ids/timestamps differ in length)
     if (!bodyAltered && spec.method !== 'HEAD') { hn['content-length'] = node.headers['content-length']; hr['content-length'] = rust.headers['content-length']; }
+    // the ETag value is a hash of the body (Express res.send) or size + mtime of the same file (send): exact,
+    // unless the body was normalised (timestamps, ids, ports), differs anyway (reported as a body difference)
+    // or is not there to judge (HEAD, 304)
+    // (a body the comparison only judged equal within a tolerance, e.g. a generated time 1 ms apart, counts as different)
+    const bodyExact = Buffer.compare(node.body, rust.body) === 0 || (sortedJson(node.body) !== undefined && sortedJson(node.body) === sortedJson(rust.body));
+    let exactEtag = false;
+    if (bodyExact && !bodyAltered && !diffs.some(d => d.kind === 'body') && spec.method !== 'HEAD' && node.status !== 304 && rust.status !== 304) {
+        exactEtag = true;
+        if (node.headers.etag !== undefined) hn['etag'] = node.headers.etag;
+        if (rust.headers.etag !== undefined) hr['etag'] = rust.headers.etag;
+    } else if (node.headers.etag !== undefined || rust.headers.etag !== undefined) {
+        used('ETag value of a normalised or different body, a HEAD answer or a 304 (only weak/strong/absent compared)');
+    }
     // HEAD / 304: content-length of an empty body is not meaningful to compare when bodies were altered
     for (const k of new Set([...Object.keys(hn), ...Object.keys(hr)])) {
-        if (hn[k] !== hr[k]) add(`header:${k}`, { node: hn[k] ?? '<absent>', rust: hr[k] ?? '<absent>' });
+        if (hn[k] === hr[k]) continue;
+        const d = { node: hn[k] ?? '<absent>', rust: hr[k] ?? '<absent>' };
+        // equal JSON written in another key order: the Rust bytes must be exactly the Node value with
+        // every object's keys sorted (serde_json), and the Rust ETag the Express ETag of those bytes
+        if (k === 'etag' && exactEtag && node.headers.etag !== undefined && rust.headers.etag !== undefined) {
+            d.keyOrderOnly = sortedJsonEquals(node.body, rust.body) && rust.headers.etag === expressEtag(rust.body);
+        }
+        add(`header:${k}`, d);
     }
     return diffs;
+}
+
+/** `etag(body)` of Express' res.send: weak, byte length in hex, 27 characters of the base64 SHA-1. */
+function expressEtag(buf) {
+    return `W/"${buf.length.toString(16)}-${crypto.createHash('sha1').update(buf).digest('base64').substring(0, 27)}"`;
+}
+
+/** A JSON body re-written with sorted object keys (UTF-8 byte order, as a Rust BTreeMap); undefined if it is no JSON. */
+function sortedJson(buf) {
+    let value;
+    try { value = JSON.parse(textOf(buf)); } catch { return undefined; }
+    const byBytes = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b));
+    const write = (v) => {
+        if (Array.isArray(v)) return `[${v.map(write).join(',')}]`;
+        if (v && typeof v === 'object') return `{${Object.keys(v).sort(byBytes).map(k => `${JSON.stringify(k)}:${write(v[k])}`).join(',')}}`;
+        return JSON.stringify(v);
+    };
+    return write(value);
+}
+
+/** The Node body with sorted keys is exactly the Rust body (and the Node bytes were not sorted already). */
+function sortedJsonEquals(nodeBuf, rustBuf) {
+    const sorted = sortedJson(nodeBuf);
+    return sorted !== undefined && sorted !== textOf(nodeBuf) && sorted === textOf(rustBuf);
 }
 
 function truncate(s, n = 600) { return s.length > n ? `${s.slice(0, n)}… (${s.length} chars)` : s; }
@@ -461,7 +507,7 @@ function writeReport({ all, perScenario, ms }) {
     for (const s of perScenario) out.push(`| ${s.name} | ${s.requests} | ${Object.keys(s.env).length ? '`' + Object.entries(s.env).map(([k, v]) => `${k}=${/SECRET|TOKEN/.test(k) ? '<set>' : v}`).join(' ') + '`' : '(defaults)'} |`);
     out.push('', '## Normalisations applied', '', 'Rules that treated legitimately different values as equal (count = how often a rule fired):', '');
     for (const [rule, count] of [...norm.applied.entries()].sort((a, b) => b[1] - a[1])) out.push(`- ${rule}: ${count}`);
-    out.push('- The `Date`, `Connection`, `Keep-Alive`, `Content-Length` (not for HEAD, and not when the body was normalised) and `Transfer-Encoding` headers are not compared; `ETag` is compared by kind only (weak/strong/absent), `Vary` as a set; `X-Powered-By` is covered by the `x-*` rule (absent on both).',
+    out.push('- The `Date`, `Connection`, `Keep-Alive`, `Content-Length` (not for HEAD, and not when the body was normalised) and `Transfer-Encoding` headers are not compared; `ETag` exactly (by kind only, weak/strong/absent, when the body was normalised, for HEAD and for 304), `Vary` as a set; `X-Powered-By` is covered by the `x-*` rule (absent on both).',
         '- Both servers get the same environment: `PATH`, `TZ=Europe/Prague`, `HOST`, `PORT` (different port), `STATIC_DIR` and the scenario variables. Node additionally gets `NODE_PATH`, `SEED_FILE`; Rust gets `DEV_FAKE_BACKEND=1`, `DEV_SEED_FILE`. Both run in an empty temporary directory with no other variables.', '');
     const known = different.filter(r => r.known), notKnown = different.filter(r => !r.known);
     const section = (title, list) => {
@@ -484,11 +530,9 @@ function writeReport({ all, perScenario, ms }) {
     for (const e of [...byKnown.values()].sort((a, b) => (a.cls + a.id).localeCompare(b.cls + b.id, 'en', { numeric: true }))) out.push(`| ${e.id} | ${e.cls} | ${e.n} | ${e.reason.replace(/\|/g, '\\|')} | ${e.examples.join(', ')} |`);
     out.push('', 'Classes: a = deviation of the Rust port (open), b = documented in PORTING.md, c = artefact of the fake backends, d = Node quirk/bug not copied by Rust.', '');
     section('Differences that are not known', notKnown);
-    const etagOnly = known.filter(r => r.known.every(k => k.id === 'B1'));
-    out.push(`The ${etagOnly.length} requests whose only difference is the missing ETag/304 on a JSON answer (B1) are counted above but not listed again.`, '');
-    section('Known differences (all but B1-only)', known.filter(r => !etagOnly.includes(r)));
+    section('Known differences', known);
     fs.writeFileSync(path.join(RESULTS, 'report.md'), out.join('\n') + '\n');
-    fs.writeFileSync(path.join(RESULTS, 'diff.json'), JSON.stringify({ total, identical: same, open: different.filter(r => r.known && r.known.some(x => x.cls === 'a')).length, different: different.length, unknown, scenarios: perScenario, normalisations: Object.fromEntries(norm.applied), etagOnly: different.filter(r => r.known && r.known.every(k => k.id === 'B1')).map(r => r.id), differences: different.filter(r => !(r.known && r.known.every(k => k.id === 'B1'))) }, null, 1) + '\n');
+    fs.writeFileSync(path.join(RESULTS, 'diff.json'), JSON.stringify({ total, identical: same, open: different.filter(r => r.known && r.known.some(x => x.cls === 'a')).length, different: different.length, unknown, scenarios: perScenario, normalisations: Object.fromEntries(norm.applied), differences: different }, null, 1) + '\n');
     return { total, same, different: different.length, unknown };
 }
 function cell(v, n = 160) {

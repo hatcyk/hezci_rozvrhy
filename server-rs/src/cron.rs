@@ -9,8 +9,9 @@
 //! Bookkeeping is best effort: a store failure while logging must never fail
 //! the job itself.
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, app_error_message, thrown_error_text};
 use crate::fcm;
+use crate::js_compat::js_slice;
 use crate::prefetch::{self, PrefetchOptions, RunStatus};
 use crate::state::AppState;
 use crate::store::{self, Op, Precondition, Query, Write};
@@ -46,8 +47,8 @@ pub const MAX_AGE_SCHOOL_HOURS_MIN: i64 = 120;
 pub const MAX_AGE_OTHERWISE_MIN: i64 = 12 * 60;
 
 const MAX_ERROR_LENGTH: usize = 500;
-/// Read-modify-write attempts on `system/health` (the Firestore transaction limit).
-const HEALTH_ATTEMPTS: usize = 5;
+/// Read-modify-write attempts on `system/health`.
+const HEALTH_ATTEMPTS: usize = store::CONTENTION_ATTEMPTS;
 /// Rows deleted per batch by the cleanup (Firestore batch limit).
 const CLEANUP_CHUNK: usize = 500;
 const NETWORK_MARKERS: [&str; 8] = [
@@ -144,24 +145,9 @@ fn parse_instant(value: &Value) -> Option<DateTime<Utc>> {
     store::as_ts(value).or_else(|| {
         value
             .as_str()
-            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-            .map(|d| d.with_timezone(&Utc))
+            .and_then(crate::js_date::parse)
+            .and_then(DateTime::from_timestamp_millis)
     })
-}
-
-fn app_error_message(error: &AppError) -> String {
-    match error {
-        AppError::NotFound(m)
-        | AppError::BadRequest(m)
-        | AppError::Unauthorized(m)
-        | AppError::Forbidden(m)
-        | AppError::Conflict(m)
-        | AppError::TooManyRequests(m)
-        | AppError::Upstream(m)
-        | AppError::Store(m)
-        | AppError::Config(m) => m.clone(),
-        AppError::Other(e) => e.to_string(),
-    }
 }
 
 fn parse_status(text: &str) -> Option<RunStatus> {
@@ -280,22 +266,9 @@ fn error_text(value: &Value) -> Option<String> {
     })
 }
 
-/// The first 500 UTF-16 units of the text; None when empty.
+/// `text.slice(0, 500)` (UTF-16 units, a cut pair stored as U+FFFD); None when empty.
 fn truncate_error(text: &str) -> Option<String> {
-    if text.is_empty() {
-        return None;
-    }
-    let mut units = 0;
-    let mut out = String::new();
-    for ch in text.chars() {
-        let width = ch.len_utf16();
-        if units + width > MAX_ERROR_LENGTH {
-            break;
-        }
-        units += width;
-        out.push(ch);
-    }
-    Some(out)
+    (!text.is_empty()).then(|| js_slice(text, MAX_ERROR_LENGTH))
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -399,7 +372,7 @@ pub async fn record_run(state: &AppState, mut input: RunInput) -> RunDoc {
     let run = build_run_doc(input, now);
     if let Err(e) = write_run(state, &run, now).await {
         error!(
-            "⚠️  Failed to record {} run: {}",
+            "❌ Failed to record {} run: {}",
             run.job,
             app_error_message(&e)
         );
@@ -416,9 +389,14 @@ async fn write_run(state: &AppState, run: &RunDoc, now: DateTime<Utc>) -> AppRes
     Ok(())
 }
 
-/// The read-modify-write of `system/health` (a transaction in Node).
+/// The read-modify-write of `system/health` (a transaction in Node). Retried while other
+/// runs win the race; when every attempt lost, the error is returned (and logged by
+/// `record_run`), never a silent success.
 async fn update_health(state: &AppState, run: &RunDoc, now: DateTime<Utc>) -> AppResult<()> {
-    for _ in 0..HEALTH_ATTEMPTS {
+    for attempt in 0..HEALTH_ATTEMPTS {
+        if attempt > 0 {
+            store::contention_backoff(attempt).await;
+        }
         let current = state.store.get_doc(HEALTH_PATH).await?;
         let next = next_health(current.as_ref().map(|d| &d.data), run, now);
         let precondition = Precondition {
@@ -434,8 +412,8 @@ async fn update_health(state: &AppState, run: &RunDoc, now: DateTime<Utc>) -> Ap
             return Ok(());
         }
     }
-    Err(AppError::Conflict(format!(
-        "{HEALTH_PATH} changed during {HEALTH_ATTEMPTS} attempts"
+    Err(AppError::Store(format!(
+        "{HEALTH_PATH} changed during {HEALTH_ATTEMPTS} attempts, the health update is lost"
     )))
 }
 
@@ -487,7 +465,7 @@ where
                     finished_at: None,
                     status: RunStatus::Error,
                     counts: Map::new(),
-                    error: Some(app_error_message(&e)),
+                    error: Some(thrown_error_text(&e)),
                 },
             )
             .await;
@@ -674,7 +652,9 @@ where
             status
         }
         Err(e) => {
-            let message = app_error_message(&e);
+            // `String((error && error.message) || error)` and `truncateError(error)`: an empty
+            // message is "Error" in both.
+            let message = thrown_error_text(&e);
             let status = classify_error(&message);
             error = Some(message);
             status
@@ -783,7 +763,7 @@ pub async fn trigger_manual_prefetch(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::config::Config;
     use crate::state::TestState;
@@ -792,8 +772,9 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::Arc;
 
-    /// Tests that touch the process-wide prefetch flag (or read it) run one at a time.
-    static TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    /// Tests that touch the process-wide prefetch flag (or read it) run one at a time, also
+    /// against those of `routes::cron`.
+    pub(crate) static TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     fn at(text: &str) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339(text)
@@ -862,6 +843,52 @@ mod tests {
         async fn add(&self, _collection: &str, _data: Value) -> AppResult<String> {
             Err(AppError::Store("UNAVAILABLE".to_string()))
         }
+    }
+
+    /// Store whose every compare-and-set loses (another writer always got there first).
+    struct AlwaysLosesStore {
+        inner: MemoryStore,
+        commits: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait]
+    impl Store for AlwaysLosesStore {
+        async fn get_doc(&self, path: &str) -> AppResult<Option<Doc>> {
+            self.inner.get_doc(path).await
+        }
+        async fn list(&self, collection: &str, query: Query) -> AppResult<Vec<Doc>> {
+            self.inner.list(collection, query).await
+        }
+        async fn count(&self, collection: &str, query: Query) -> AppResult<usize> {
+            self.inner.count(collection, query).await
+        }
+        async fn commit(&self, writes: Vec<Write>, preconditions: Vec<Precondition>) -> AppResult<bool> {
+            if preconditions.is_empty() {
+                return self.inner.commit(writes, preconditions).await;
+            }
+            self.commits.fetch_add(1, Ordering::SeqCst);
+            Ok(false)
+        }
+        async fn add(&self, collection: &str, data: Value) -> AppResult<String> {
+            self.inner.add(collection, data).await
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_health_update_that_loses_every_race_is_an_error_not_a_silent_success() {
+        let mut ts = test_state("2026-11-04T09:00:00Z");
+        let store = Arc::new(AlwaysLosesStore { inner: MemoryStore::new(), commits: Default::default() });
+        ts.state.store = store.clone();
+        let run = build_run_doc(input("prefetch", RunStatus::Ok), at("2026-11-04T09:00:00Z"));
+        let result = update_health(&ts.state, &run, at("2026-11-04T09:00:00Z")).await;
+        let message = app_error_message(&result.expect_err("the lost update is an error"));
+        assert!(message.contains("the health update is lost"), "{message}");
+        assert_eq!(store.commits.load(Ordering::SeqCst), HEALTH_ATTEMPTS);
+        // record_run still stores the run itself and only logs the lost health update
+        let recorded = record_run(&ts.state, input("prefetch", RunStatus::Ok)).await;
+        assert_eq!(recorded.status, RunStatus::Ok);
+        assert_eq!(docs_in(&store.inner, "runs/").len(), 1);
+        assert!(store.inner.get("system/health").await.unwrap().is_none());
     }
 
     fn docs_in(store: &MemoryStore, prefix: &str) -> Vec<Value> {
@@ -1320,6 +1347,26 @@ mod tests {
         let outcome = first.expect("first run").expect("first run is not skipped");
         assert_eq!(outcome.run.status, RunStatus::Ok);
         assert_eq!(outcome.run.trigger, "http");
+        assert!(!is_prefetch_running());
+    }
+
+    #[tokio::test]
+    async fn parallel_manual_prefetches_take_the_flag_once() {
+        let _lock = TEST_LOCK.lock().await;
+        let barrier = std::sync::Barrier::new(16);
+        let guards: Vec<Option<RunningGuard>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..16)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        RunningGuard::acquire()
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().expect("thread")).collect()
+        });
+        assert_eq!(guards.iter().filter(|g| g.is_some()).count(), 1);
+        drop(guards);
         assert!(!is_prefetch_running());
     }
 

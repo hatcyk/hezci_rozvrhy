@@ -55,8 +55,8 @@ const PREFERENCE_KEYS_BY_CHANGE_TYPE: [(&str, &[&str]); 3] = [
 /// that was never stored.
 const DEFAULT_ENABLED_CHANGES: [&str; 3] = ["lesson_removed", "substitution", "room_change"];
 
-/// Attempts of the claim transaction (the Firestore `runTransaction` default).
-const CLAIM_ATTEMPTS: usize = 5;
+/// Attempts of the claim transaction.
+const CLAIM_ATTEMPTS: usize = crate::store::CONTENTION_ATTEMPTS;
 
 /// Firestore batch limit used by the backfill and the cleanup.
 const BATCH_SIZE: usize = 450;
@@ -632,7 +632,10 @@ pub async fn get_users_watching_timetable(
 /// Claims a change document: `sent` false → true, in a transaction. Returns its
 /// data when this run won the claim; None when it was already sent or vanished.
 async fn try_claim_change(store: &dyn Store, clock: &dyn Clock, doc: &Doc) -> AppResult<Option<Value>> {
-    for _ in 0..CLAIM_ATTEMPTS {
+    for attempt in 0..CLAIM_ATTEMPTS {
+        if attempt > 0 {
+            crate::store::contention_backoff(attempt).await;
+        }
         let fresh = match store.get_doc(&doc.path).await? {
             Some(fresh) => fresh,
             None => return Ok(None),

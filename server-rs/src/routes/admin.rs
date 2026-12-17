@@ -20,12 +20,11 @@
 //! the extractor [`AdminAuth`], which every handler and both fallbacks take first. The response
 //! headers (`Cache-Control: no-store`, `X-Robots-Tag`) are a stateless layer on the outside.
 use crate::admin::{self, AttemptLimiter};
-use crate::auth_middleware::{bearer_token, error_response, is_production_env, safe_equal};
-use crate::error::AppError;
-use crate::error::AppResult;
+use crate::auth_middleware::{bearer_token_js, error_response, is_production_env, safe_equal};
+use crate::error::{AppError, AppResult, app_error_message};
 use crate::rate_limit::socket_ip;
 pub use crate::rate_limit::{client_ip, rate_limit_key};
-use crate::routes::csp_report::not_found;
+use crate::routes::express::{express_json, not_found};
 use crate::state::AppState;
 use axum::Router;
 use axum::extract::{Extension, FromRequestParts, OriginalUri, RawQuery, Request, State};
@@ -78,6 +77,9 @@ fn router_with_limiter(limiter: Arc<AttemptLimiter>) -> Router<AppState> {
         .fallback(unmatched)
         .layer(Extension(limiter))
         .layer(middleware::from_fn(admin_headers))
+        // the app-wide body parser runs before the router (a no-op inside the app): a malformed
+        // body is Express' 400 page, without the checks, the admin headers or an audit record
+        .layer(middleware::from_fn(express_json))
 }
 
 /// The client of an admin request that passed the checks.
@@ -118,14 +120,15 @@ impl FromRequestParts<AppState> for AdminAuth {
         let ip = client_ip(&parts.headers, socket.as_deref(), config);
         let key = rate_limit_key(&ip);
         let now = state.clock.now().timestamp_millis();
-        let status = limiter.status(&key, now);
-        if status.locked {
-            return Err(locked_response(status.retry_after_sec));
-        }
 
-        // 3. The secret from the Authorization header only, compared in constant time.
-        if !safe_equal(bearer_token(&parts.headers).unwrap_or(""), secret) {
-            let failure = limiter.fail(&key, now);
+        // 3. The secret from the Authorization header only, compared in constant time. A locked
+        // address is refused whatever it sends. The lock check and the count (or the reset) are
+        // one step of the limiter: parallel guesses cannot all pass the check before one counts.
+        if !safe_equal(bearer_token_js(&parts.headers).as_deref().unwrap_or(""), secret) {
+            let failure = match limiter.fail_unless_locked(&key, now) {
+                Ok(failure) => failure,
+                Err(status) => return Err(locked_response(status.retry_after_sec)),
+            };
             // One record per burst (first failure, lock-out), not one per guess.
             if failure.first || failure.locked_now {
                 let action = if failure.locked_now { "auth_locked" } else { "auth_failed" };
@@ -139,7 +142,9 @@ impl FromRequestParts<AppState> for AdminAuth {
             return Err(error_response(StatusCode::UNAUTHORIZED, json!({"error": MSG_INVALID})));
         }
 
-        limiter.reset(&key);
+        if let Err(status) = limiter.reset_unless_locked(&key, now) {
+            return Err(locked_response(status.retry_after_sec));
+        }
         Ok(AdminAuth { ip })
     }
 }
@@ -199,18 +204,20 @@ async fn view(state: &AppState, ip: &str, action: &str, result: AppResult<(Value
     }
 }
 
-/// The status of an error and its message (the message is shown only below 500).
+/// The status of an error (`error.status || 500`) and its bare message (shown only below 500).
 fn error_answer(error: &AppError) -> (StatusCode, String) {
-    match error {
-        AppError::BadRequest(m) => (StatusCode::BAD_REQUEST, m.clone()),
-        AppError::Unauthorized(m) => (StatusCode::UNAUTHORIZED, m.clone()),
-        AppError::Forbidden(m) => (StatusCode::FORBIDDEN, m.clone()),
-        AppError::NotFound(m) => (StatusCode::NOT_FOUND, m.clone()),
-        AppError::Conflict(m) => (StatusCode::CONFLICT, m.clone()),
-        AppError::TooManyRequests(m) => (StatusCode::TOO_MANY_REQUESTS, m.clone()),
-        AppError::Upstream(m) | AppError::Store(m) | AppError::Config(m) => (StatusCode::INTERNAL_SERVER_ERROR, m.clone()),
-        AppError::Other(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    }
+    let status = match error {
+        AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
+        AppError::Unauthorized(_) => StatusCode::UNAUTHORIZED,
+        AppError::Forbidden(_) => StatusCode::FORBIDDEN,
+        AppError::NotFound(_) => StatusCode::NOT_FOUND,
+        AppError::Conflict(_) => StatusCode::CONFLICT,
+        AppError::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
+        AppError::Upstream(_) | AppError::Store(_) | AppError::Config(_) | AppError::Other(_) => {
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+    };
+    (status, app_error_message(error))
 }
 
 /// A field of a response body, `null` when absent (the JS `body.field`).
@@ -565,6 +572,80 @@ mod tests {
             assert_eq!(get(&app, "/health", Some("Bearer wrong")).await.status, StatusCode::UNAUTHORIZED);
         }
         assert_eq!(get(&app, "/health", Some("Bearer wrong")).await.status, StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[tokio::test]
+    async fn bodies_that_do_not_parse_are_refused_before_the_checks() {
+        let t = setup(&[("ADMIN_SECRET", SECRET), ("GITHUB_DISPATCH_TOKEN", "ghp_x"), ("GITHUB_REPO", "a/b")]);
+        let app = build_app(&t, small_limiter());
+        let right = format!("Bearer {SECRET}");
+        let big = format!("{{\"a\":\"{}\"}}", "x".repeat(60 * 1024));
+        for (auth, body, status) in [
+            (right.as_str(), "{", StatusCode::BAD_REQUEST),
+            ("Bearer wrong", "{", StatusCode::BAD_REQUEST),
+            (right.as_str(), big.as_str(), StatusCode::PAYLOAD_TOO_LARGE),
+            ("Bearer wrong", big.as_str(), StatusCode::PAYLOAD_TOO_LARGE),
+        ] {
+            let headers = [("authorization", auth), ("content-type", "application/json")];
+            let reply = send(&app, "POST", "/prefetch/dispatch", &headers, body).await;
+            assert_eq!(reply.status, status, "{auth}");
+            assert!(reply.text().contains("<!DOCTYPE html>"), "{}", reply.text());
+            assert_eq!(reply.header("cache-control"), None, "Express sends the page before the admin router");
+        }
+        assert!(audit_records(&t).await.is_empty(), "nothing audited, nothing counted");
+        assert!(t.http.requests.lock().unwrap().is_empty(), "no dispatch");
+        // and no guess was counted: three wrong secrets are still three 401/429 answers as usual
+        assert_eq!(get(&app, "/health", Some("Bearer wrong")).await.status, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn a_table_full_of_locked_addresses_never_shuts_out_a_new_address() {
+        // room for two addresses, both locked: the administrator from a new address gets in, and a
+        // wrong secret from a new address is a normal 401 that is counted (Node never refuses an
+        // unknown address either); the oldest lock makes room
+        let t = setup(&[("ADMIN_SECRET", SECRET), ("TRUST_PROXY", "1")]);
+        let limiter = AttemptLimiter::new(AttemptLimiterOptions { max: 2, window_ms: 60_000, lock_ms: 60_000, max_entries: 2 });
+        let app = build_app(&t, limiter);
+        let from = |ip: &'static str, auth: &str| {
+            let (app, auth) = (app.clone(), auth.to_string());
+            async move { send(&app, "GET", "/health", &[("authorization", auth.as_str()), ("x-real-ip", ip)], "").await }
+        };
+        for ip in ["203.0.113.1", "203.0.113.2"] {
+            assert_eq!(from(ip, "Bearer wrong").await.status, StatusCode::UNAUTHORIZED);
+            assert_eq!(from(ip, "Bearer wrong").await.status, StatusCode::TOO_MANY_REQUESTS, "{ip} locked");
+        }
+        let right = format!("Bearer {SECRET}");
+        assert_eq!(from("203.0.113.3", &right).await.status, StatusCode::OK, "the right secret from a new address");
+        let wrong = from("203.0.113.4", "Bearer wrong").await;
+        assert_eq!(wrong.status, StatusCode::UNAUTHORIZED, "a wrong secret from a new address is compared");
+        assert_eq!(from("203.0.113.4", "Bearer wrong").await.status, StatusCode::TOO_MANY_REQUESTS, "and counted");
+        assert_eq!(from("203.0.113.2", &right).await.status, StatusCode::TOO_MANY_REQUESTS, "the younger lock stands");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn parallel_guesses_get_no_more_tries_than_the_limit() {
+        // max 3: of 16 parallel wrong guesses exactly 3 are compared (401), the others see the lock
+        for _ in 0..30 {
+            let t = setup(&[("ADMIN_SECRET", SECRET)]);
+            let app = build_app(&t, small_limiter());
+            let tasks: Vec<_> = (0..16)
+                .map(|_| {
+                    let app = app.clone();
+                    tokio::spawn(async move { get(&app, "/health", Some("Bearer wrong")).await.status })
+                })
+                .collect();
+            let mut unauthorized = 0;
+            for task in tasks {
+                match task.await.expect("task") {
+                    StatusCode::UNAUTHORIZED => unauthorized += 1,
+                    StatusCode::TOO_MANY_REQUESTS => {}
+                    other => panic!("{other}"),
+                }
+            }
+            assert_eq!(unauthorized, 2, "the third guess locks and answers 429 itself");
+            // the right secret does not lift the lock
+            assert_eq!(get(&app, "/health", Some(&format!("Bearer {SECRET}"))).await.status, StatusCode::TOO_MANY_REQUESTS);
+        }
     }
 
     #[tokio::test]

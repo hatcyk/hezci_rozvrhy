@@ -1,6 +1,7 @@
 //! Port of `backend/notification-tracker.js`: Firestore-based deduplication of
 //! lesson reminders (collection `lesson_notifications_sent`).
 use crate::error::{AppError, AppResult};
+use crate::js_compat::js_slice;
 use crate::ports::Clock;
 use crate::store::{Op, Query, Store, Write};
 use chrono::{DateTime, Days, SecondsFormat, Utc};
@@ -108,7 +109,7 @@ pub async fn finish_reminder(
         fields["successCount"] = json!(count);
     }
     if let Some(text) = outcome.error.as_deref().filter(|e| !e.is_empty()) {
-        fields["error"] = json!(text.chars().take(ERROR_MAX_CHARS).collect::<String>());
+        fields["error"] = json!(js_slice(text, ERROR_MAX_CHARS));
     }
     if let Err(e) = store.update(&path, fields).await {
         error!("[RECORD ERROR] Failed to finish reminder {}: {e}", reminder_doc_id(user_id, date, lesson_hour));

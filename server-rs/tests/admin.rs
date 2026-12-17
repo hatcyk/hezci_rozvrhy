@@ -18,6 +18,7 @@ use lepsi_rozvrh_server::admin::{self, DispatchConfig};
 use lepsi_rozvrh_server::config::Config;
 use lepsi_rozvrh_server::error::{AppError, AppResult};
 use lepsi_rozvrh_server::routes::admin as admin_routes;
+use lepsi_rozvrh_server::routes::mount;
 use lepsi_rozvrh_server::state::{AppState, TestState};
 use lepsi_rozvrh_server::store::{Doc, Query, Store, Write};
 use serde_json::{Map, Value, json};
@@ -93,6 +94,9 @@ fn diff(path: &str, actual: &Value, expected: &Value, out: &mut Vec<String>) {
             }
         }
         (a, e) if a == e => {}
+        // `slice()` that cuts an emoji leaves a lone surrogate at the end; the generator dropped
+        // it, Rust writes U+FFFD (what Firestore stores and a JSON client shows).
+        (Value::String(a), Value::String(e)) if a.strip_suffix('\u{FFFD}') == Some(e.as_str()) => {}
         (a, e) => out.push(format!("{path}: rust {}, js {}", short(a), short(e))),
     }
 }
@@ -112,7 +116,8 @@ fn canon(value: &Value) -> String {
             (None, Some(u)) => u.to_string(),
             _ => format!("{}", n.as_f64().unwrap_or(f64::NAN)),
         },
-        Value::String(s) => serde_json::to_string(s).expect("string"),
+        // The generator dropped the lone surrogate a cut `slice()` leaves; Rust has U+FFFD there.
+        Value::String(s) => serde_json::to_string(s.strip_suffix('\u{FFFD}').unwrap_or(s)).expect("string"),
         Value::Array(items) => format!("[{}]", items.iter().map(canon).collect::<Vec<_>>().join(",")),
         Value::Object(map) => {
             let sorted: BTreeMap<&String, &Value> = map.iter().collect();
@@ -768,7 +773,9 @@ async fn the_github_token_never_leaves_the_server() {
     let env = json!({"GITHUB_DISPATCH_TOKEN": TOKEN, "GITHUB_REPO": "hatcyk/hezci_rozvrhy", "ADMIN_SECRET": SECRET});
     let url = "https://api.github.com/repos/hatcyk/hezci_rozvrhy/actions/workflows/prefetch.yml/dispatches";
     // every kind of GitHub failure, some of them echoing the token the way a proxy or a debug page might
-    let answers: Vec<(Option<(u16, String)>, Option<String>)> = vec![
+    // (GitHub status and body, or the network error)
+    type Answer = (Option<(u16, String)>, Option<String>);
+    let answers: Vec<Answer> = vec![
         (Some((401, json!({"message": "Bad credentials"}).to_string())), None),
         (Some((401, json!({"message": format!("Bad credentials for {TOKEN}")}).to_string())), None),
         (Some((404, json!({"message": "Not Found"}).to_string())), None),
@@ -890,7 +897,8 @@ async fn run_router_scenario(fixture: &Value, scenario: &Value) -> Vec<String> {
     let secret = env.get("ADMIN_SECRET").and_then(Value::as_str).unwrap_or("").to_string();
     let docs = seed_docs(fixture, "main");
     let s = setup(config_from(env), docs, NOW_MS, scenario.get("fail").filter(|v| !v.is_null()), scenario.get("failAdd").filter(|v| !v.is_null()), scenario.get("failSlot").filter(|v| !v.is_null()), None).await;
-    let app = Router::new().nest("/api/admin", admin_routes::router()).with_state(s.state.clone());
+    // mounted like the app does (`app.use('/api/admin', router)`, including `/api/admin/`)
+    let app = mount(Router::new(), "/api/admin", admin_routes::router()).with_state(s.state.clone());
     let replies: Vec<Value> = scenario["fetch"].as_array().cloned().unwrap_or_default();
     let repo = env.get("GITHUB_REPO").and_then(Value::as_str).unwrap_or("");
     let url = format!("https://api.github.com/repos/{repo}/actions/workflows/prefetch.yml/dispatches");
@@ -1067,8 +1075,8 @@ async fn a_no_break_space_around_the_scheme_is_white_space_like_in_node() {
 #[tokio::test]
 async fn the_mount_point_with_a_trailing_slash_runs_the_checks_like_node() {
     // Express answers `/api/admin/` through the router: 401 / 429 first, then its 404 page, all `no-store`.
-    // axum's `nest("/api/admin")` does not route `/api/admin/` to the nested router at all: an empty 404
-    // without the checks and without the headers (nothing is leaked, nothing is counted either).
+    // axum's `nest("/api/admin")` alone does not route `/api/admin/` to the nested router (an empty 404
+    // without the checks); `routes::mount` hands it to the router like Express.
     run_scenarios(&["mount-root-slash"]).await;
 }
 
@@ -1117,7 +1125,7 @@ async fn call(app: &Router, method: &str, path: &str, auth: Option<&str>, socket
 }
 
 fn router_app(t: &TestState) -> Router {
-    Router::new().nest("/api/admin", admin_routes::router()).with_state(t.state.clone())
+    mount(Router::new(), "/api/admin", admin_routes::router()).with_state(t.state.clone())
 }
 
 #[tokio::test]
@@ -1139,6 +1147,8 @@ async fn every_answer_of_the_admin_api_is_no_store_and_noindex() {
         ("GET", "/api/admin/runs?job=nope", Some(auth.as_str())),
         ("GET", "/api/admin/runs?job=nope", Some(auth.as_str())),
         ("GET", "/api/admin", Some(auth.as_str())),
+        ("GET", "/api/admin/", Some(auth.as_str())),
+        ("GET", "/api/admin/", None),
     ] {
         answers.push((path, call(&app, method, path, bearer, "198.51.100.1").await));
     }

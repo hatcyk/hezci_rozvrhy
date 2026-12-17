@@ -10,7 +10,8 @@ use crate::js_compat::{is_js_whitespace, js_trim};
 /// `DEFAULT_CORS_ORIGINS` of routes/index.js.
 pub const DEFAULT_CORS_ORIGINS: [&str; 2] = ["http://localhost:3000", "http://127.0.0.1:3000"];
 
-#[derive(Debug, Clone, Default)]
+/// `Debug` is written by hand: it never prints a secret (see the impl below).
+#[derive(Clone, Default)]
 pub struct Config {
     /// index.js: `process.env.PORT || 3000`, given to `app.listen` (a numeric string
     /// is read like JS `Number()`); 3000 when unset, empty or not a port number.
@@ -49,6 +50,39 @@ pub struct Config {
     /// Every variable as read, for flags that modules look up themselves
     /// (LESSON_REMINDER_ENABLED, LESSON_REMINDER_DEBUG, ...).
     pub raw: HashMap<String, String>,
+}
+
+/// `Some("<redacted>")` / `None` in the `Debug` output.
+fn redacted(value: &Option<String>) -> Option<&'static str> {
+    value.as_ref().map(|_| "<redacted>")
+}
+
+impl std::fmt::Debug for Config {
+    /// Secrets (admin and cron secret, Bakaláři login, the service account) are only
+    /// marked as set; of `raw`, every variable, only the names are printed.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut names: Vec<&str> = self.raw.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        f.debug_struct("Config")
+            .field("port", &self.port)
+            .field("host", &self.host)
+            .field("debug", &self.debug)
+            .field("node_env", &self.node_env)
+            .field("vercel", &self.vercel)
+            .field("cors_origins", &self.cors_origins)
+            .field("admin_secret", &redacted(&self.admin_secret))
+            .field("cron_secret", &redacted(&self.cron_secret))
+            .field("bakalari_username", &redacted(&self.bakalari_username))
+            .field("bakalari_password", &redacted(&self.bakalari_password))
+            .field("bakalari_user_agent", &self.bakalari_user_agent)
+            .field("prefetch_concurrency", &self.prefetch_concurrency)
+            .field("firebase_service_account", &redacted(&self.firebase_service_account))
+            .field("firebase_service_account_path", &self.firebase_service_account_path)
+            .field("run_scheduler", &self.run_scheduler)
+            .field("run_reminders", &self.run_reminders)
+            .field("raw", &names)
+            .finish()
+    }
 }
 
 impl Config {
@@ -318,5 +352,28 @@ mod tests {
             vec!["https://a.example", "https://b.example"]
         );
         assert!(config(&[("CORS_ORIGINS", ",/,")]).cors_origins.is_empty());
+    }
+
+    #[test]
+    fn debug_prints_no_secret() {
+        let raw: HashMap<String, String> = [
+            ("ADMIN_SECRET", "admin-s3cret"),
+            ("CRON_SECRET", "cron-s3cret"),
+            ("BAKALARI_USERNAME", "user-name"),
+            ("BAKALARI_PASSWORD", "pass-word"),
+            ("FIREBASE_SERVICE_ACCOUNT", r#"{"private_key":"-----BEGIN PRIVATE KEY-----"}"#),
+            ("GITHUB_DISPATCH_TOKEN", "ghp_t0ken"),
+            ("SOME_OTHER_KEY", "other-value"),
+            ("PORT", "8080"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let debug = format!("{:?} {:#?}", Config::from_map(raw.clone()), Config::from_map(raw));
+        for secret in ["admin-s3cret", "cron-s3cret", "user-name", "pass-word", "PRIVATE KEY", "ghp_t0ken", "other-value"] {
+            assert!(!debug.contains(secret), "{secret}: {debug}");
+        }
+        assert!(debug.contains("port: 8080") && debug.contains("GITHUB_DISPATCH_TOKEN") && debug.contains("<redacted>"), "{debug}");
+        assert!(format!("{:?}", Config::default()).contains("admin_secret: None"));
     }
 }

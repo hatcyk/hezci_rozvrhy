@@ -14,20 +14,16 @@
 use crate::auth_middleware::{AuthUser, authenticate, check_claimed_user_id, error_response};
 use crate::error::AppResult;
 use crate::rate_limit::socket_ip;
-use crate::routes::csp_report::{error_page, not_found};
+use crate::routes::express::{ReqBody, decode_params, express_json, not_found};
 use crate::routes::new_users::admit_new_user;
 use crate::routes::validation::validate_favorites;
 use crate::state::AppState;
-use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::{Path, Request, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
-use axum::Router;
+use axum::{Router, middleware};
 use serde_json::{Value, json};
-
-/// `express.json({ limit: '50kb' })` of routes/index.js (body-parser's "50kb" is 50 × 1024 bytes).
-const JSON_BODY_LIMIT: usize = 50 * 1024;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -36,18 +32,19 @@ pub fn router() -> Router<AppState> {
         .route("/favorites/{userId}/", get(get_favorites).post(post_favorites))
         // Express has no route for other methods: they end in its 404 page.
         .method_not_allowed_fallback(not_found)
+        // a `:userId` that does not decode is Express' 400 page, before the guard
+        .route_layer(middleware::from_fn(decode_params))
+        // the app-wide body parser (a no-op inside the app, where it ran already)
+        .layer(middleware::from_fn(express_json))
 }
 
-async fn get_favorites(State(state): State<AppState>, Path(user_id): Path<String>, request: Request) -> Response {
-    let (parts, body) = request.into_parts();
-    let bytes = match read_body(body).await {
-        Ok(bytes) => bytes,
-        Err(response) => return response,
-    };
-    if let Err(response) = request_body(&parts.headers, &bytes) {
-        return response;
-    }
-    let user = match guard(&state, &user_id, &parts.headers, &bytes).await {
+async fn get_favorites(
+    State(state): State<AppState>,
+    Path(user_id): Path<String>,
+    ReqBody(body): ReqBody,
+    headers: HeaderMap,
+) -> Response {
+    let user = match guard(&state, &user_id, &headers, body.as_ref()).await {
         Ok(user) => user,
         Err(response) => return response,
     };
@@ -60,23 +57,20 @@ async fn get_favorites(State(state): State<AppState>, Path(user_id): Path<String
     }
 }
 
-async fn post_favorites(State(state): State<AppState>, Path(user_id): Path<String>, request: Request) -> Response {
-    let (parts, body) = request.into_parts();
-    let bytes = match read_body(body).await {
-        Ok(bytes) => bytes,
-        Err(response) => return response,
-    };
-    let parsed = match request_body(&parts.headers, &bytes) {
-        Ok(parsed) => parsed,
-        Err(response) => return response,
-    };
-    let user = match guard(&state, &user_id, &parts.headers, &bytes).await {
+async fn post_favorites(
+    State(state): State<AppState>,
+    Path(user_id): Path<String>,
+    ReqBody(body): ReqBody,
+    request: Request,
+) -> Response {
+    let (parts, _) = request.into_parts();
+    let user = match guard(&state, &user_id, &parts.headers, body.as_ref()).await {
         Ok(user) => user,
         Err(response) => return response,
     };
 
-    // `req.body.favoriteTimetables`: a body that is not an object names no list.
-    let favorites = parsed.get("favoriteTimetables").cloned().unwrap_or(Value::Null);
+    // `(req.body || {}).favoriteTimetables`: a body that is not an object names no list.
+    let favorites = body.as_ref().and_then(|b| b.get("favoriteTimetables")).cloned().unwrap_or(Value::Null);
     if let Some(error) = validate_favorites(&favorites) {
         return error_response(StatusCode::BAD_REQUEST, json!({ "error": error }));
     }
@@ -93,11 +87,12 @@ async fn post_favorites(State(state): State<AppState>, Path(user_id): Path<Strin
 
 /// The `requireUser` checks (see `auth_middleware::require_user`): the token; the userId of the
 /// path, which must be a valid id equal to the signed-in uid; a body `userId` must be absent,
-/// empty or that same uid (a stricter rule than Node, as in the middleware).
-async fn guard(state: &AppState, user_id: &str, headers: &HeaderMap, bytes: &[u8]) -> Result<AuthUser, Response> {
+/// empty or that same uid (a stricter rule than Node, as in the middleware). The body is
+/// `req.body` as the app-wide parser left it.
+async fn guard(state: &AppState, user_id: &str, headers: &HeaderMap, body: Option<&Value>) -> Result<AuthUser, Response> {
     let user = authenticate(state, headers).await?;
     check_claimed_user_id(&user.uid, Some(&Value::String(user_id.to_string())))?;
-    let body_claim = serde_json::from_slice::<Value>(bytes).ok().and_then(|parsed| parsed.get("userId").cloned());
+    let body_claim = body.and_then(|parsed| parsed.get("userId")).cloned();
     match body_claim {
         None | Some(Value::Null) => {}
         Some(Value::String(id)) if id.is_empty() || id == user.uid => {}
@@ -109,36 +104,6 @@ async fn guard(state: &AppState, user_id: &str, headers: &HeaderMap, bytes: &[u8
         }
     }
     Ok(user)
-}
-
-/// The whole body, read as `express.json({ limit: '50kb' })` would (413 when bigger).
-async fn read_body(body: Body) -> Result<Bytes, Response> {
-    to_bytes(body, JSON_BODY_LIMIT).await.map_err(|_| error_page(StatusCode::PAYLOAD_TOO_LARGE, "Payload Too Large"))
-}
-
-/// `req.body || {}`: the JSON body of an `application/json` request as express.json parses it
-/// (an empty body is `{}`; a body that is not an object or array is 400, Express' error page).
-/// Any other Content-Type leaves `req.body` undefined, so the handler sees `{}`.
-fn request_body(headers: &HeaderMap, bytes: &[u8]) -> Result<Value, Response> {
-    if !is_json(headers) || bytes.is_empty() {
-        return Ok(json!({}));
-    }
-    let decoded = String::from_utf8_lossy(bytes);
-    let text: &str = decoded.strip_prefix('\u{FEFF}').unwrap_or(&decoded);
-    let first = text.trim_start_matches([' ', '\t', '\n', '\r']).chars().next();
-    if !matches!(first, Some('{' | '[')) {
-        return Err(error_page(StatusCode::BAD_REQUEST, "Bad Request"));
-    }
-    serde_json::from_str::<Value>(text).map_err(|_| error_page(StatusCode::BAD_REQUEST, "Bad Request"))
-}
-
-/// Whether `express.json()` (type-is `application/json`) parses this request's body.
-fn is_json(headers: &HeaderMap) -> bool {
-    headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(';').next())
-        .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"))
 }
 
 /// `prefs.favoriteTimetables || []` of the stored document, as the stored value (not checked).
@@ -212,6 +177,8 @@ mod tests {
     use crate::state::TestState;
     use crate::store::Store;
     use axum::http::{Request as HttpRequest, Method};
+    use axum::body::Body;
+    use axum::http::header;
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 

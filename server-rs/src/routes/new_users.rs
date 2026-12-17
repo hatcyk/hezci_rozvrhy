@@ -34,16 +34,7 @@ pub fn new_users_limit(config: &Config) -> u32 {
 
 /// JavaScript `Number(text)` for an optional string; None for NaN (absent or not numeric).
 fn js_number(text: Option<&str>) -> Option<f64> {
-    let text = text?.trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}');
-    if text.is_empty() {
-        return Some(0.0);
-    }
-    for (prefix, radix) in [("0x", 16), ("0o", 8), ("0b", 2)] {
-        if text.get(..2).is_some_and(|p| p.eq_ignore_ascii_case(prefix)) {
-            return u64::from_str_radix(&text[2..], radix).ok().map(|v| v as f64);
-        }
-    }
-    text.parse::<f64>().ok()
+    crate::js_compat::js_number(text?)
 }
 
 /// `admitNewUser(req, res)`: call right before the write that creates `users/{uid}`.
@@ -55,8 +46,8 @@ fn js_number(text: Option<&str>) -> Option<f64> {
 pub fn admit_new_user(state: &AppState, headers: &HeaderMap, socket_ip: Option<&str>) -> Result<(), Response> {
     let key = rate_limit_key(&client_ip(headers, socket_ip, &state.config));
     let now_ms = state.clock.now().timestamp_millis();
-    let status = state.new_users.status(&key, now_ms);
-    if status.locked {
+    // check and count in one step: parallel creations of one address cannot all pass the check
+    if let Err(status) = state.new_users.fail_unless_locked(&key, now_ms) {
         let mut res = (
             StatusCode::TOO_MANY_REQUESTS,
             Json(json!({
@@ -71,7 +62,6 @@ pub fn admit_new_user(state: &AppState, headers: &HeaderMap, socket_ip: Option<&
         }
         return Err(res);
     }
-    state.new_users.fail(&key, now_ms); // one more new user of this address
     Ok(())
 }
 
@@ -117,6 +107,17 @@ mod tests {
         assert_eq!(new_users_limit(&config(&[("NEW_USERS_PER_IP_LIMIT", "0x10")])), 16);
         assert_eq!(new_users_limit(&config(&[("NEW_USERS_PER_IP_LIMIT", "+7")])), 7);
         assert_eq!(new_users_limit(&config(&[("NEW_USERS_PER_IP_LIMIT", "1e20")])), u32::MAX);
+        // beyond u64: still a number (Number('0x1fffffffffffffffff') = 5.9e20), so the limit saturates
+        assert_eq!(new_users_limit(&config(&[("NEW_USERS_PER_IP_LIMIT", "0x1fffffffffffffffff")])), u32::MAX);
+        assert_eq!(new_users_limit(&config(&[("NEW_USERS_PER_IP_LIMIT", "99999999999999999999999")])), u32::MAX);
+        assert_eq!(new_users_limit(&config(&[("NEW_USERS_PER_IP_LIMIT", "0B101")])), 5);
+        assert_eq!(new_users_limit(&config(&[("NEW_USERS_PER_IP_LIMIT", "0o17")])), 15);
+        // NaN in JS: an empty literal, U+0085 (no JS white space), Rust-only words
+        for nan in ["0x", "\u{85}5", "infinity", "+inf", "NaN", "0x1g"] {
+            assert_eq!(js_number(Some(nan)), None, "{nan:?}");
+        }
+        assert_eq!(js_number(Some("-Infinity")), Some(f64::NEG_INFINITY));
+        assert_eq!(js_number(Some("\u{a0}\u{feff}7\u{2028}")), Some(7.0));
     }
 
     #[tokio::test]
@@ -179,5 +180,26 @@ mod tests {
         let t = TestState::new(config(&[("NEW_USERS_PER_IP_LIMIT", "1")]), at(1_700_000_000));
         assert!(admit_new_user(&t.state, &headers(&[]), None).is_ok());
         assert!(admit_new_user(&t.state, &headers(&[]), None).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_table_full_of_locked_addresses_still_admits_a_new_address() {
+        // limit 1, room for two addresses, both used up (locked): a third address is admitted and
+        // counted (Node never refuses an unknown address); the oldest lock made room for it
+        let t = TestState::new(config(&[]), at(1_700_000_000));
+        let mut state = t.state.clone();
+        state.new_users = std::sync::Arc::new(crate::rate_limit::AttemptLimiter::new(crate::rate_limit::AttemptLimiterOptions {
+            max: 1,
+            window_ms: WINDOW_MS,
+            lock_ms: WINDOW_MS,
+            max_entries: 2,
+        }));
+        let h = headers(&[]);
+        assert!(admit_new_user(&state, &h, Some("198.51.100.1")).is_ok());
+        assert!(admit_new_user(&state, &h, Some("198.51.100.2")).is_ok());
+        assert!(admit_new_user(&state, &h, Some("198.51.100.3")).is_ok(), "a new address is admitted");
+        let again = admit_new_user(&state, &h, Some("198.51.100.3")).expect_err("and counted");
+        assert_eq!(again.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(admit_new_user(&state, &h, Some("198.51.100.2")).is_err(), "the younger lock stands");
     }
 }

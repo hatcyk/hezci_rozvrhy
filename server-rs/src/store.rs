@@ -126,6 +126,22 @@ pub struct Precondition {
     pub version: Option<String>,
 }
 
+/// Attempts of one read-modify-write (`get_doc`, then `commit` with a `Precondition`) before
+/// it gives up with an error. A failed precondition means another writer committed in
+/// between, so with N writers on one document a writer loses at most N - 1 times. Node's
+/// `runTransaction` (5 attempts) rarely aborts because Firestore locks the documents a
+/// transaction read; the optimistic version needs a bound that covers real contention.
+pub const CONTENTION_ATTEMPTS: usize = 50;
+
+/// Wait before attempt `attempt + 1` of a lost read-modify-write: a random 0 to
+/// min(2^attempt, 25) ms, so writers that collided do not collide again in lock-step.
+pub async fn contention_backoff(attempt: usize) {
+    let cap_ms = 1u64 << attempt.min(5);
+    let cap_ms = cap_ms.min(25);
+    let jitter = (uuid::Uuid::new_v4().as_u128() % u128::from(cap_ms + 1)) as u64;
+    tokio::time::sleep(std::time::Duration::from_millis(jitter)).await;
+}
+
 #[async_trait]
 pub trait Store: Send + Sync {
     async fn get_doc(&self, path: &str) -> AppResult<Option<Doc>>;

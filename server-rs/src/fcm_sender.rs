@@ -55,6 +55,17 @@ impl FcmSender {
 #[async_trait]
 impl Messaging for FcmSender {
     async fn send(&self, message: Value) -> SendOutcome {
+        self.post(json!({ "message": message })).await
+    }
+
+    async fn dry_run(&self, message: Value) -> SendOutcome {
+        self.post(json!({ "validate_only": true, "message": message })).await
+    }
+}
+
+impl FcmSender {
+    /// POST `body` to `messages:send` and map the answer.
+    async fn post(&self, body: Value) -> SendOutcome {
         let token = match self.tokens.access_token(&[FCM_SCOPE]).await {
             Ok(token) => token,
             Err(error) => {
@@ -69,8 +80,7 @@ impl Messaging for FcmSender {
             self.base_url,
             self.tokens.project_id()
         );
-        let body = json!({ "message": message }).to_string();
-        let request = HttpRequest::post(url, body)
+        let request = HttpRequest::post(url, body.to_string())
             .header("Authorization", &format!("Bearer {token}"))
             .header("Content-Type", "application/json");
 
@@ -226,6 +236,22 @@ mod tests {
         assert!(request.headers.contains(&("Content-Type".into(), "application/json".into())));
         let body: Value = serde_json::from_str(request.body.as_deref().unwrap_or_default()).unwrap();
         assert_eq!(body, json!({ "message": { "token": "abc", "data": { "title": "Hi" } } }));
+    }
+
+    #[tokio::test]
+    async fn dry_run_posts_validate_only_and_maps_a_rejected_token() {
+        let http = Arc::new(FakeHttp::new());
+        http.respond(&url(), 200, r#"{"name":"projects/demo-project/messages/fake_message_id"}"#);
+        let outcome = sender(http.clone()).dry_run(json!({ "token": "abc", "data": {} })).await;
+        assert!(matches!(outcome, SendOutcome::Sent(_)));
+        let body: Value = serde_json::from_str(http.requests.lock().unwrap()[0].body.as_deref().unwrap_or_default()).unwrap();
+        assert_eq!(body, json!({ "validate_only": true, "message": { "token": "abc", "data": {} } }));
+
+        http.respond(&url(), 400, &fcm_error("INVALID_ARGUMENT", "The registration token is not a valid FCM registration token", "INVALID_ARGUMENT"));
+        assert_eq!(
+            sender(http.clone()).dry_run(json!({ "token": "bad", "data": {} })).await,
+            SendOutcome::InvalidToken(INVALID_REGISTRATION_TOKEN.into())
+        );
     }
 
     #[tokio::test]

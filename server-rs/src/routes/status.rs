@@ -9,8 +9,8 @@
 //! one read, a failed read is not kept.
 use crate::auth_middleware::{error_response, is_production_env};
 use crate::cron;
-use crate::error::AppError;
-use crate::routes::csp_report::not_found;
+use crate::error::app_error_message;
+use crate::routes::express::not_found;
 use crate::state::AppState;
 use axum::Router;
 use axum::extract::{Extension, RawQuery, State};
@@ -102,7 +102,7 @@ fn is_strict(query: Option<&str>) -> bool {
 async fn cached_status(state: &AppState, cache: &Mutex<StatusCache>) -> Result<Value, String> {
     let on_vercel = state.config.var("VERCEL").is_some_and(|v| !v.is_empty());
     if !is_production_env(&state.config) || on_vercel {
-        return cron::get_status(state).await.map_err(|e| error_message(&e));
+        return cron::get_status(state).await.map_err(|e| app_error_message(&e));
     }
 
     let now = state.clock.now();
@@ -114,7 +114,7 @@ async fn cached_status(state: &AppState, cache: &Mutex<StatusCache>) -> Result<V
             None => {
                 slot.last_id += 1;
                 let worker = state.clone();
-                let status = async move { cron::get_status(&worker).await.map_err(|e| error_message(&e)) }
+                let status = async move { cron::get_status(&worker).await.map_err(|e| app_error_message(&e)) }
                     .boxed()
                     .shared();
                 let entry = CacheEntry { id: slot.last_id, at: now, status };
@@ -139,25 +139,10 @@ fn lock(cache: &Mutex<StatusCache>) -> std::sync::MutexGuard<'_, StatusCache> {
     cache.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The text of `error.message` in Node (what `console.error` prints).
-fn error_message(error: &AppError) -> String {
-    match error {
-        AppError::NotFound(m)
-        | AppError::BadRequest(m)
-        | AppError::Unauthorized(m)
-        | AppError::Forbidden(m)
-        | AppError::Conflict(m)
-        | AppError::TooManyRequests(m)
-        | AppError::Upstream(m)
-        | AppError::Store(m)
-        | AppError::Config(m) => m.clone(),
-        AppError::Other(e) => e.to_string(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::AppError;
     use crate::config::Config;
     use crate::state::TestState;
     use crate::store::{Doc, MemoryStore, Precondition, Query, Store, Write};

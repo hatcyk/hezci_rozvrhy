@@ -16,11 +16,11 @@ use crate::auth_middleware::{CronAuth, error_response};
 use crate::cron::{
     CleanupOutcome, PrefetchOutcome, cleanup_old_runs, failed_cleanup, run_job, trigger_manual_prefetch,
 };
-use crate::error::{AppError, AppResult};
+use crate::error::{AppResult, app_error_message};
 use crate::fcm;
 use crate::lesson_reminder::send_lesson_reminders;
 use crate::notification_tracker::cleanup_old_notifications;
-use crate::routes::csp_report::not_found;
+use crate::routes::express::not_found;
 use crate::schedule_calculator::int_from_env;
 use crate::state::AppState;
 use crate::timezone_manager::{DEFAULT_PATTERN, format_prague_time};
@@ -73,21 +73,16 @@ pub enum Budget<T> {
     Pending,
 }
 
-/// Runs the job (`make_job()`) in the background and waits at most `budget` for it
+/// Runs the job (`make_job()`) in its own task and waits at most `budget` for it
 /// (`withBudget` of routes/cron.js). Giving up does not cancel the job: dropping the join
 /// handle only detaches it. `Err` only when the job panicked or was cancelled.
-///
-/// The job is driven by `Handle::block_on` on a blocking thread, not by `tokio::spawn`: the
-/// reminder future does not pass the `Send` check of `tokio::spawn` (a higher-ranked closure
-/// in `lesson_reminder::map_with_concurrency`), and `block_on` does not need `Send`.
 pub async fn run_with_budget<T, F, Fut>(make_job: F, budget: Duration) -> Result<Budget<T>, JoinError>
 where
     F: FnOnce() -> Fut + Send + 'static,
-    Fut: Future<Output = T>,
+    Fut: Future<Output = T> + Send + 'static,
     T: Send + 'static,
 {
-    let runtime = tokio::runtime::Handle::current();
-    let mut task = tokio::task::spawn_blocking(move || runtime.block_on(make_job()));
+    let mut task = tokio::spawn(async move { make_job().await });
     match tokio::time::timeout(budget, &mut task).await {
         Ok(joined) => joined.map(Budget::Finished),
         Err(_elapsed) => Ok(Budget::Pending),
@@ -110,22 +105,6 @@ fn merge_counts(body: &mut Value, counts: &Value) {
         for (key, value) in source {
             target.insert(key.clone(), value.clone());
         }
-    }
-}
-
-/// `error.message` of the Node error: the text without the variant prefix.
-fn error_message(error: &AppError) -> String {
-    match error {
-        AppError::NotFound(m)
-        | AppError::BadRequest(m)
-        | AppError::Unauthorized(m)
-        | AppError::Forbidden(m)
-        | AppError::Conflict(m)
-        | AppError::TooManyRequests(m)
-        | AppError::Upstream(m)
-        | AppError::Store(m)
-        | AppError::Config(m) => m.clone(),
-        AppError::Other(e) => e.to_string(),
     }
 }
 
@@ -220,13 +199,13 @@ async fn start_prefetch(state: &AppState) -> PrefetchStart {
         // Finished during the first poll (nothing to wait for).
         Poll::Ready(Ok(Some(_))) => PrefetchStart::Started,
         Poll::Ready(Err(e)) => {
-            error!("Cron prefetch error: {}", error_message(&e));
+            error!("Cron prefetch error: {}", app_error_message(&e));
             PrefetchStart::Started
         }
         Poll::Pending => {
             tokio::spawn(async move {
                 if let Err(e) = run.await {
-                    error!("Cron prefetch error: {}", error_message(&e));
+                    error!("Cron prefetch error: {}", app_error_message(&e));
                 }
             });
             PrefetchStart::Started
@@ -244,7 +223,7 @@ async fn reminders_job(state: AppState) -> AppResult<Value> {
     })
     .await;
     if let Err(e) = &outcome {
-        error!("Cron lesson reminders error: {}", error_message(e));
+        error!("Cron lesson reminders error: {}", app_error_message(e));
     }
     outcome
 }
@@ -263,7 +242,7 @@ async fn lesson_reminders(_: CronAuth, State(state): State<AppState>) -> Respons
             with_times(json!({ "success": true, "result": outcome["result"].clone() }), now),
         ),
         Ok(Budget::Finished(Err(e))) => {
-            error_response(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": error_message(&e) }))
+            error_response(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": app_error_message(&e) }))
         }
         Ok(Budget::Pending) => {
             warn!("⏳ Lesson reminders still running after {budget_ms} ms - answering early");
@@ -300,8 +279,8 @@ async fn process_notifications(_: CronAuth, State(state): State<AppState>) -> Re
             )
         }
         Err(e) => {
-            error!("Cron process-notifications error: {}", error_message(&e));
-            error_response(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": error_message(&e) }))
+            error!("Cron process-notifications error: {}", app_error_message(&e));
+            error_response(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": app_error_message(&e) }))
         }
     }
 }
@@ -350,8 +329,8 @@ async fn cleanup(_: CronAuth, State(state): State<AppState>) -> Response {
             error_response(StatusCode::OK, with_times(body, now))
         }
         Err(e) => {
-            error!("Cron cleanup error: {}", error_message(&e));
-            error_response(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": error_message(&e) }))
+            error!("Cron cleanup error: {}", app_error_message(&e));
+            error_response(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": app_error_message(&e) }))
         }
     }
 }
@@ -359,6 +338,7 @@ async fn cleanup(_: CronAuth, State(state): State<AppState>) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::AppError;
     use crate::config::Config;
     use crate::cron::is_prefetch_running;
     use crate::error::AppResult;
@@ -376,8 +356,8 @@ mod tests {
 
     const SECRET: &str = "tajemstvi-planovace";
 
-    /// The process-wide prefetch flag is shared by the tests that start a prefetch.
-    static TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    /// The process-wide prefetch flag is shared with the tests of `crate::cron`: one lock.
+    use crate::cron::tests::TEST_LOCK;
 
     fn now() -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 12, 17, 10, 0, 0).unwrap()

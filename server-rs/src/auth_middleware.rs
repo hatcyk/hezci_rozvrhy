@@ -103,35 +103,52 @@ pub fn safe_equal(a: &str, b: &str) -> bool {
 }
 
 /// Token from `Authorization: Bearer <token>` (scheme case-insensitive), `None` otherwise.
-/// Same as the Node regex `^Bearer\s+(\S+)\s*$`i.
+/// Same as the Node regex `^Bearer\s+(\S+)\s*$`i, as UTF-8 text: a token that is no valid
+/// UTF-8 is `None` here; [`bearer_token_js`] gives the string Node compares.
 pub fn bearer_token(headers: &HeaderMap) -> Option<&str> {
-    let header = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
-    if !header.get(..6)?.eq_ignore_ascii_case("bearer") {
+    bearer_bytes(headers).and_then(|token| std::str::from_utf8(token).ok())
+}
+
+/// The token as Node sees it: the header bytes are a latin1 string there (`U+00A0` is
+/// white space for `\s`, so `Bearer\u00a0<token>` is accepted), and the token is
+/// compared or verified as that string.
+pub fn bearer_token_js(headers: &HeaderMap) -> Option<std::borrow::Cow<'_, str>> {
+    let token = bearer_bytes(headers)?;
+    Some(match std::str::from_utf8(token) {
+        Ok(text) if text.is_ascii() => std::borrow::Cow::Borrowed(text),
+        _ => std::borrow::Cow::Owned(token.iter().map(|&b| char::from(b)).collect()),
+    })
+}
+
+/// `\s` of a JS regex on a latin1 string: TAB, LF, VT, FF, CR, space and NBSP.
+fn is_js_space_byte(byte: u8) -> bool {
+    matches!(byte, b'\t' | b'\n' | 0x0b | 0x0c | b'\r' | b' ' | 0xa0)
+}
+
+/// `^Bearer\s+(\S+)\s*$`i on the raw header bytes.
+fn bearer_bytes(headers: &HeaderMap) -> Option<&[u8]> {
+    let header = headers.get(header::AUTHORIZATION)?.as_bytes();
+    let (scheme, rest) = header.split_at_checked(6)?;
+    if !scheme.eq_ignore_ascii_case(b"bearer") || !rest.first().copied().is_some_and(is_js_space_byte) {
         return None;
     }
-    let rest = header.get(6..)?;
-    if !rest.starts_with(char::is_whitespace) {
-        return None;
-    }
-    let rest = rest.trim_start();
-    let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+    let start = rest.iter().position(|&b| !is_js_space_byte(b))?;
+    let rest = &rest[start..];
+    let end = rest.iter().position(|&b| is_js_space_byte(b)).unwrap_or(rest.len());
     let (token, tail) = rest.split_at(end);
-    if token.is_empty() || !tail.trim().is_empty() {
-        return None;
-    }
-    Some(token)
+    tail.iter().all(|&b| is_js_space_byte(b)).then_some(token)
 }
 
 /// Verifies the bearer token. Every failure (missing, malformed, forged, expired, or a
 /// verifier outage) is a 401, as in the Node middleware.
 pub async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<AuthUser, Response> {
-    let Some(token) = bearer_token(headers) else {
+    let Some(token) = bearer_token_js(headers) else {
         return Err(error_response(
             StatusCode::UNAUTHORIZED,
             json!({"error": "Missing Authorization: Bearer <Firebase ID token>"}),
         ));
     };
-    match state.verifier.verify_id_token(token).await {
+    match state.verifier.verify_id_token(&token).await {
         Ok(verified) => Ok(AuthUser { uid: verified.uid.clone(), token: verified }),
         Err(_) => Err(error_response(StatusCode::UNAUTHORIZED, json!({"error": "Invalid or expired ID token"}))),
     }
@@ -236,7 +253,7 @@ pub fn check_cron_request(state: &AppState, headers: &HeaderMap) -> Result<(), R
         return Ok(());
     };
 
-    if safe_equal(bearer_token(headers).unwrap_or(""), secret) {
+    if safe_equal(bearer_token_js(headers).as_deref().unwrap_or(""), secret) {
         return Ok(());
     }
     tracing::error!("❌ Unauthorized cron request attempt");
@@ -382,6 +399,25 @@ mod tests {
         assert_eq!(parse("Basic abc"), None);
         assert_eq!(parse("Bearerabc"), None);
         assert_eq!(bearer_token(&HeaderMap::new()), None);
+    }
+
+    #[test]
+    fn bearer_token_of_the_raw_bytes_like_node() {
+        let parse = |v: &[u8]| {
+            let mut h = HeaderMap::new();
+            h.insert(header::AUTHORIZATION, HeaderValue::from_bytes(v).expect("header"));
+            (bearer_token(&h).map(String::from), bearer_token_js(&h).map(|t| t.into_owned()))
+        };
+        // U+00A0 (one latin1 byte) is white space for the JS regex
+        assert_eq!(parse(b"Bearer\xa0abc"), (Some("abc".into()), Some("abc".into())));
+        assert_eq!(parse(b"Bearer \xa0abc\xa0 \xa0"), (Some("abc".into()), Some("abc".into())));
+        assert_eq!(parse(b"Bearer abc\xa0def"), (None, None));
+        // other bytes above 0x7f belong to the token: latin1 characters for Node
+        assert_eq!(parse(b"Bearer \xc3\xa9"), (Some("\u{e9}".into()), Some("\u{c3}\u{a9}".into())));
+        assert_eq!(parse(b"Bearer a\xff"), (None, Some("a\u{ff}".into())));
+        // "\u{c3}\u{a0}": the second byte is NBSP, so the token is "\u{c3}"
+        assert_eq!(parse(b"Bearer \xc3\xa0"), (None, Some("\u{c3}".into())));
+        assert_eq!(parse(b"Bearer\x85abc"), (None, None));
     }
 
     #[test]

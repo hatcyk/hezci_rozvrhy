@@ -1,7 +1,7 @@
 //! Port of routes/groups.js: the group list (1.sk, 2.sk, TVk1, ...) of a class,
 //! read from the cached `definitions/current` document. Mounted under `/api` by the caller.
-use crate::error::{AppError, AppResult};
-use crate::routes::csp_report::{error_page, not_found};
+use crate::error::{AppResult, app_error_message};
+use crate::routes::express::{decode_uri_component, not_found, status_page};
 use crate::state::AppState;
 use axum::extract::State;
 use axum::http::{header, HeaderValue, StatusCode, Uri};
@@ -28,31 +28,10 @@ fn raw_class_id(uri: &Uri) -> &str {
     path.rsplit('/').next().unwrap_or("")
 }
 
-/// JavaScript `decodeURIComponent`, which Express applies to route parameters:
-/// every `%` must start two hex digits and the decoded bytes must be valid UTF-8,
-/// otherwise None (Express answers 400). `+` stays `+`.
-fn decode_uri_component(raw: &str) -> Option<String> {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let (high, low) = (bytes.get(i + 1)?, bytes.get(i + 2)?);
-            let digit = |b: &u8| char::from(*b).to_digit(16);
-            out.push(u8::try_from(digit(high)? * 16 + digit(low)?).ok()?);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
-}
-
 async fn get_groups(State(state): State<AppState>, uri: Uri) -> Response {
     // Express: "Failed to decode param" -> 400 from its default error handler
     let Some(class_id) = decode_uri_component(raw_class_id(&uri)) else {
-        return error_page(StatusCode::BAD_REQUEST, "Bad Request");
+        return status_page(StatusCode::BAD_REQUEST);
     };
     if class_id.is_empty() {
         return json_response(StatusCode::BAD_REQUEST, json!({ "error": "classId is required" }));
@@ -62,7 +41,7 @@ async fn get_groups(State(state): State<AppState>, uri: Uri) -> Response {
         Ok(None) => json_response(StatusCode::NOT_FOUND, json!({ "error": "Definitions not found in cache" })),
         Err(e) => {
             tracing::error!("Get groups error: {e}");
-            json_response(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": raw_message(&e) }))
+            json_response(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": app_error_message(&e) }))
         }
     }
 }
@@ -94,22 +73,6 @@ fn is_truthy(v: &Value) -> bool {
     }
 }
 
-/// The message without the `Display` prefix ("store error: "), as Node sends `e.message`.
-fn raw_message(e: &AppError) -> String {
-    match e {
-        AppError::NotFound(m)
-        | AppError::BadRequest(m)
-        | AppError::Unauthorized(m)
-        | AppError::Forbidden(m)
-        | AppError::Conflict(m)
-        | AppError::TooManyRequests(m)
-        | AppError::Upstream(m)
-        | AppError::Store(m)
-        | AppError::Config(m) => m.clone(),
-        AppError::Other(err) => err.to_string(),
-    }
-}
-
 /// `res.json()` in Express: JSON body with `application/json; charset=utf-8`.
 fn json_response(status: StatusCode, body: Value) -> Response {
     let mut res = (status, Json(body)).into_response();
@@ -120,6 +83,7 @@ fn json_response(status: StatusCode, body: Value) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::AppError;
     use crate::config::Config;
     use crate::state::TestState;
     use crate::store::{Doc, Precondition, Query, Store, Write};

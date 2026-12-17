@@ -36,20 +36,56 @@ impl Clock for FixedClock {
 }
 
 /// Response of an outgoing HTTP request (Bakaláři pages, GitHub API).
-#[derive(Debug, Clone)]
+/// `Debug` hides the session cookies and prints the size of the body only.
+#[derive(Clone)]
 pub struct HttpResponse {
     pub status: u16,
     pub headers: HashMap<String, String>,
     pub body: String,
 }
 
-#[derive(Debug, Clone, Default)]
+/// `Debug` hides credentials (Authorization, Cookie) and the body, which can be a login
+/// form with the Bakaláři password.
+#[derive(Clone, Default)]
 pub struct HttpRequest {
     pub method: String,
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub body: Option<String>,
     pub timeout_ms: Option<u64>,
+}
+
+/// A header value as `Debug` may print it.
+fn shown_header<'a>(name: &str, value: &'a str) -> &'a str {
+    const SECRET: [&str; 4] = ["authorization", "proxy-authorization", "cookie", "set-cookie"];
+    if SECRET.iter().any(|secret| name.eq_ignore_ascii_case(secret)) { "<redacted>" } else { value }
+}
+
+impl std::fmt::Debug for HttpResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut headers: Vec<(&str, &str)> =
+            self.headers.iter().map(|(name, value)| (name.as_str(), shown_header(name, value))).collect();
+        headers.sort_unstable();
+        f.debug_struct("HttpResponse")
+            .field("status", &self.status)
+            .field("headers", &headers)
+            .field("body", &format_args!("<{} bytes>", self.body.len()))
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for HttpRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let headers: Vec<(&str, &str)> =
+            self.headers.iter().map(|(name, value)| (name.as_str(), shown_header(name, value))).collect();
+        f.debug_struct("HttpRequest")
+            .field("method", &self.method)
+            .field("url", &self.url)
+            .field("headers", &headers)
+            .field("body", &self.body.as_ref().map(|body| format!("<{} bytes>", body.len())))
+            .field("timeout_ms", &self.timeout_ms)
+            .finish()
+    }
 }
 
 impl HttpRequest {
@@ -165,14 +201,24 @@ pub enum SendOutcome {
 pub trait Messaging: Send + Sync {
     /// `message` is the FCM HTTP v1 `message` object (token, notification, data, webpush, ...).
     async fn send(&self, message: Value) -> SendOutcome;
+
+    /// Dry run of `send` (`getMessaging().send(message, true)`, FCM `validate_only`): FCM
+    /// checks the message and its token without delivering anything. `Sent` = accepted.
+    /// The default accepts every message, for a `Messaging` that cannot validate.
+    async fn dry_run(&self, message: Value) -> SendOutcome {
+        let _ = message;
+        SendOutcome::Sent(String::new())
+    }
 }
 
 /// Test double: records messages; tokens listed in `invalid` / `failing` get that outcome.
+/// Dry runs are recorded in `dry_runs` (never in `sent`) and get the same outcomes.
 #[derive(Default)]
 pub struct FakeMessaging {
     pub sent: Mutex<Vec<Value>>,
     pub invalid: Mutex<Vec<String>>,
     pub failing: Mutex<Vec<String>>,
+    pub dry_runs: Mutex<Vec<Value>>,
 }
 impl FakeMessaging {
     pub fn new() -> Self {
@@ -192,6 +238,18 @@ impl Messaging for FakeMessaging {
         let mut sent = self.sent.lock().unwrap();
         sent.push(message);
         SendOutcome::Sent(format!("fake-message-{}", sent.len()))
+    }
+
+    async fn dry_run(&self, message: Value) -> SendOutcome {
+        let token = message.get("token").and_then(Value::as_str).unwrap_or_default().to_string();
+        self.dry_runs.lock().unwrap().push(message);
+        if self.invalid.lock().unwrap().contains(&token) {
+            return SendOutcome::InvalidToken("messaging/registration-token-not-registered".into());
+        }
+        if self.failing.lock().unwrap().contains(&token) {
+            return SendOutcome::Failed { code: "messaging/internal-error".into(), message: "fake failure".into() };
+        }
+        SendOutcome::Sent(String::new())
     }
 }
 
@@ -251,5 +309,29 @@ impl AccessTokens for FakeAccessTokens {
     }
     fn project_id(&self) -> String {
         self.project.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_of_http_messages_hides_credentials_and_bodies() {
+        let mut request = HttpRequest::post("https://example.test/login", "username=u&password=pass-word");
+        request.headers.push(("Authorization".into(), "Bearer ghp_t0ken".into()));
+        request.headers.push(("cookie".into(), "session=c00kie".into()));
+        request.headers.push(("Accept".into(), "application/json".into()));
+        let response = HttpResponse {
+            status: 200,
+            headers: [("set-cookie".to_string(), "session=c00kie".to_string())].into_iter().collect(),
+            body: "{\"token\":\"ghp_t0ken\"}".into(),
+        };
+        let debug = format!("{request:?} {response:#?}");
+        for secret in ["pass-word", "ghp_t0ken", "c00kie"] {
+            assert!(!debug.contains(secret), "{secret}: {debug}");
+        }
+        assert!(debug.contains("https://example.test/login") && debug.contains("application/json"), "{debug}");
+        assert!(debug.contains("<29 bytes>") && debug.contains("<21 bytes>"), "{debug}");
     }
 }

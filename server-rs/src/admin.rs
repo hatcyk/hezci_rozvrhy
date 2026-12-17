@@ -8,8 +8,8 @@
 
 use crate::config::Config;
 use crate::cron;
-use crate::error::{AppError, AppResult};
-use crate::js_compat::is_js_whitespace;
+use crate::error::{AppError, AppResult, app_error_message, thrown_error_text};
+use crate::js_compat::{is_js_whitespace, js_slice};
 use crate::ports::HttpRequest;
 use crate::state::AppState;
 use crate::store::{self, Dir, Doc, Op, Precondition, Query, Write};
@@ -17,7 +17,8 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
+use hmac::{Hmac, KeyInit, Mac};
+use sha2::Sha256;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::LazyLock;
@@ -54,8 +55,8 @@ pub const DISPATCH_MIN_INTERVAL_MS: i64 = 10 * 60 * 1000;
 const GITHUB_API: &str = "https://api.github.com";
 pub const GITHUB_API_VERSION: &str = "2026-03-10";
 const GITHUB_TIMEOUT_MS: u64 = 10_000;
-/// Read-modify-write attempts on the dispatch slot (the Firestore transaction limit).
-const DISPATCH_ATTEMPTS: usize = 5;
+/// Read-modify-write attempts on the dispatch slot.
+const DISPATCH_ATTEMPTS: usize = store::CONTENTION_ATTEMPTS;
 const DAY_MS: i64 = 24 * 3600 * 1000;
 
 static REPO_RE: LazyLock<Regex> =
@@ -117,22 +118,6 @@ fn text_or_empty(value: Option<&Value>) -> String {
     value.filter(|v| truthy(v)).map_or_else(String::new, js_to_string)
 }
 
-/// `String.prototype.slice(0, n)`, which counts UTF-16 code units. A surrogate pair cut
-/// in half is left out (Rust strings cannot hold a lone surrogate).
-fn js_slice(text: &str, max_units: usize) -> String {
-    let mut units = 0;
-    let mut out = String::new();
-    for c in text.chars() {
-        let width = c.len_utf16();
-        if units + width > max_units {
-            break;
-        }
-        units += width;
-        out.push(c);
-    }
-    out
-}
-
 /// `parseInt(text, 10)`; `None` for NaN and for values that are not finite.
 fn js_parse_int(text: Option<&str>) -> Option<f64> {
     let text = text?.trim_start_matches(is_js_whitespace);
@@ -180,9 +165,9 @@ fn iso(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-/// `Date.parse(text)` in milliseconds.
+/// `Date.parse(text)` in milliseconds (V8's parser, every format it accepts).
 fn parse_ms(text: &str) -> Option<i64> {
-    DateTime::parse_from_rfc3339(text).ok().map(|d| d.timestamp_millis())
+    crate::js_date::parse(text)
 }
 
 /// `new Date(now.getTime() - days * 24 * 3600 * 1000)`.
@@ -193,26 +178,10 @@ fn days_before(now: DateTime<Utc>, days: i64) -> AppResult<DateTime<Utc>> {
         .ok_or_else(|| AppError::Other(anyhow::anyhow!("Invalid time value")))
 }
 
-/// The text of an error as JS `error.message` gives it (without the Rust variant prefix).
-fn error_message(error: &AppError) -> String {
-    match error {
-        AppError::NotFound(m)
-        | AppError::BadRequest(m)
-        | AppError::Unauthorized(m)
-        | AppError::Forbidden(m)
-        | AppError::Conflict(m)
-        | AppError::TooManyRequests(m)
-        | AppError::Upstream(m)
-        | AppError::Store(m)
-        | AppError::Config(m) => m.clone(),
-        AppError::Other(e) => e.to_string(),
-    }
-}
-
 /// Firestore error that means "this query needs a composite index" (`isMissingIndex`).
 /// The REST API reports it as `FAILED_PRECONDITION` with "requires an index" in the message.
 pub fn is_missing_index(error: &AppError) -> bool {
-    let message = error_message(error).to_ascii_lowercase();
+    let message = app_error_message(error).to_ascii_lowercase();
     message.contains("failed_precondition") || message.contains("requires an index")
 }
 
@@ -517,7 +486,7 @@ fn stat<T: Into<Value>>(result: AppResult<T>, problems: &mut Vec<Value>, label: 
             problems.push(json!({
                 "stat": label,
                 "indexMissing": is_missing_index(&error),
-                "error": js_slice(&error_message(&error), 300),
+                "error": js_slice(&thrown_error_text(&error), 300),
             }));
             Value::Null
         }
@@ -591,28 +560,11 @@ pub async fn get_stats(state: &AppState, days: i64) -> AppResult<Value> {
 // audit
 // ───────────────────────────────────────────────────────────────────────────
 
-/// HMAC-SHA256 (RFC 2104) with the SHA-256 block size of 64 bytes.
-fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
-    const BLOCK: usize = 64;
-    let mut block = [0u8; BLOCK];
-    if key.len() > BLOCK {
-        let digest = Sha256::digest(key);
-        block[..digest.len()].copy_from_slice(digest.as_slice());
-    } else {
-        block[..key.len()].copy_from_slice(key);
-    }
-    let ipad: Vec<u8> = block.iter().map(|b| b ^ 0x36).collect();
-    let opad: Vec<u8> = block.iter().map(|b| b ^ 0x5c).collect();
-    let mut inner = Sha256::new();
-    inner.update(&ipad);
-    inner.update(message);
-    let inner_digest = inner.finalize();
-    let mut outer = Sha256::new();
-    outer.update(&opad);
-    outer.update(inner_digest.as_slice());
-    let mut out = [0u8; 32];
-    out.copy_from_slice(outer.finalize().as_slice());
-    out
+/// HMAC-SHA256 (RFC 2104). `None` never happens (HMAC takes a key of any length).
+fn hmac_sha256(key: &[u8], message: &[u8]) -> Option<Vec<u8>> {
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).ok()?;
+    mac.update(message);
+    Some(mac.finalize().into_bytes().to_vec())
 }
 
 /// Keyed hash of the client IP: lets the audit tell "same address as before"
@@ -624,7 +576,7 @@ pub fn hash_ip(ip: Option<&str>, secret: Option<&str>) -> Option<String> {
     let ip = ip.filter(|s| !s.is_empty())?;
     let secret = secret.filter(|s| !s.is_empty())?;
     let key = format!("audit-ip:{secret}");
-    let digest = hmac_sha256(key.as_bytes(), ip.as_bytes());
+    let digest = hmac_sha256(key.as_bytes(), ip.as_bytes())?;
     Some(hex::encode(digest)[..16].to_string())
 }
 
@@ -651,7 +603,7 @@ pub async fn write_audit(
     }
     let record = Value::Object(record);
     if let Err(error) = state.store.add(AUDIT_COLLECTION, record.clone()).await {
-        error!("⚠️  Failed to write audit record: {}", error_message(&error));
+        error!("⚠️  Failed to write audit record: {}", app_error_message(&error));
     }
     record
 }
@@ -684,7 +636,7 @@ pub async fn cleanup_old_audit(state: &AppState, days_to_keep: i64) -> Value {
     match delete_audit_older_than(state, days_to_keep).await {
         Ok(deleted) => json!({"deleted": deleted, "errors": 0}),
         Err(error) => {
-            let message = error_message(&error);
+            let message = app_error_message(&error);
             error!("❌ [CLEANUP AUDIT ERROR] {message}");
             json!({"deleted": 0, "errors": 1, "error": message})
         }
@@ -754,7 +706,10 @@ enum Claim {
 /// Claim the dispatch slot: at most one dispatch per DISPATCH_MIN_INTERVAL_MS,
 /// kept in Firestore because serverless instances share no memory.
 async fn claim_dispatch_slot(state: &AppState, now: DateTime<Utc>) -> AppResult<Claim> {
-    for _ in 0..DISPATCH_ATTEMPTS {
+    for attempt in 0..DISPATCH_ATTEMPTS {
+        if attempt > 0 {
+            store::contention_backoff(attempt).await;
+        }
         let doc = state.store.get_doc(DISPATCH_PATH).await?;
         let previous = doc
             .as_ref()
@@ -790,7 +745,7 @@ async fn release_dispatch_slot(state: &AppState, previous: &Value) {
         .set_merge(DISPATCH_PATH, json!({"lastDispatchAt": value}))
         .await
     {
-        error!("⚠️  Failed to release the dispatch slot: {}", error_message(&error));
+        error!("⚠️  Failed to release the dispatch slot: {}", app_error_message(&error));
     }
 }
 
@@ -866,7 +821,7 @@ pub async fn dispatch_prefetch(state: &AppState) -> AppResult<DispatchOutcome> {
             return Ok(DispatchOutcome::GithubError {
                 http_status: 502,
                 github_status: None,
-                message: js_slice(&scrub(&error_message(&error), &config.token), 300),
+                message: js_slice(&scrub(&thrown_error_text(&error), &config.token), 300),
             });
         }
     };

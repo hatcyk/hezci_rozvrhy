@@ -6,6 +6,8 @@
 //! seeded random sequence of `status` / `fail` / `reset` / `prune` calls through the JS class and
 //! the Rust struct, the address tables run `clientIp` / `rateLimitKey` of Node. The JSON fixtures
 //! below are generated data; the cases written by hand follow them.
+// The Node fixtures below contain U+00A0, U+FEFF and U+200B on purpose (white space cases).
+#![allow(clippy::invisible_characters)]
 
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use chrono::DateTime;
@@ -80,54 +82,137 @@ fn status_row(s: LimitStatus) -> Value {
     json!([i32::from(s.locked), s.retry_after_sec])
 }
 
+/// The JS class itself (backend/admin.js `AttemptLimiter`, a `Map` in insertion order), as a
+/// shadow of the simulations: it must give every fixture row, and it tells when the JS evicts a
+/// key that holds a live lock while an unlocked entry is left. From that call on the port answers
+/// differently by design (PORTING.md: unlocked entries go first, a lock only when every other
+/// entry holds one, which is then the same entry Node evicts).
+#[derive(Default)]
+struct JsShadow {
+    entries: Vec<(String, i64, u32, i64)>, // key, windowStart, failures, lockedUntil
+}
+
+impl JsShadow {
+    fn status(&self, key: &str, t: i64) -> Value {
+        match self.entries.iter().find(|e| e.0 == key) {
+            Some(e) if e.3 > t => json!([1, (e.3 - t + 999) / 1000]),
+            _ => json!([0, 0]),
+        }
+    }
+
+    /// The row of `fail`, and whether a live lock of another key was evicted.
+    fn fail(&mut self, key: &str, t: i64, max: u32, window_ms: i64, lock_ms: i64, max_entries: usize) -> (Value, bool) {
+        let mut entry = match self.entries.iter().find(|e| e.0 == key) {
+            Some(e) if !(t - e.1 > window_ms || (e.3 != 0 && e.3 <= t)) => e.clone(),
+            _ => (key.to_string(), t, 0, 0),
+        };
+        entry.2 += 1;
+        let first = entry.2 == 1;
+        let mut locked_now = false;
+        if entry.2 >= max {
+            entry.3 = t + lock_ms;
+            locked_now = entry.2 == max;
+        }
+        let failures = entry.2;
+        match self.entries.iter_mut().find(|e| e.0 == key) {
+            Some(slot) => *slot = entry,
+            None => self.entries.push(entry),
+        }
+        let mut lock_evicted = false;
+        if self.entries.len() > max_entries {
+            lock_evicted = self.prune(t, window_ms, max_entries, Some(key));
+        }
+        let status = self.status(key, t);
+        (json!([i32::from(first), i32::from(locked_now), failures, status[0], status[1]]), lock_evicted)
+    }
+
+    fn prune(&mut self, t: i64, window_ms: i64, max_entries: usize, newest: Option<&str>) -> bool {
+        self.entries.retain(|e| !(e.3 <= t && t - e.1 > window_ms));
+        let mut lock_evicted = false;
+        while self.entries.len() > max_entries {
+            let oldest = self.entries.remove(0);
+            let unlocked_left = self.entries.iter().any(|e| Some(e.0.as_str()) != newest && e.3 <= t);
+            lock_evicted |= oldest.3 > t && Some(oldest.0.as_str()) != newest && unlocked_left;
+        }
+        lock_evicted
+    }
+}
+
 #[test]
 fn limiter_simulations_match_the_js_class_call_by_call() {
     let fixture = parse(LIMITER_FIXTURE);
     let mut failures = Vec::new();
     let mut calls = 0usize;
+    let mut cut = Vec::new();
     for sim in fixture["sims"].as_array().expect("sims") {
         let name = sim["name"].as_str().expect("name");
         let o = &sim["opts"];
-        let l = limiter(
+        let (max, window_ms, lock_ms, max_entries) = (
             o["max"].as_u64().expect("max") as u32,
             o["windowMs"].as_i64().expect("window"),
             o["lockMs"].as_i64().expect("lock"),
             o["maxEntries"].as_u64().expect("entries") as usize,
         );
+        let l = limiter(max, window_ms, lock_ms, max_entries);
+        let mut js = JsShadow::default();
+        let mut diverged = false;
         let mut t = sim["start"].as_i64().expect("start");
         let ops = sim["ops"].as_array().expect("ops");
         let results = sim["res"].as_array().expect("res");
         assert_eq!(ops.len(), results.len(), "{name}");
         for (i, (op, expected)) in ops.iter().zip(results).enumerate() {
-            calls += 1;
             let kind = op[0].as_str().expect("kind");
-            let actual = match kind {
+            let (actual, shadow) = match kind {
                 "s" => {
                     t += op[2].as_i64().expect("dt");
-                    status_row(l.status(op[1].as_str().expect("key"), t))
+                    let key = op[1].as_str().expect("key");
+                    (status_row(l.status(key, t)), js.status(key, t))
                 }
                 "f" => {
                     t += op[2].as_i64().expect("dt");
-                    let f = l.fail(op[1].as_str().expect("key"), t);
-                    json!([i32::from(f.first), i32::from(f.locked_now), f.failures, i32::from(f.locked), f.retry_after_sec])
+                    let key = op[1].as_str().expect("key");
+                    let f = l.fail(key, t);
+                    let (row, lock_evicted) = js.fail(key, t, max, window_ms, lock_ms, max_entries);
+                    if lock_evicted && !diverged {
+                        diverged = true;
+                        cut.push(format!("{name} op#{i}"));
+                    }
+                    (json!([i32::from(f.first), i32::from(f.locked_now), f.failures, i32::from(f.locked), f.retry_after_sec]), row)
                 }
                 "r" => {
-                    l.reset(op[1].as_str().expect("key"));
-                    Value::Null
+                    let key = op[1].as_str().expect("key");
+                    l.reset(key);
+                    js.entries.retain(|e| e.0 != key);
+                    (Value::Null, Value::Null)
                 }
                 "p" => {
                     t += op[1].as_i64().expect("dt");
                     l.prune(t);
-                    Value::Null
+                    if js.prune(t, window_ms, max_entries, None) && !diverged {
+                        diverged = true;
+                        cut.push(format!("{name} op#{i} (prune)"));
+                    }
+                    (Value::Null, Value::Null)
                 }
                 other => panic!("unknown op {other}"),
             };
+            // the shadow is the JS class: it must give every row of the fixture
+            assert_eq!(&shadow, expected, "{name} op#{i} {op}: the JS shadow is wrong");
+            if diverged {
+                continue;
+            }
+            calls += 1;
             if &actual != expected && failures.len() < 12 {
                 failures.push(format!("{name} op#{i} {op} at t={t}: rust {actual} js {expected}"));
             }
         }
     }
-    assert!(calls > 10_000, "the simulations must be long ({calls} calls)");
+    // only full small tables reach the point where Node evicts a live lock; the big ones never do
+    for c in &cut {
+        assert!(!c.starts_with("default ") && !c.starts_with("many-keys ") && !c.starts_with("entries0 "), "{c}");
+    }
+    assert!(!cut.is_empty(), "the fixture exercises the eviction of locks");
+    assert!(calls > 10_000, "the simulations must be long ({calls} calls compared, cut: {cut:?})");
     // the sequences must really exercise locks, window restarts and (in the small tables) evictions
     let rows: Vec<&Value> = fixture["sims"].as_array().expect("sims").iter().flat_map(|s| s["res"].as_array().expect("res")).collect();
     let locked_now = rows.iter().filter(|r| r.as_array().is_some_and(|a| a.len() == 5 && a[1] == 1)).count();
@@ -138,10 +223,11 @@ fn limiter_simulations_match_the_js_class_call_by_call() {
 }
 
 #[test]
-fn flooding_with_fresh_keys_evicts_a_locked_key_exactly_like_js() {
+fn flooding_with_fresh_keys_does_not_evict_a_locked_key() {
     // JS `prune()` drops expired entries first, then the OLDEST entries, whether they are locked or
     // not. So an attacker with more than `maxEntries` distinct keys (an IPv6 /48 has 65536 /64s)
-    // clears the lock of any key. Rust must do the same, no better and no worse.
+    // clears the lock of any key (the fixture records that). The port evicts the oldest UNLOCKED
+    // entry first (PORTING.md, known differences): the lock survives the flood.
     let fixture = parse(LIMITER_FIXTURE);
     for f in fixture["floods"].as_array().expect("floods") {
         let max_entries = f["maxEntries"].as_u64().expect("n") as usize;
@@ -154,7 +240,8 @@ fn flooding_with_fresh_keys_evicts_a_locked_key_exactly_like_js() {
         for i in 0..max_entries + 5 {
             l.fail(&format!("fresh{i}"), t);
         }
-        assert_eq!(l.status("victim", t).locked, f["lockedAfter"].as_bool().expect("flag"), "maxEntries {max_entries}");
+        assert!(!f["lockedAfter"].as_bool().expect("flag"), "Node loses the lock (maxEntries {max_entries})");
+        assert!(l.status("victim", t).locked, "maxEntries {max_entries}");
     }
     for f in fixture["floods2"].as_array().expect("floods2") {
         let max_entries = f["maxEntries"].as_u64().expect("n") as usize;
@@ -169,7 +256,49 @@ fn flooding_with_fresh_keys_evicts_a_locked_key_exactly_like_js() {
         for i in 0..max_entries {
             l.fail(&format!("fresh{i}"), t);
         }
-        assert_eq!(l.status("victim", t).locked, f["lockedAfter"].as_bool().expect("flag"), "maxEntries {max_entries}");
+        assert!(l.status("victim", t).locked, "maxEntries {max_entries} (Node: {})", f["lockedAfter"]);
+        // the table stays bounded: the unlocked entries made room
+        assert!(l.fail("one-more", t).failures == 1);
+    }
+}
+
+#[test]
+fn a_table_full_of_locked_keys_evicts_the_oldest_lock() {
+    let l = limiter(1, 60_000, 60_000, 3);
+    let t = 1_800_000_000_000;
+    for key in ["a", "b", "c"] {
+        assert!(l.fail(key, t).locked_now);
+    }
+    // only locked entries: the oldest ("a") goes as in Node, the others stay, "d" is counted
+    let d = l.fail("d", t);
+    assert!(d.first && d.locked_now, "{d:?}");
+    assert!(!l.status("a", t).locked);
+    for key in ["b", "c", "d"] {
+        assert!(l.status(key, t).locked, "{key}");
+    }
+    assert!(!l.status("e", t).locked, "a key without an entry is never locked");
+}
+
+#[test]
+fn parallel_attempts_of_one_key_are_counted_once_each() {
+    // `fail_unless_locked` checks and counts under one lock: with max 5, exactly 5 of many parallel
+    // attempts get through and the others see the lock.
+    for _ in 0..500 {
+        let l = limiter(5, 60_000, 60_000, 100);
+        let barrier = std::sync::Barrier::new(12);
+        let passed = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..12 {
+                scope.spawn(|| {
+                    barrier.wait();
+                    if l.fail_unless_locked("k", 1_800_000_000_000).is_ok() {
+                        passed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    }
+                });
+            }
+        });
+        assert_eq!(passed.load(std::sync::atomic::Ordering::SeqCst), 5);
+        assert!(l.reset_unless_locked("k", 1_800_000_000_000).is_err(), "a success does not lift the lock");
     }
 }
 

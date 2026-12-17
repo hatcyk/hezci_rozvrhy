@@ -57,7 +57,9 @@ are not covered.
 * **Normalisations applied**: everything the comparison treats as equal although the bytes differ, with
   how often each rule fired. Check this list when a difference you expected is missing:
   * the `Date`, `Connection`, `Keep-Alive`, `Transfer-Encoding` headers are not compared; `Content-Length`
-    only when the body was not normalised and not for HEAD; `ETag` only by presence; `Vary` as a set;
+    only when the body was not normalised and not for HEAD; `ETag` exactly when both bodies are exactly
+    equal JSON or bytes (else, for HEAD and for 304 only weak/strong/absent; a JSON body that differs only
+    in key order is marked and must be the Node value with sorted keys, see B7); `Vary` as a set;
   * ISO timestamps within 3 s, `retryAfterSec`/`Retry-After` within 2 s, `dataAgeMin` within 1;
   * generated user ids and document ids are replaced by a label of the request that first returned them
     (Node `autoN` vs Rust uuid ids), the fake custom token string (`custom:<uid>` vs `custom-token-for-<uid>`);

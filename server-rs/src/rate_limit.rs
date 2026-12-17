@@ -6,6 +6,7 @@
 
 use crate::cloudflare_ips::is_cloudflare_ip;
 use crate::config::Config;
+use crate::js_compat::js_trim;
 use axum::extract::ConnectInfo;
 use http::{Extensions, HeaderMap};
 use std::collections::{BTreeMap, HashMap};
@@ -91,8 +92,13 @@ impl Table {
         }
     }
 
-    fn oldest(&self) -> Option<String> {
-        self.order.values().next().cloned()
+    /// The entry to evict, other than `protect`: the oldest one that is not locked at
+    /// `now_ms`, and only when every other entry holds a live lock, the oldest lock.
+    fn eviction_candidate(&self, now_ms: i64, protect: Option<&str>) -> Option<String> {
+        let mut others = self.order.values().filter(|key| Some(key.as_str()) != protect);
+        let oldest = others.clone().next()?;
+        let unlocked = others.find(|key| self.get(key).is_some_and(|e| e.locked_until <= now_ms));
+        Some(unlocked.unwrap_or(oldest).clone())
     }
 }
 
@@ -123,13 +129,41 @@ impl AttemptLimiter {
     }
 
     /// Whether `key` is locked at `now_ms`, and for how many seconds more (rounded up).
+    /// A key without an entry is never locked.
     pub fn status(&self, key: &str, now_ms: i64) -> LimitStatus {
         status_of(self.table().get(key), now_ms)
     }
 
     /// Records one failure of `key` at `now_ms`.
     pub fn fail(&self, key: &str, now_ms: i64) -> Failure {
+        self.fail_in(&mut self.table(), key, now_ms)
+    }
+
+    /// `status`, then `fail` when `key` is not locked, under one lock: parallel callers cannot
+    /// all pass the check before any of them is counted (Node runs both in one synchronous
+    /// piece). `Err` is the lock that refused the attempt; nothing is counted then.
+    pub fn fail_unless_locked(&self, key: &str, now_ms: i64) -> Result<Failure, LimitStatus> {
         let mut table = self.table();
+        let status = status_of(table.get(key), now_ms);
+        if status.locked {
+            return Err(status);
+        }
+        Ok(self.fail_in(&mut table, key, now_ms))
+    }
+
+    /// `status`, then `reset` when `key` is not locked, under one lock (a successful attempt
+    /// that raced a lock-out does not lift it). `Err` is the lock.
+    pub fn reset_unless_locked(&self, key: &str, now_ms: i64) -> Result<(), LimitStatus> {
+        let mut table = self.table();
+        let status = status_of(table.get(key), now_ms);
+        if status.locked {
+            return Err(status);
+        }
+        table.remove(key);
+        Ok(())
+    }
+
+    fn fail_in(&self, table: &mut Table, key: &str, now_ms: i64) -> Failure {
         let previous = table.get(key).copied();
         // A new window starts when there is none, the window is over, or a lock has expired.
         let mut entry = match previous {
@@ -143,11 +177,15 @@ impl AttemptLimiter {
             entry.locked_until = now_ms + self.options.lock_ms;
             locked_now = entry.failures == self.options.max;
         }
+        if self.options.max_entries == 0 {
+            // Nothing can ever be stored: the one case where the recorded key is dropped. The JS
+            // sets the entry and its own prune evicts it at once, so nothing is limited.
+            return Failure { first, locked_now, failures: entry.failures, locked: false, retry_after_sec: 0 };
+        }
         table.set(key, entry);
         if table.entries.len() > self.options.max_entries {
-            self.prune_table(&mut table, now_ms);
+            self.prune_table(table, now_ms, Some(key));
         }
-        // Read after pruning, as the JS does: the key itself may have been evicted.
         let status = status_of(table.get(key), now_ms);
         Failure { first, locked_now, failures: entry.failures, locked: status.locked, retry_after_sec: status.retry_after_sec }
     }
@@ -157,13 +195,19 @@ impl AttemptLimiter {
         self.table().remove(key);
     }
 
-    /// Drops the entries that are neither locked nor in their window, then the oldest
-    /// ones while there are still more than `max_entries`.
+    /// Drops the entries that are neither locked nor in their window, then evicts while there
+    /// are more than `max_entries` (see `prune_table`).
     pub fn prune(&self, now_ms: i64) {
-        self.prune_table(&mut self.table(), now_ms);
+        self.prune_table(&mut self.table(), now_ms, None);
     }
 
-    fn prune_table(&self, table: &mut Table, now_ms: i64) {
+    /// Expired entries go first. Then, while there are too many (an attack from many
+    /// addresses), the oldest entry that is not locked is evicted, and only when every other
+    /// entry holds a live lock, the oldest lock (as Node does). `protect`, the key being
+    /// recorded, is never evicted: it stays and is counted. Node evicts the oldest entry
+    /// whatever it is, so a flood of single failures lifted any lock; here a lock goes only
+    /// when more than `max_entries` addresses are locked at once.
+    fn prune_table(&self, table: &mut Table, now_ms: i64, protect: Option<&str>) {
         let expired: Vec<String> = table
             .entries
             .iter()
@@ -173,9 +217,8 @@ impl AttemptLimiter {
         for key in expired {
             table.remove(&key);
         }
-        // Still too many (attack from many addresses): drop the oldest.
         while table.entries.len() > self.options.max_entries {
-            match table.oldest() {
+            match table.eviction_candidate(now_ms, protect) {
                 Some(key) => table.remove(&key),
                 None => break,
             }
@@ -192,20 +235,6 @@ fn status_of(entry: Option<&Entry>, now_ms: i64) -> LimitStatus {
         }
         _ => LimitStatus { locked: false, retry_after_sec: 0 },
     }
-}
-
-/// JavaScript's `String.prototype.trim` whitespace set.
-fn is_js_whitespace(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}'
-            | '\u{2000}'..='\u{200A}'
-            | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}'
-    )
-}
-
-fn js_trim(text: &str) -> &str {
-    text.trim_matches(is_js_whitespace)
 }
 
 /// The value of a header as Node gives it: duplicates joined with ", ", bytes read as latin1.
@@ -445,15 +474,141 @@ mod tests {
     }
 
     #[test]
-    fn prune_never_drops_a_locked_key_while_others_remain() {
+    fn a_lock_goes_only_when_every_other_entry_is_locked() {
         let l = limiter(1, 1000, 100_000, 1);
         l.fail("locked", 0); // locked until 100000
-        // "locked" is past its window but still locked, so the expiry pass keeps it;
-        // the eviction by age that follows removes it as the oldest entry.
-        l.fail("other", 5000);
+        // "locked" is past its window but still locked, so the expiry pass keeps it; it is the
+        // only other entry, so the oldest lock goes (as in Node) and the new key is counted
+        let other = l.fail("other", 5000);
+        assert!(other.first && other.failures == 1, "{other:?}");
         let table = l.table();
-        assert!(table.entries.contains_key("other"));
+        assert!(table.entries.contains_key("other") && !table.entries.contains_key("locked"));
         assert_eq!(table.entries.len(), 1);
+    }
+
+    /// A table of `n` keys `lock0..`, each locked at `at + i` ms for `lock_ms`.
+    fn full_of_locks(max: u32, lock_ms: i64, n: usize, at: i64) -> AttemptLimiter {
+        let l = limiter(max, lock_ms, lock_ms, n);
+        for i in 0..n {
+            for _ in 0..max {
+                l.fail(&format!("lock{i}"), at + i as i64);
+            }
+            assert!(l.status(&format!("lock{i}"), at + i as i64).locked);
+        }
+        l
+    }
+
+    #[test]
+    fn a_new_key_in_a_table_full_of_locks_takes_the_oldest_lock_and_is_counted() {
+        // (a)
+        let l = full_of_locks(3, 60_000, 4, 0);
+        let new = l.fail("new", 1000);
+        assert!(new.first && new.failures == 1 && !new.locked && !new.locked_now, "{new:?}");
+        assert!(!l.status("new", 1000).locked, "a key without a lock is never refused");
+        assert!(!l.status("lock0", 1000).locked, "the oldest lock went");
+        for i in 1..4 {
+            assert!(l.status(&format!("lock{i}"), 1000).locked, "lock{i} stands");
+        }
+        assert_eq!(l.table().entries.len(), 4);
+        // counted normally: the third failure locks it
+        assert_eq!(l.fail_unless_locked("new", 1001).map(|f| f.failures), Ok(2));
+        let third = l.fail_unless_locked("new", 1002).expect("not locked yet");
+        assert!(third.locked_now && third.locked, "{third:?}");
+        assert!(l.fail_unless_locked("new", 1003).is_err());
+    }
+
+    #[test]
+    fn no_lock_goes_while_an_unlocked_entry_is_left() {
+        // (b) one lock and three single failures; any number of newcomers evicts only the unlocked
+        let l = limiter(3, 60_000, 60_000, 4);
+        for _ in 0..3 {
+            l.fail("victim", 0);
+        }
+        for i in 0..3 {
+            l.fail(&format!("old{i}"), 1);
+        }
+        for i in 0..1000 {
+            let fresh = l.fail(&format!("fresh{i}"), 2);
+            assert_eq!(fresh.failures, 1);
+            assert!(l.status("victim", 2).locked, "fresh{i}");
+            assert_eq!(l.table().entries.len(), 4);
+        }
+    }
+
+    #[test]
+    fn the_recorded_key_survives_its_own_recording() {
+        // (c) every table state: empty, unlocked, mixed, all locked, size 1
+        let states: Vec<(AttemptLimiter, &str)> = vec![
+            (limiter(2, 1000, 1000, 3), "empty"),
+            ({ let l = limiter(2, 1000, 1000, 2); l.fail("a", 0); l.fail("b", 0); l }, "unlocked"),
+            ({ let l = limiter(2, 1000, 1000, 2); l.fail("a", 0); l.fail("a", 0); l.fail("b", 0); l }, "mixed"),
+            (full_of_locks(2, 1000, 2, 0), "locked"),
+            (full_of_locks(1, 1000, 1, 0), "size 1"),
+        ];
+        for (l, state) in states {
+            let failure = l.fail("new", 10);
+            assert_eq!(failure.failures, 1, "{state}");
+            assert!(l.table().entries.contains_key("new"), "{state}");
+        }
+    }
+
+    #[test]
+    fn a_maximum_of_one() {
+        // (d) every first failure locks, also for the key that took the oldest lock's slot
+        let l = full_of_locks(1, 60_000, 2, 0);
+        let new = l.fail("new", 5);
+        assert!(new.first && new.locked_now && new.locked, "{new:?}");
+        assert!(!l.status("lock0", 5).locked && l.status("lock1", 5).locked);
+        assert!(l.fail_unless_locked("new", 6).is_err());
+        assert_eq!(l.table().entries.len(), 2);
+    }
+
+    #[test]
+    fn the_table_never_exceeds_its_size() {
+        let l = limiter(2, 10_000, 10_000, 16);
+        for i in 0..5_000i64 {
+            let key = format!("k{}", i % 97);
+            l.fail(&key, i);
+            if i % 3 == 0 {
+                l.fail(&key, i);
+            }
+            if i % 11 == 0 {
+                l.reset(&format!("k{}", i % 13));
+            }
+            assert!(l.table().entries.len() <= 16, "{i}");
+        }
+    }
+
+    #[test]
+    fn a_table_that_holds_nothing_limits_nothing() {
+        // max_entries 0: the JS stores and evicts at once, the one case where the key is dropped
+        let l = limiter(1, 60_000, 60_000, 0);
+        for _ in 0..5 {
+            let failure = l.fail("k", 0);
+            assert!(failure.first && !failure.locked, "{failure:?}");
+            assert!(l.fail_unless_locked("k", 0).is_ok());
+        }
+        assert!(!l.status("k", 0).locked);
+        assert!(l.table().entries.is_empty());
+    }
+
+    #[test]
+    fn public_prune_evicts_unlocked_entries_first_then_the_oldest_lock() {
+        let l = full_of_locks(2, 60_000, 3, 0);
+        l.prune(10);
+        assert_eq!(l.table().entries.len(), 3, "within the size: nothing to evict");
+        // shrink the size by hand: unlocked first, then the oldest lock
+        let l = limiter(2, 60_000, 60_000, 4);
+        for key in ["lockA", "lockB"] {
+            l.fail(key, 0);
+            l.fail(key, 0);
+        }
+        l.fail("free", 0);
+        let shrunk = AttemptLimiter { options: AttemptLimiterOptions { max_entries: 1, ..l.options }, table: Mutex::new(std::mem::take(&mut *l.table())) };
+        shrunk.prune(1);
+        let table = shrunk.table();
+        assert_eq!(table.entries.len(), 1);
+        assert!(table.entries.contains_key("lockB"), "free went first, then the older lock");
     }
 
     #[test]
