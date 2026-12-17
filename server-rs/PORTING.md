@@ -65,3 +65,7 @@ Deliberate: Express/V8 quirks no browser, frontend or proxy depends on, or harde
 - Date helpers outside the years 1000-9999 (unreachable: dates come from Bakaláři labels and the clock): Node maps years 0-99 to 1900-1999 (`Date.UTC`) and prints years unpadded (`999-12-30`, `10000-01-01`); the port keeps the year and prints chrono's `0999-12-30` / `+10000-01-01`.
 - `is_cloudflare_ip` rejects IPv6 zone ids (`2606:4700::1%eth0`), which Node's `net.isIP` accepts; a socket peer address never carries one on a global address.
 - `PragueTimeInfo.time` serializes as an RFC 3339 instant with offset (`2026-07-01T12:00:00+02:00`); Node's `time` is a "wall clock" Date whose JSON depends on the server time zone. Nothing serializes it.
+- A negative `PREFETCH_CONCURRENCY` (`parseInt` gives e.g. -2) makes Node's batch loop (`i += -2`) run forever; the port uses the default 3, like for 0 or garbage.
+- iCal export: lessons without an integer `day`/`hour` (only hand-edited or very old documents) sort before the others; Node's comparator gives NaN for them, so their place depends on V8's sort algorithm.
+- iCal `lastUpdate` without a zone (`2026-11-04T08:15:00`, `Nov 4, 2026`) is read in Europe/Prague time; Node uses the process time zone. Prefetch always writes `toISOString()` (with `Z`).
+- A stored lesson read into `Lesson` and written again (change entries) has every text field: a missing `dayName`/`subject`/... becomes `""`, a missing `date`/`room`/`group`/`theme` becomes `null`; Node copies the object without them. Documents written by the prefetch always have them.

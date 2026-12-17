@@ -7,18 +7,31 @@
 //! Time is never read from the system: every function that needs "now" takes
 //! it as an argument (callers pass `Clock::now()`), which replaces `new Date()`.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::fmt;
 
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeDelta, Utc};
 use once_cell::sync::Lazy;
 use regex::Regex;
 use scraper::{Html, Selector};
+use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use tracing::info;
+
+use crate::js_compat::{is_js_whitespace, js_trim};
 
 /// Day abbreviations of the week, Monday first (index = day of the lesson).
 pub const DAY_NAMES: [&str; 5] = ["po", "út", "st", "čt", "pá"];
+
+/// `day` / `hour` of a stored lesson (or day off) that is missing or not an integer
+/// (JS `undefined`, `null`, `"1"`, `1.5`): no real index has this value, so date
+/// arithmetic and lookups fail on it as `Number.isInteger` does in the JS, and it
+/// is left out when the value is serialized again.
+pub const MISSING_INDEX: i64 = i64::MIN;
+
+/// Text of the change of a lesson copied from the permanent schedule as cancelled.
+pub const REMOVED_LESSON_INFO: &str = "Hodina odpadla";
 
 /// Surname endings used to detect the "Příjmení Jméno" (Bakaláři) order.
 const SURNAME_SUFFIXES: [&str; 10] = [
@@ -27,24 +40,37 @@ const SURNAME_SUFFIXES: [&str; 10] = [
 
 /// A lesson (or a lesson-like entry: atom, removed, absent) of one day.
 ///
-/// The text fields are read leniently (see `lenient`): the Node parser passes
-/// non-string Bakaláři values through (`room: 12`), so a stored snapshot may hold
-/// numbers or booleans there; they are read as JS `String(value)` instead of
-/// making the whole document unreadable.
+/// Every field is read leniently (see [`lenient`]), as tolerant as the JS code that
+/// reads stored snapshots: a missing field is JS `undefined`, non-string values are
+/// read as JS `String(value)`. A snapshot written by an older version or by the Node
+/// parser (`room: 12`, no `dayName`) is therefore never unreadable. What the parser
+/// produces serializes exactly as before.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Lesson {
     /// Day index 0-4 (Mon-Fri). Legacy pages may yield -1 for unknown day names.
+    /// [`MISSING_INDEX`] when a stored lesson has no integer day.
+    #[serde(
+        default = "lenient::missing_index",
+        deserialize_with = "lenient::index",
+        skip_serializing_if = "lenient::is_missing_index"
+    )]
     pub day: i64,
-    #[serde(deserialize_with = "lenient::text")]
+    #[serde(default, deserialize_with = "lenient::text")]
     pub day_name: String,
     /// Calendar date 'YYYY-MM-DD' of the lesson, or null when the week is unknown.
     #[serde(default, deserialize_with = "lenient::opt_text")]
     pub date: Option<String>,
+    /// Hour number; [`MISSING_INDEX`] when a stored lesson has no integer hour.
+    #[serde(
+        default = "lenient::missing_index",
+        deserialize_with = "lenient::index",
+        skip_serializing_if = "lenient::is_missing_index"
+    )]
     pub hour: i64,
-    #[serde(deserialize_with = "lenient::text")]
+    #[serde(default, deserialize_with = "lenient::text")]
     pub subject: String,
-    #[serde(deserialize_with = "lenient::text")]
+    #[serde(default, deserialize_with = "lenient::text")]
     pub teacher: String,
     #[serde(default, deserialize_with = "lenient::opt_text")]
     pub room: Option<String>,
@@ -53,9 +79,11 @@ pub struct Lesson {
     #[serde(default, deserialize_with = "lenient::opt_text")]
     pub theme: Option<String>,
     /// Bakaláři entry type: "atom", "removed", "absent", ... ("normal" when missing).
-    #[serde(rename = "type", deserialize_with = "lenient::text")]
+    #[serde(rename = "type", default, deserialize_with = "lenient::text")]
     pub kind: String,
+    #[serde(default, deserialize_with = "lenient::truthy")]
     pub changed: bool,
+    #[serde(default, deserialize_with = "lenient::change_info")]
     pub change_info: Option<ChangeInfo>,
 }
 
@@ -63,26 +91,126 @@ pub struct Lesson {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangeInfo {
-    #[serde(deserialize_with = "lenient::text")]
+    #[serde(default, deserialize_with = "lenient::text")]
     pub raw: String,
-    #[serde(deserialize_with = "lenient::text")]
+    #[serde(default, deserialize_with = "lenient::text")]
     pub description: String,
 }
 
-/// Deserializers for the text fields of stored lessons.
-mod lenient {
-    use super::js_string;
+/// Readers of stored documents with the tolerance of the JS code that reads them.
+///
+/// Text: JS `value || ''`: missing, `null`, `""`, `0` and `false` are empty, other
+/// numbers and `true` are `String(value)`. Arrays and objects cannot be represented
+/// and are read as empty too (instead of making the whole document unreadable).
+pub mod lenient {
     use serde::{Deserialize, Deserializer};
     use serde_json::Value;
 
-    /// A string field: `String(value)` of a number or boolean, "" for null, arrays and objects.
-    pub fn text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
-        Ok(js_string(&Value::deserialize(deserializer)?).unwrap_or_default())
+    use super::{ChangeInfo, DayOff, Lesson, MISSING_INDEX, js_number_to_string};
+
+    /// JS truthiness of a JSON value.
+    pub fn is_truthy(value: &Value) -> bool {
+        match value {
+            Value::Null => false,
+            Value::Bool(b) => *b,
+            Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0),
+            Value::String(s) => !s.is_empty(),
+            Value::Array(_) | Value::Object(_) => true,
+        }
     }
 
-    /// An optional string field: like `text`, but null (and arrays, objects) stay None.
+    /// `String(value)` of a string, number or boolean; None for null, arrays and objects.
+    /// A stored `""` stays `""`, so what was read is written back unchanged.
+    pub fn text_of(value: &Value) -> Option<String> {
+        match value {
+            Value::String(s) => Some(s.clone()),
+            Value::Number(n) => Some(n.as_f64().map_or_else(|| n.to_string(), js_number_to_string)),
+            Value::Bool(b) => Some(b.to_string()),
+            Value::Null | Value::Array(_) | Value::Object(_) => None,
+        }
+    }
+
+    /// [`text_of`] of a truthy value (`value && String(value)`): None for `""`, `0`, `false`.
+    pub fn truthy_text_of(value: &Value) -> Option<String> {
+        if is_truthy(value) { text_of(value) } else { None }
+    }
+
+    /// An integer index (`Number.isInteger(value)`), else [`MISSING_INDEX`].
+    pub fn index_of(value: &Value) -> i64 {
+        match value {
+            Value::Number(n) => n.as_i64().or_else(|| {
+                n.as_f64()
+                    .filter(|f| f.fract() == 0.0 && f.abs() < 9.2e18)
+                    .map(|f| f as i64)
+            }),
+            _ => None,
+        }
+        .unwrap_or(MISSING_INDEX)
+    }
+
+    pub fn missing_index() -> i64 {
+        MISSING_INDEX
+    }
+
+    pub fn is_missing_index(value: &i64) -> bool {
+        *value == MISSING_INDEX
+    }
+
+    pub fn text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+        Ok(text_of(&Value::deserialize(deserializer)?).unwrap_or_default())
+    }
+
     pub fn opt_text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
-        Ok(js_string(&Value::deserialize(deserializer)?))
+        Ok(text_of(&Value::deserialize(deserializer)?))
+    }
+
+    pub fn index<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
+        Ok(index_of(&Value::deserialize(deserializer)?))
+    }
+
+    pub fn truthy<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+        Ok(is_truthy(&Value::deserialize(deserializer)?))
+    }
+
+    /// `changeInfo`: None when falsy; an object gives its (lenient) fields, any other
+    /// truthy value a change without text (`changeInfo.description` is undefined).
+    pub fn change_info<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<ChangeInfo>, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        if !is_truthy(&value) {
+            return Ok(None);
+        }
+        let field = |key: &str| value.get(key).and_then(text_of).unwrap_or_default();
+        Ok(Some(ChangeInfo { raw: field("raw"), description: field("description") }))
+    }
+
+    /// One stored lesson: an object (read field by field), else None (JS reads a
+    /// primitive's fields as `undefined`, a `null` makes it throw: see the callers).
+    pub fn lesson_of(value: &Value) -> Option<Lesson> {
+        if !value.is_object() {
+            return None;
+        }
+        Lesson::deserialize(value).ok()
+    }
+
+    /// A stored `daysOff` entry: an object, or a bare day index (JS `dayOffIndexes`).
+    /// Anything else carries neither a day nor a date and is dropped.
+    pub fn day_off_of(value: &Value) -> Option<DayOff> {
+        match value {
+            Value::Object(_) => DayOff::deserialize(value).ok(),
+            Value::Number(_) => {
+                let day = index_of(value);
+                (day != MISSING_INDEX).then(|| DayOff { day, date: None, name: String::new() })
+            }
+            _ => None,
+        }
+    }
+
+    /// `daysOff` of a stored snapshot: `Array.isArray(x) ? x : []`, entries as in `day_off_of`.
+    pub fn days_off<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<DayOff>, D::Error> {
+        Ok(match Value::deserialize(deserializer)? {
+            Value::Array(items) => items.iter().filter_map(day_off_of).collect(),
+            _ => Vec::new(),
+        })
     }
 }
 
@@ -90,8 +218,15 @@ mod lenient {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DayOff {
+    #[serde(
+        default = "lenient::missing_index",
+        deserialize_with = "lenient::index",
+        skip_serializing_if = "lenient::is_missing_index"
+    )]
     pub day: i64,
+    #[serde(default, deserialize_with = "lenient::opt_text")]
     pub date: Option<String>,
+    #[serde(default, deserialize_with = "lenient::text")]
     pub name: String,
 }
 
@@ -154,38 +289,195 @@ static CELL_SEL: Lazy<Selector> =
 static ITEM_SEL: Lazy<Selector> =
     Lazy::new(|| Selector::parse(".day-item-hover").expect("static selector"));
 
-static NULL: Value = Value::Null;
-
 // ---------------------------------------------------------------------------
-// JSON helpers (JS semantics of `a.b || ''`, `String(x)`, truthiness)
+// JSON of the page (JS semantics of `a.b || ''`, `String(x)`, truthiness)
 // ---------------------------------------------------------------------------
 
-/// `value[key]`, or null when missing or when `value` is not an object.
-fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
-    value.get(key).unwrap_or(&NULL)
+/// A value of the page's JSON as `JSON.parse` gives it to the JS parser: numbers are
+/// doubles, an object member read twice is the last one. Strings borrow from the input
+/// when they have no escapes, and members the parser never reads (see `is_read_member`)
+/// are skipped while parsing (still validated), so a page costs few allocations.
+#[derive(Debug)]
+enum Js<'a> {
+    Null,
+    Bool(bool),
+    Num(f64),
+    Str(Cow<'a, str>),
+    Arr(Vec<Js<'a>>),
+    Obj(Vec<(Cow<'a, str>, Js<'a>)>),
 }
 
-/// Elements of an array value, or an empty slice for anything else.
-fn items(value: &Value) -> &[Value] {
-    value.as_array().map_or(&[], Vec::as_slice)
+static JS_NULL: Js<'static> = Js::Null;
+
+/// Members of the page model and of the lesson details that the parser reads.
+fn is_read_member(name: &str) -> bool {
+    matches!(
+        name,
+        "Hours"
+            | "Days"
+            | "BeginTime"
+            | "Caption"
+            | "Date"
+            | "DayAbbrev"
+            | "DayOff"
+            | "DayOffName"
+            | "Begin"
+            | "Atoms"
+            | "TooltipDetails"
+            | "Room"
+            | "GroupsNames"
+            | "TeacherFullname"
+            | "subjecttext"
+            | "teacher"
+            | "changeinfo"
+            | "type"
+            | "removedinfo"
+            | "InfoAbsentName"
+            | "absentinfo"
+            | "room"
+            | "group"
+            | "theme"
+    )
 }
 
-/// JavaScript `String(value)` of a primitive (numbers formatted as JS does);
-/// None for null, arrays and objects.
-fn js_string(value: &Value) -> Option<String> {
-    match value {
-        Value::String(s) => Some(s.clone()),
-        Value::Number(n) => Some(n.as_f64().map_or_else(|| n.to_string(), js_number_to_string)),
-        Value::Bool(b) => Some(b.to_string()),
-        Value::Null | Value::Array(_) | Value::Object(_) => None,
+impl<'de> Deserialize<'de> for Js<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(JsVisitor)
     }
 }
 
-/// `String(value[key])` when the value is truthy (the JS `value[key] || fallback`):
-/// None for missing, null, `""`, `0` and `false`.
-fn str_field(value: &Value, key: &str) -> Option<String> {
-    let value = field(value, key);
-    if truthy(value) { js_string(value) } else { None }
+struct JsVisitor;
+
+impl<'de> Visitor<'de> for JsVisitor {
+    type Value = Js<'de>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("a JSON value")
+    }
+    fn visit_unit<E>(self) -> Result<Js<'de>, E> {
+        Ok(Js::Null)
+    }
+    fn visit_bool<E>(self, value: bool) -> Result<Js<'de>, E> {
+        Ok(Js::Bool(value))
+    }
+    fn visit_i64<E>(self, value: i64) -> Result<Js<'de>, E> {
+        Ok(Js::Num(value as f64))
+    }
+    fn visit_u64<E>(self, value: u64) -> Result<Js<'de>, E> {
+        Ok(Js::Num(value as f64))
+    }
+    fn visit_f64<E>(self, value: f64) -> Result<Js<'de>, E> {
+        Ok(Js::Num(value))
+    }
+    fn visit_borrowed_str<E>(self, value: &'de str) -> Result<Js<'de>, E> {
+        Ok(Js::Str(Cow::Borrowed(value)))
+    }
+    fn visit_str<E>(self, value: &str) -> Result<Js<'de>, E> {
+        Ok(Js::Str(Cow::Owned(value.to_string())))
+    }
+    fn visit_string<E>(self, value: String) -> Result<Js<'de>, E> {
+        Ok(Js::Str(Cow::Owned(value)))
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Js<'de>, A::Error> {
+        let mut items = Vec::new();
+        while let Some(item) = seq.next_element()? {
+            items.push(item);
+        }
+        Ok(Js::Arr(items))
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Js<'de>, A::Error> {
+        let mut members = Vec::new();
+        while let Some(MemberName(name)) = map.next_key()? {
+            if is_read_member(&name) {
+                members.push((name, map.next_value()?));
+            } else {
+                map.next_value::<IgnoredAny>()?;
+            }
+        }
+        Ok(Js::Obj(members))
+    }
+}
+
+/// Name of an object member, borrowed from the input when it has no escapes.
+struct MemberName<'a>(Cow<'a, str>);
+
+impl<'de> Deserialize<'de> for MemberName<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct NameVisitor;
+        impl<'de> Visitor<'de> for NameVisitor {
+            type Value = MemberName<'de>;
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("a member name")
+            }
+            fn visit_borrowed_str<E>(self, value: &'de str) -> Result<MemberName<'de>, E> {
+                Ok(MemberName(Cow::Borrowed(value)))
+            }
+            fn visit_str<E>(self, value: &str) -> Result<MemberName<'de>, E> {
+                Ok(MemberName(Cow::Owned(value.to_string())))
+            }
+            fn visit_string<E>(self, value: String) -> Result<MemberName<'de>, E> {
+                Ok(MemberName(Cow::Owned(value)))
+            }
+        }
+        deserializer.deserialize_str(NameVisitor)
+    }
+}
+
+/// `JSON.parse(text)`, or None when it throws.
+fn parse_json(text: &str) -> Option<Js<'_>> {
+    serde_json::from_str(text).ok()
+}
+
+impl<'a> Js<'a> {
+    /// `value[key]`: the last member of that name, or null when missing or when
+    /// `self` is not an object.
+    fn field(&self, key: &str) -> &Js<'a> {
+        match self {
+            Js::Obj(members) => members
+                .iter()
+                .rev()
+                .find(|(name, _)| name == key)
+                .map_or(&JS_NULL, |(_, value)| value),
+            _ => &JS_NULL,
+        }
+    }
+
+    /// Elements of an array value, or an empty slice for anything else.
+    fn items(&self) -> &[Js<'a>] {
+        match self {
+            Js::Arr(items) => items,
+            _ => &[],
+        }
+    }
+
+    /// JS truthiness.
+    fn truthy(&self) -> bool {
+        match self {
+            Js::Null => false,
+            Js::Bool(b) => *b,
+            Js::Num(n) => *n != 0.0 && !n.is_nan(),
+            Js::Str(s) => !s.is_empty(),
+            Js::Arr(_) | Js::Obj(_) => true,
+        }
+    }
+
+    /// JavaScript `String(value)` of a primitive (numbers formatted as JS does);
+    /// None for null, arrays and objects.
+    fn string(&self) -> Option<Cow<'_, str>> {
+        match self {
+            Js::Str(s) => Some(Cow::Borrowed(s.as_ref())),
+            Js::Num(n) => Some(Cow::Owned(js_number_to_string(*n))),
+            Js::Bool(b) => Some(Cow::Borrowed(if *b { "true" } else { "false" })),
+            Js::Null | Js::Arr(_) | Js::Obj(_) => None,
+        }
+    }
+
+    /// `String(value[key])` when the value is truthy (the JS `value[key] || fallback`):
+    /// None for missing, null, `""`, `0` and `false`.
+    fn text(&self, key: &str) -> Option<Cow<'_, str>> {
+        let value = self.field(key);
+        if value.truthy() { value.string() } else { None }
+    }
 }
 
 /// JavaScript `String(number)` (Number::toString): shortest round-trip digits,
@@ -228,35 +520,9 @@ pub fn js_number_to_string(value: f64) -> String {
     format!("{sign}{body}")
 }
 
-/// Whitespace removed by JavaScript `String.prototype.trim` and matched by `\s`.
-fn is_js_whitespace(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}'
-            | '\u{2000}'..='\u{200A}'
-            | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}'
-    )
-}
-
-/// JavaScript `text.trim()`.
-fn js_trim(text: &str) -> &str {
-    text.trim_matches(is_js_whitespace)
-}
-
 /// JavaScript `text.split(/\s+/).filter(Boolean)`.
 fn js_split_whitespace(text: &str) -> impl Iterator<Item = &str> {
     text.split(is_js_whitespace).filter(|part| !part.is_empty())
-}
-
-/// JS truthiness of a JSON value.
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
 }
 
 /// Non-empty `Option<&str>` (JS `x || fallback` on strings).
@@ -425,35 +691,35 @@ fn capitalize(text: &str) -> String {
 }
 
 /// Subject name from `subjecttext` ("Matematika | po 1 (8:00 - 8:45)" → "Matematika").
-fn subject_from_subjecttext(data: &Value) -> String {
-    str_field(data, "subjecttext")
+fn subject_from_subjecttext(data: &Js<'_>) -> String {
+    data.text("subjecttext")
         .map(|text| js_trim(text.split('|').next().unwrap_or("")).to_string())
         .unwrap_or_default()
 }
 
-/// Parse one `.day-item-hover` data-detail payload into a lesson.
-/// Returns None when the payload is not valid JSON.
-fn parse_lesson_detail(
-    detail_raw: &str,
+/// One `.day-item-hover` data-detail / `TooltipDetails` payload (already parsed)
+/// as a lesson. None when the payload is JSON `null`.
+fn lesson_from_detail(
+    data: &Js<'_>,
     day_index: i64,
     day_name: &str,
     hour: i64,
     date: Option<&str>,
 ) -> Option<Lesson> {
-    let data: Value = serde_json::from_str(detail_raw).ok()?;
-    if data.is_null() {
+    if matches!(data, Js::Null) {
         return None;
     }
+    let owned = |key: &str| data.text(key).map(Cow::into_owned);
 
     let subject: String;
-    let mut teacher = str_field(&data, "teacher").unwrap_or_default();
-    let mut change_info = str_field(&data, "changeinfo").map(|text| ChangeInfo {
+    let mut teacher = owned("teacher").unwrap_or_default();
+    let mut change_info = owned("changeinfo").map(|text| ChangeInfo {
         raw: text.clone(),
         description: text,
     });
-    let type_raw = str_field(&data, "type");
-    let removed_info = str_field(&data, "removedinfo");
-    let absent_name = str_field(&data, "InfoAbsentName");
+    let type_raw = data.text("type");
+    let removed_info = data.text("removedinfo");
+    let absent_name = data.text("InfoAbsentName");
 
     match (
         type_raw.as_deref(),
@@ -467,7 +733,7 @@ fn parse_lesson_detail(
                 teacher =
                     abbreviate_teacher_name(Some(js_trim(caps.get(2).map_or("", |m| m.as_str()))));
             } else {
-                subject = subject_from_subjecttext(&data);
+                subject = subject_from_subjecttext(data);
             }
             change_info = Some(ChangeInfo {
                 raw: info.to_string(),
@@ -476,7 +742,7 @@ fn parse_lesson_detail(
         }
         (Some("absent"), _, Some(name)) => {
             subject = capitalize(name);
-            let absent_info = str_field(&data, "absentinfo");
+            let absent_info = owned("absentinfo");
             change_info = Some(ChangeInfo {
                 raw: absent_info.clone().unwrap_or_else(|| "Absence".to_string()),
                 description: match &absent_info {
@@ -486,7 +752,7 @@ fn parse_lesson_detail(
             });
         }
         _ => {
-            subject = subject_from_subjecttext(&data);
+            subject = subject_from_subjecttext(data);
         }
     }
 
@@ -499,10 +765,10 @@ fn parse_lesson_detail(
         hour,
         subject,
         teacher,
-        room: str_field(&data, "room"),
-        group: str_field(&data, "group"),
-        theme: str_field(&data, "theme"),
-        kind: str_field(&data, "type").unwrap_or_else(|| "normal".to_string()),
+        room: owned("room"),
+        group: owned("group"),
+        theme: owned("theme"),
+        kind: type_raw.map_or_else(|| "normal".to_string(), Cow::into_owned),
         changed: change_info.is_some(),
         change_info,
     })
@@ -598,50 +864,33 @@ pub fn add_days_iso(iso: &str, days: i64) -> Option<String> {
 /// Extract the JSON object assigned to `const timetableData = {...}` in the
 /// page's inline script (Bakaláři timetable since 2026-08). None when the
 /// marker is missing or the object is not valid JSON.
-fn extract_embedded_timetable_data(html: &str) -> Option<Value> {
+fn extract_embedded_timetable_data(html: &str) -> Option<Js<'_>> {
     const MARKER: &str = "const timetableData = ";
     let start = html.find(MARKER)?;
-    let from = start + MARKER.len();
-
-    // Scan bytes: all structural characters are ASCII, so UTF-8 multibyte
-    // sequences never match and the slice boundaries stay on char boundaries.
-    let mut depth: i64 = 0;
-    let mut in_string = false;
-    let mut escaped = false;
-    for (offset, &byte) in html.as_bytes().iter().enumerate().skip(from) {
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if byte == b'\\' {
-                escaped = true;
-            } else if byte == b'"' {
-                in_string = false;
-            }
-        } else if byte == b'"' {
-            in_string = true;
-        } else if byte == b'{' {
-            depth += 1;
-        } else if byte == b'}' {
-            depth -= 1;
-            if depth == 0 {
-                return serde_json::from_str(html.get(from..=offset)?).ok();
-            }
-        }
+    let rest = &html[start + MARKER.len()..];
+    // The JS scans to the brace that closes the first one (skipping strings) and
+    // JSON.parses the text up to there. That text is valid JSON exactly when the rest
+    // of the page starts (after JSON whitespace) with a valid JSON object, and it is
+    // then that object: parsing one value from the rest of the page gives the same
+    // result without scanning the page twice.
+    if !rest.trim_start_matches([' ', '\t', '\n', '\r']).starts_with('{') {
+        return None;
     }
-    None
+    let mut deserializer = serde_json::Deserializer::from_str(rest);
+    Js::deserialize(&mut deserializer).ok()
 }
 
 /// Parse the embedded timetable model (Days → Hours → Atoms).
 /// The hour number comes from the raster (`Hours[].Caption` matched by begin
 /// time); an hour or atom whose time is not in the raster is skipped.
-fn parse_embedded_timetable(data: &Value, now: DateTime<Utc>) -> TimetablePage {
+fn parse_embedded_timetable(data: &Js<'_>, now: DateTime<Utc>) -> TimetablePage {
     let mut hour_by_start: BTreeMap<i64, i64> = BTreeMap::new();
-    for raster_hour in items(field(data, "Hours")) {
-        let Some(minutes) = to_minutes(str_field(raster_hour, "BeginTime").as_deref()) else {
+    for raster_hour in data.field("Hours").items() {
+        let Some(minutes) = to_minutes(raster_hour.text("BeginTime").as_deref()) else {
             continue;
         };
         // JS: /^\d+$/.test(String(h.Caption)), so a numeric 0 is a valid caption
-        let Some(caption) = js_string(field(raster_hour, "Caption")) else {
+        let Some(caption) = raster_hour.field("Caption").string() else {
             continue;
         };
         if caption.chars().all(|c| c.is_ascii_digit())
@@ -651,77 +900,81 @@ fn parse_embedded_timetable(data: &Value, now: DateTime<Utc>) -> TimetablePage {
         }
     }
 
-    let days = items(field(data, "Days"));
+    let days = data.field("Days").items();
     let mut lessons = Vec::new();
     let mut days_off = Vec::new();
     let mut week_start: Option<String> = None;
 
     for (position, day) in days.iter().enumerate() {
-        let date = infer_iso_date(str_field(day, "Date").as_deref(), now);
+        let date = infer_iso_date(day.text("Date").as_deref(), now);
         // Day-off days still carry a date, so a week that is entirely off gets a weekStart too.
         if week_start.is_none()
             && let Some(date) = &date
         {
             week_start = monday_of(date);
         }
-        let day_name = js_trim(&str_field(day, "DayAbbrev").unwrap_or_default()).to_string();
+        let day_name = js_trim(day.text("DayAbbrev").as_deref().unwrap_or("")).to_string();
         let day_index = DAY_NAMES
             .iter()
             .position(|name| *name == day_name.to_lowercase())
             .map_or(position as i64, |index| index as i64);
 
-        if truthy(field(day, "DayOff")) {
+        if day.field("DayOff").truthy() {
             // Kept so later steps know the day is a holiday, not a day whose
             // lessons all disappeared (see add_removed_lessons_from_permanent).
             days_off.push(DayOff {
                 day: day_index,
                 date: date.clone(),
-                name: js_trim(&str_field(day, "DayOffName").unwrap_or_default()).to_string(),
+                name: js_trim(day.text("DayOffName").as_deref().unwrap_or("")).to_string(),
             });
             continue;
         }
 
-        for slot in items(field(day, "Hours")) {
-            let Some(hour) = to_minutes(str_field(slot, "Begin").as_deref())
+        for slot in day.field("Hours").items() {
+            let Some(hour) = to_minutes(slot.text("Begin").as_deref())
                 .and_then(|minutes| hour_by_start.get(&minutes).copied())
             else {
                 continue;
             };
 
-            let atom_list = items(field(slot, "Atoms"));
-            let atoms: Vec<&Value> = if !atom_list.is_empty() {
-                atom_list.iter().collect()
-            } else if truthy(field(slot, "TooltipDetails")) {
-                vec![slot]
+            let atom_list = slot.field("Atoms").items();
+            let atoms: &[Js<'_>] = if !atom_list.is_empty() {
+                atom_list
+            } else if slot.field("TooltipDetails").truthy() {
+                std::slice::from_ref(slot)
             } else {
-                Vec::new()
+                &[]
             };
 
             for atom in atoms {
-                let Some(tooltip) = str_field(atom, "TooltipDetails") else {
+                let Some(tooltip) = atom.text("TooltipDetails") else {
+                    continue;
+                };
+                // The JS parses the tooltip twice (once for the lesson, once for its
+                // group); one parse gives the same values.
+                let Some(detail) = parse_json(&tooltip) else {
                     continue;
                 };
                 let Some(mut lesson) =
-                    parse_lesson_detail(&tooltip, day_index, &day_name, hour, date.as_deref())
+                    lesson_from_detail(&detail, day_index, &day_name, hour, date.as_deref())
                 else {
                     continue;
                 };
-                let detail: Value = serde_json::from_str(&tooltip).unwrap_or(Value::Null);
 
                 let derived_room = lesson
                     .room
                     .as_deref()
                     .map(|room| js_trim(room.split(" - ").next().unwrap_or("")).to_string())
                     .filter(|room| !room.is_empty());
-                lesson.room = str_field(atom, "Room").or(derived_room);
+                lesson.room = atom.text("Room").map(Cow::into_owned).or(derived_room);
                 lesson.group = normalize_group(
-                    str_field(atom, "GroupsNames").as_deref(),
-                    str_field(&detail, "group").as_deref(),
+                    atom.text("GroupsNames").as_deref(),
+                    detail.text("group").as_deref(),
                 );
                 if lesson.teacher.is_empty()
-                    && let Some(teacher) = str_field(atom, "TeacherFullname")
+                    && let Some(teacher) = atom.text("TeacherFullname")
                 {
-                    lesson.teacher = teacher;
+                    lesson.teacher = teacher.into_owned();
                 }
                 lessons.push(lesson);
             }
@@ -736,7 +989,7 @@ fn parse_embedded_timetable(data: &Value, now: DateTime<Utc>) -> TimetablePage {
         week_start,
         // "Nothing to show because the whole week is off" (holidays) is a legitimate
         // empty timetable; an empty Days list is not (prefetch keeps the old snapshot then).
-        all_days_off: !days.is_empty() && days.iter().all(|day| truthy(field(day, "DayOff"))),
+        all_days_off: !days.is_empty() && days.iter().all(|day| day.field("DayOff").truthy()),
         days_off,
         hours: hours.into_iter().collect(),
         format: PageFormat::Embedded,
@@ -764,9 +1017,9 @@ fn parse_legacy_timetable_html(html: &str) -> Vec<Lesson> {
                 if detail.is_empty() {
                     continue;
                 }
-                if let Some(lesson) =
-                    parse_lesson_detail(detail, day_index, &day_name, hour as i64, None)
-                {
+                if let Some(lesson) = parse_json(detail).and_then(|data| {
+                    lesson_from_detail(&data, day_index, &day_name, hour as i64, None)
+                }) {
                     lessons.push(lesson);
                 }
             }
@@ -801,20 +1054,59 @@ pub fn parse_timetable_html(html: &str, now: DateTime<Utc>) -> Vec<Lesson> {
     parse_timetable_page(html, now).lessons
 }
 
-/// Day indexes of the days off of a page.
+/// Day indexes of the days off of a page (integer days only, as `dayOffIndexes`).
 pub fn day_off_indexes(days_off: &[DayOff]) -> BTreeSet<i64> {
-    days_off.iter().map(|entry| entry.day).collect()
+    days_off
+        .iter()
+        .map(|entry| entry.day)
+        .filter(|day| *day != MISSING_INDEX)
+        .collect()
 }
 
+/// `keyOf` of `addRemovedLessonsFromPermanent` (a missing day or hour joins as "").
 fn lesson_key(lesson: &Lesson) -> String {
+    let index = |value: i64| {
+        if value == MISSING_INDEX { String::new() } else { value.to_string() }
+    };
     [
-        lesson.day.to_string(),
-        lesson.hour.to_string(),
+        index(lesson.day),
+        index(lesson.hour),
         js_trim(&lesson.subject).to_lowercase(),
         js_trim(&lesson.teacher).to_lowercase(),
         standardize_group_name(lesson.group.as_deref()),
     ]
     .join("-")
+}
+
+/// Positions in `permanent` of the lessons that [`add_removed_lessons_from_permanent`]
+/// copies as cancelled: not "removed" themselves, not on a day off, and without a
+/// lesson of the same day, hour, subject, teacher and group in `actual`.
+pub fn removed_from_permanent(actual: &[Lesson], permanent: &[Lesson], days_off: &[DayOff]) -> Vec<usize> {
+    let off_days = day_off_indexes(days_off);
+    let actual_keys: HashSet<String> = actual
+        .iter()
+        .filter(|lesson| lesson.kind != "removed")
+        .map(lesson_key)
+        .collect();
+    permanent
+        .iter()
+        .enumerate()
+        .filter(|(_, perm)| {
+            perm.kind != "removed"
+                && !off_days.contains(&perm.day)
+                && !actual_keys.contains(&lesson_key(perm))
+        })
+        .map(|(position, _)| position)
+        .collect()
+}
+
+/// Date of a lesson copied from the permanent schedule into the week `week_start`:
+/// the day of that week, or None (no week, no integer day).
+pub fn removed_lesson_date(week_start: Option<&str>, day: i64) -> Option<String> {
+    match week_start {
+        Some(start) if !start.is_empty() && day >= 0 => add_days_iso(start, day),
+        _ => None,
+    }
 }
 
 /// Add lessons that exist in the permanent schedule but are missing from the
@@ -835,34 +1127,17 @@ pub fn add_removed_lessons_from_permanent(
     if permanent.is_empty() {
         return actual.to_vec();
     }
-    let off_days = day_off_indexes(days_off);
-
-    let actual_non_removed: Vec<Lesson> = actual
-        .iter()
-        .filter(|lesson| lesson.kind != "removed")
-        .cloned()
-        .collect();
-    let actual_keys: HashSet<String> = actual_non_removed.iter().map(lesson_key).collect();
-
-    let removed_lessons: Vec<Lesson> = permanent
-        .iter()
-        .filter(|perm| {
-            perm.kind != "removed"
-                && !off_days.contains(&perm.day)
-                && !actual_keys.contains(&lesson_key(perm))
-        })
-        .map(|perm| {
-            let date = match week_start {
-                Some(start) if perm.day >= 0 => add_days_iso(start, perm.day),
-                _ => None,
-            };
+    let removed_lessons: Vec<Lesson> = removed_from_permanent(actual, permanent, days_off)
+        .into_iter()
+        .map(|position| {
+            let perm = &permanent[position];
             Lesson {
-                date,
+                date: removed_lesson_date(week_start, perm.day),
                 kind: "removed".to_string(),
                 changed: true,
                 change_info: Some(ChangeInfo {
-                    raw: "Hodina odpadla".to_string(),
-                    description: "Hodina odpadla".to_string(),
+                    raw: REMOVED_LESSON_INFO.to_string(),
+                    description: REMOVED_LESSON_INFO.to_string(),
                 }),
                 ..perm.clone()
             }
@@ -876,7 +1151,11 @@ pub fn add_removed_lessons_from_permanent(
         );
     }
 
-    let mut result = actual_non_removed;
+    let mut result: Vec<Lesson> = actual
+        .iter()
+        .filter(|lesson| lesson.kind != "removed")
+        .cloned()
+        .collect();
     result.extend(removed_lessons);
     result
 }

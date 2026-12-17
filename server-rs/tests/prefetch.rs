@@ -192,8 +192,11 @@ fn perm() -> Vec<L> {
         l(1, 1, "Angličtina", "Lee Sample", "A101"),
     ]
 }
+/// (day, hour, subject, teacher, room) of a changed slot.
+type Mod<'a> = (usize, usize, Option<&'a str>, Option<&'a str>, Option<&'a str>);
+
 /// `withMods` of the JS test: the lesson of the slot changes and gets a change info.
-fn with_mods(mods: &[(usize, usize, Option<&str>, Option<&str>, Option<&str>)]) -> Vec<L> {
+fn with_mods(mods: &[Mod<'_>]) -> Vec<L> {
     perm()
         .into_iter()
         .map(|x| match mods.iter().find(|m| m.0 == x.day && m.1 == x.hour) {
@@ -463,10 +466,10 @@ impl Site {
     }
 
     fn respond(&self, call: &Call) -> AppResult<HttpResponse> {
-        if let Some(h) = &self.hook {
-            if let Some(r) = h(call, self) {
-                return r;
-            }
+        if let Some(h) = &self.hook
+            && let Some(r) = h(call, self)
+        {
+            return r;
         }
         let path = call.path.as_str();
         if call.method == "POST" {
@@ -486,20 +489,20 @@ impl Site {
                 Mode::NoCookie | Mode::Network => resp(302, &[("location", "/dashboard")], ""),
             });
         }
-        if let Some((remaining, f)) = lock(&self.failures).get_mut(path) {
-            if *remaining > 0 {
-                *remaining -= 1;
-                return match f {
-                    Fail::Status(status, retry_after) => {
-                        let mut headers = Vec::new();
-                        if let Some(r) = retry_after {
-                            headers.push(("retry-after", *r));
-                        }
-                        Ok(resp(*status, &headers, ""))
+        if let Some((remaining, f)) = lock(&self.failures).get_mut(path)
+            && *remaining > 0
+        {
+            *remaining -= 1;
+            return match f {
+                Fail::Status(status, retry_after) => {
+                    let mut headers = Vec::new();
+                    if let Some(r) = retry_after {
+                        headers.push(("retry-after", *r));
                     }
-                    Fail::Net(code) => Err(AppError::Upstream(format!("{code} (synthetic)"))),
-                };
-            }
+                    Ok(resp(*status, &headers, ""))
+                }
+                Fail::Net(code) => Err(AppError::Upstream(format!("{code} (synthetic)"))),
+            };
         }
         if path == "/login" {
             let mode = if self.logins_done() > 0 { self.relogin } else { self.login };
@@ -610,11 +613,11 @@ impl Store for Spy {
     }
     async fn commit(&self, writes: Vec<Write>, preconditions: Vec<Precondition>) -> AppResult<bool> {
         let target = lock(&self.fail_set_once).clone();
-        if let Some(target) = target {
-            if writes.iter().any(|w| matches!(w, Write::Set { path, .. } if *path == target)) {
-                *lock(&self.fail_set_once) = None;
-                return Err(AppError::Store("DEADLINE_EXCEEDED (synthetic)".into()));
-            }
+        if let Some(target) = target
+            && writes.iter().any(|w| matches!(w, Write::Set { path, .. } if *path == target))
+        {
+            *lock(&self.fail_set_once) = None;
+            return Err(AppError::Store("DEADLINE_EXCEEDED (synthetic)".into()));
         }
         let list: Vec<(String, String)> = writes.iter().map(|w| {
             let (k, p) = write_path(w);
@@ -1058,8 +1061,8 @@ async fn golden_september_downloads_permanent_schedules_and_stores_the_groups() 
 
 #[tokio::test(start_paused = true)]
 async fn september_class_groups_are_sorted_like_js_localecompare() {
-    // Node: ["1.sk","10.sk","2.ak","sem","TVDi"] (locale order: case-insensitive first). The port sorts bytes
-    // (uppercase before lowercase), so the group selector of the app would list them in another order.
+    // Node: ["1.sk","10.sk","2.ak","sem","TVDi"] (locale order: case-insensitive first), not the byte order
+    // (uppercase before lowercase): the group selector of the app lists them in this order.
     let e = env(initial_store(true)).await;
     let grouped = grouped_lessons();
     let mut pages = default_pages();
@@ -1417,12 +1420,13 @@ async fn golden_user_agent_of_the_config_is_sent_everywhere() {
 
 #[tokio::test(start_paused = true)]
 async fn golden_missing_or_empty_credentials_are_login_failed_without_a_request() {
-    for pw in ["", "   "] {
-        let (e, site, r) = login_case("missing_credentials", Site::new(default_pages()), cfg(&[("BAKALARI_PASSWORD", pw)]), Some(0), &["result", "store"]).await;
-        assert_eq!(r.status, RunStatus::LoginFailed);
-        assert!(site.calls().is_empty(), "no request without credentials");
-        assert_eq!(e.writes(), vec![]);
-    }
+    let (e, site, r) = login_case("missing_credentials", Site::new(default_pages()), cfg(&[("BAKALARI_PASSWORD", "")]), Some(0), &["result", "store"]).await;
+    assert_eq!(r.status, RunStatus::LoginFailed);
+    assert!(site.calls().is_empty(), "no request without credentials");
+    assert_eq!(e.writes(), vec![]);
+    // JS `!password` is false for "   ": a blank password is a password, and it is sent as it is.
+    let (_e, site, _r) = login_case("password_spaces", Site::new(default_pages()), cfg(&[("BAKALARI_PASSWORD", "   ")]), Some(0), &[]).await;
+    assert_eq!(site.calls()[1].body.as_deref(), Some("username=syntheticky-uzivatel&password=+++&__RequestVerificationToken=tok"));
 }
 
 #[tokio::test(start_paused = true)]
@@ -1757,8 +1761,7 @@ fn node_changes(name: &str) -> Vec<String> {
 async fn legacy_snapshot_with_only_the_old_fields_still_gets_its_substitution_reported() {
     // Stored lessons from an older version: day, hour, subject, teacher, room only.
     // JS keeps the raw array and compares by those fields -> the real substitution is reported (1 change).
-    // The port drops a snapshot whose lessons do not deserialize: the substitution of this run is silently lost
-    // (no false notification, but also no true one), and `comparisonsSkipped` does not count it.
+    // The missing fields must not make the snapshot unreadable (and the substitution silently lost).
     let mut store = initial_store(true);
     for key in ["timetables/Class_C1_Actual", "timetables/Class_C1_Next"] {
         let doc = strip_lessons(get(&store, key), Some(&["day", "hour", "subject", "teacher", "room"]), &[]);
@@ -1787,8 +1790,8 @@ async fn legacy_snapshot_without_day_name_is_still_compared() {
 
 #[tokio::test(start_paused = true)]
 async fn legacy_snapshot_that_does_not_parse_still_protects_against_an_empty_page() {
-    // Node: an unreadable-by-the-port (but non-empty) snapshot is `previous`, so an empty page does not replace it.
-    // Port: the snapshot is "absent", the glitch overwrites the stored lessons with an empty list.
+    // Node: an old-shaped (but non-empty) snapshot is `previous`, so an empty page does not replace it; it must
+    // not count as "absent", or the glitch would overwrite the stored lessons with an empty list.
     let mut store = initial_store(true);
     let doc = strip_lessons(&stored_doc("Room", "R1", "Actual", &a45()[..1], Some(W46), true, None), None, &["dayName"]);
     put(&mut store, "timetables/Room_R1_Actual", doc);
@@ -1816,10 +1819,10 @@ async fn golden_snapshot_without_last_update_gets_another_change_id() {
 
 #[tokio::test(start_paused = true)]
 async fn unreadable_permanent_snapshot_must_not_make_the_cancelled_lessons_vanish() {
-    // The stored permanent schedule of the class is unreadable for the port (an older shape). Node keeps the raw
-    // lessons and re-adds the cancelled ones to this week's page: the snapshot keeps its struck-through lesson.
-    // The port treats the permanent schedule as absent: no false notification, but the cancelled lesson silently
-    // disappears from the stored timetable and from the changes board until the permanent schedule is re-downloaded.
+    // The stored permanent schedule of the class has an older shape. Node keeps the raw lessons and re-adds the
+    // cancelled ones to this week's page: the snapshot keeps its struck-through lesson. Treating the permanent
+    // schedule as absent would make the cancelled lesson silently disappear from the stored timetable and from
+    // the changes board until the permanent schedule is re-downloaded.
     let mut store = cancelled_monday_store();
     let perm = get(&store, "timetables/Class_C1_Permanent").clone();
     put(&mut store, "timetables/Class_C1_Permanent", strip_lessons(&perm, None, &["dayName"]));
@@ -2038,7 +2041,7 @@ async fn aggregate_failure_is_reported_but_the_run_stays_ok() {
 #[tokio::test(start_paused = true)]
 async fn documents_are_stamped_when_they_are_written_not_when_the_run_started() {
     // JS: lastUpdate / timestamp / generatedAt / checkedAt = new Date() at the moment of the write. A real run takes
-    // minutes; the port stamps every document with the `now` of the start of the run.
+    // minutes, so one `now` of the start of the run would stamp the documents minutes too early.
     let clock = Arc::new(FixedClock::new(at(MON)));
     let tick = clock.clone();
     let hook: Hook = Box::new(move |_call, _site| {
@@ -2072,13 +2075,14 @@ async fn password_cookie_and_form_body_never_leak() {
     const COOKIE: &str = "SESS-cookie-Xy9==";
     let logs = capture_logs();
     let forbidden = [PW, "PW-s3cret-Zp4%21", "PW-s3cret", "SESS-cookie", "BakaAuth", "password=", "__RequestVerificationToken=", "c2Vzc2lvbg"];
-    let mut cases: Vec<(&str, Site, Option<u64>)> = Vec::new();
-    cases.push(("ok", Site::new(default_pages()), Some(0)));
-    cases.push(("wrong password", Site::new(default_pages()).login(Mode::Wrong), Some(0)));
-    cases.push(("login 500", Site::new(default_pages()).login_post(resp(500, &[], "")), None));
-    cases.push(("login network", Site::new(default_pages()).login(Mode::Network), None));
-    cases.push(("redirect back to login", Site::new(default_pages()).login(Mode::RedirectLogin), Some(0)));
-    cases.push(("no cookie", Site::new(default_pages()).login(Mode::NoCookie), Some(0)));
+    let mut cases: Vec<(&str, Site, Option<u64>)> = vec![
+        ("ok", Site::new(default_pages()), Some(0)),
+        ("wrong password", Site::new(default_pages()).login(Mode::Wrong), Some(0)),
+        ("login 500", Site::new(default_pages()).login_post(resp(500, &[], "")), None),
+        ("login network", Site::new(default_pages()).login(Mode::Network), None),
+        ("redirect back to login", Site::new(default_pages()).login(Mode::RedirectLogin), Some(0)),
+        ("no cookie", Site::new(default_pages()).login(Mode::NoCookie), Some(0)),
+    ];
     let mut expired = default_pages();
     for k in SIX {
         set_page(&mut expired, k, LOGIN_FORM.to_string());

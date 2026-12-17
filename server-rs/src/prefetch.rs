@@ -26,16 +26,19 @@ use crate::aggregates::{
     stable_stringify,
 };
 use crate::bakalari_parser::{
-    DayOff, Lesson, TimetablePage, add_removed_lessons_from_permanent, parse_timetable_page,
-    standardize_group_name,
+    ChangeInfo, DayOff, Lesson, MISSING_INDEX, REMOVED_LESSON_INFO, TimetablePage,
+    add_removed_lessons_from_permanent, lenient, parse_timetable_page, removed_from_permanent,
+    removed_lesson_date, standardize_group_name,
 };
 use crate::change_detector::{
     BaselineSource, Change, DetectOptions, Snapshot, detect_timetable_changes,
     select_comparison_baseline,
 };
-use crate::config::Config;
+use crate::collate::locale_compare;
+use crate::config::{Config, js_string_to_number};
 use crate::error::{AppError, AppResult};
-use crate::ports::{HttpFetch, HttpRequest};
+use crate::js_compat::{is_js_whitespace, js_length, js_trim};
+use crate::ports::{Clock, HttpFetch, HttpRequest};
 use crate::state::AppState;
 use crate::store::{Doc, Op, Query, Store, Write};
 use crate::timezone_manager::{format_prague_time, get_prague_time};
@@ -225,20 +228,85 @@ pub struct PrefetchResult {
 /// Options of a run (`prefetchAllData(options)`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PrefetchOptions {
-    /// "now" of the run (year of "D.M." dates, September check); default `Clock::now()`.
+    /// "now" of the run: the year of "D.M." dates, the September check and the Prague
+    /// date of the daily permanent re-check; default `Clock::now()` at the start. The
+    /// documents are stamped with `Clock::now()` when they are written, as in the JS.
     pub now: Option<DateTime<Utc>>,
     /// Base retry delay (tests use 0); default from `default_retry_delay_ms`.
     pub retry_delay_ms: Option<u64>,
 }
 
-/// Snapshot of a timetable as read from the store (`snapshotFromDoc`).
+/// Snapshot of a timetable as read from the store (`snapshotFromDoc`) or as written by
+/// this run. The JS keeps the stored values as they are: it compares and copies them as
+/// they are and reads their fields only where it looks into the lessons. So does this:
+/// `raw` is what is compared and copied, `snap` the same lessons read field by field.
 #[derive(Debug, Clone, PartialEq)]
 struct StoredSnapshot {
+    /// `data` as stored.
+    raw: Vec<Value>,
+    /// The lessons of `raw` read leniently (an element that is not an object is a
+    /// lesson without fields, as the JS reads it), and the week as text.
     snap: Snapshot,
-    /// `None` when the document has no `daysOff` (saved before days off were stored).
-    days_off: Option<Vec<DayOff>>,
+    /// An element of `data` is `null`: the JS throws (TypeError) where it reads the
+    /// fields of the lessons, so does the task here.
+    has_null: bool,
+    /// `weekStart` as stored (null when missing).
+    week_start_raw: Value,
+    /// `daysOff` when it is an array; `None` when the document has none (saved before
+    /// days off were stored).
+    days_off: Option<Vec<Value>>,
     /// `lastUpdate` as stored (null when missing); part of the change document ID.
     last_update: Value,
+}
+
+/// A stored lesson that is not an object: the JS reads all its fields as `undefined`.
+fn fieldless_lesson() -> Lesson {
+    Lesson {
+        day: MISSING_INDEX,
+        day_name: String::new(),
+        date: None,
+        hour: MISSING_INDEX,
+        subject: String::new(),
+        teacher: String::new(),
+        room: None,
+        group: None,
+        theme: None,
+        kind: String::new(),
+        changed: false,
+        change_info: None,
+    }
+}
+
+impl StoredSnapshot {
+    fn new(raw: Vec<Value>, week_start_raw: Value, days_off: Option<Vec<Value>>, last_update: Value) -> Self {
+        let lessons = raw
+            .iter()
+            .map(|item| lenient::lesson_of(item).unwrap_or_else(fieldless_lesson))
+            .collect();
+        Self {
+            has_null: raw.iter().any(Value::is_null),
+            snap: Snapshot {
+                lessons,
+                week_start: week_start_raw.as_str().map(str::to_string),
+            },
+            raw,
+            week_start_raw,
+            days_off,
+            last_update,
+        }
+    }
+
+    /// Days off as `dayOffIndexes` / the reminders read them.
+    fn typed_days_off(&self) -> Option<Vec<DayOff>> {
+        self.days_off
+            .as_ref()
+            .map(|items| items.iter().filter_map(lenient::day_off_of).collect())
+    }
+}
+
+/// The TypeError the JS throws where it reads a field of a `null` stored lesson.
+fn null_lesson_error(property: &str) -> PrefetchError {
+    PrefetchError::other(format!("Cannot read properties of null (reading '{property}')"))
 }
 
 /// Session of one run: the cookie of Bakaláři, its generation and the state of the
@@ -323,7 +391,8 @@ pub fn default_retry_delay_ms(config: &Config) -> u64 {
     }
 }
 
-/// Parallel requests: `PREFETCH_CONCURRENCY` when it is a positive number, else 3.
+/// Parallel requests: `parseInt(PREFETCH_CONCURRENCY, 10)` when it is a positive
+/// number, else 3. (A negative value makes the JS loop forever; it is 3 here.)
 pub fn concurrent_requests(config: &Config) -> usize {
     config
         .prefetch_concurrency
@@ -370,8 +439,8 @@ pub fn parse_set_cookies(set_cookie: Option<&str>) -> Vec<(String, String)> {
         if eq == 0 {
             continue;
         }
-        let name = name_value[..eq].trim().to_string();
-        let value = name_value[eq + 1..].trim().to_string();
+        let name = js_trim(&name_value[..eq]).to_string();
+        let value = js_trim(&name_value[eq + 1..]).to_string();
         set_cookie_value(&mut cookies, name, value);
     }
     cookies
@@ -406,16 +475,26 @@ fn url_path(url: &str) -> String {
         .unwrap_or_default()
 }
 
+static PASSWORD_INPUT: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse(r#"input[type="password"], input[name="password"]"#).expect("static selector")
+});
+static CSRF_INPUT: LazyLock<Selector> = LazyLock::new(|| {
+    Selector::parse(r#"input[name="__RequestVerificationToken"]"#).expect("static selector")
+});
+static CLASS_OPTIONS: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("#selectedClass option").expect("static selector"));
+static TEACHER_OPTIONS: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("#selectedTeacher option").expect("static selector"));
+static ROOM_OPTIONS: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("#selectedRoom option").expect("static selector"));
+
 /// True when an HTML page contains a password field, i.e. it is (again) the login form.
 pub fn looks_like_login_page(html: &str) -> bool {
     if html.is_empty() {
         return false;
     }
-    let Ok(selector) = Selector::parse(r#"input[type="password"], input[name="password"]"#) else {
-        return false;
-    };
     Html::parse_document(html)
-        .select(&selector)
+        .select(&PASSWORD_INPUT)
         .next()
         .is_some()
 }
@@ -521,10 +600,11 @@ fn retry_delay(session: &Session<'_>, error: &PrefetchError, attempt: u32) -> u6
     let base = session
         .retry_delay_ms
         .saturating_mul(2u64.saturating_pow(attempt.saturating_sub(1)));
+    // JS `Number(header)`: "" is 0, " 5 " is 5, "0x10" is 16, an HTTP date is NaN.
     let retry_after = error
         .retry_after
         .as_deref()
-        .and_then(|value| value.trim().parse::<f64>().ok())
+        .map(js_string_to_number)
         .filter(|seconds| seconds.is_finite() && *seconds > 0.0);
     let wanted = match retry_after {
         Some(seconds) => (base as f64).max(seconds * 1000.0),
@@ -703,11 +783,8 @@ fn form_encode(text: &str) -> String {
 
 /// Value of the anti-forgery token of the login form ("" when there is none).
 fn csrf_token(html: &str) -> String {
-    let Ok(selector) = Selector::parse(r#"input[name="__RequestVerificationToken"]"#) else {
-        return String::new();
-    };
     Html::parse_document(html)
-        .select(&selector)
+        .select(&CSRF_INPUT)
         .next()
         .and_then(|input| input.value().attr("value"))
         .unwrap_or("")
@@ -848,38 +925,36 @@ async fn renew_session(session: &Session<'_>, used_generation: u64) -> bool {
     session.generation() != used_generation
 }
 
-/// Parsed `<option>` elements of the select `container_id`: (value attribute, trimmed text).
-fn option_entries(html: &str, container_id: &str) -> Vec<(Option<String>, String)> {
-    let Ok(selector) = Selector::parse(&format!("#{container_id} option")) else {
-        return Vec::new();
-    };
-    Html::parse_document(html)
-        .select(&selector)
-        .map(|option| {
-            let value = option.value().attr("value").map(str::to_string);
-            let text = option.text().collect::<String>().trim().to_string();
-            (value, text)
+/// Entities of the `<option>` elements of one select. As cheerio's `attr('value')`,
+/// an option without a `value` attribute has its (untrimmed) text as its value; the
+/// name is the trimmed text. Both must be non-empty. For teachers a blank value is
+/// replaced by the name (`(!value || !value.trim()) && text`).
+fn entities(document: &Html, options: &Selector, name_as_id: bool) -> Vec<Entity> {
+    document
+        .select(options)
+        .filter_map(|option| {
+            let content: String = option.text().collect();
+            let name = js_trim(&content).to_string();
+            let mut id = option
+                .value()
+                .attr("value")
+                .map_or_else(|| content.clone(), str::to_string);
+            if name_as_id && js_trim(&id).is_empty() && !name.is_empty() {
+                id = name.clone();
+            }
+            (!id.is_empty() && !name.is_empty()).then_some(Entity { id, name })
         })
         .collect()
 }
 
-/// Entities of one select. For teachers an empty ID is replaced by the name.
-fn entities(html: &str, container_id: &str, name_as_id: bool) -> Vec<Entity> {
-    option_entries(html, container_id)
-        .into_iter()
-        .filter_map(|(value, text)| {
-            let value = match value {
-                Some(value) if name_as_id && value.trim().is_empty() && !text.is_empty() => {
-                    Some(text.clone())
-                }
-                other => other,
-            };
-            match value {
-                Some(id) if !id.is_empty() && !text.is_empty() => Some(Entity { id, name: text }),
-                _ => None,
-            }
-        })
-        .collect()
+/// Classes, teachers and rooms of the definitions page.
+fn definitions_of(html: &str) -> Definitions {
+    let document = Html::parse_document(html);
+    Definitions {
+        classes: entities(&document, &CLASS_OPTIONS, false),
+        teachers: entities(&document, &TEACHER_OPTIONS, true),
+        rooms: entities(&document, &ROOM_OPTIONS, false),
+    }
 }
 
 /// Fetch definitions (classes, teachers, rooms) from Bakaláři.
@@ -897,11 +972,7 @@ async fn fetch_definitions_inner(session: &Session<'_>) -> Result<Definitions, P
     let config = request_config(session.config, &[("Cookie", cookie.as_str())]);
     let response = fetch_with_retry(session, &url, &config, MAX_RETRIES).await?;
     assert_not_login_page(session, &response, "definitions")?;
-    Ok(Definitions {
-        classes: entities(&response.data, "selectedClass", false),
-        teachers: entities(&response.data, "selectedTeacher", true),
-        rooms: entities(&response.data, "selectedRoom", false),
-    })
+    Ok(definitions_of(&response.data))
 }
 
 /// Download the HTML of one timetable page, logging in again once if the session expired.
@@ -938,23 +1009,37 @@ pub async fn fetch_timetable_html(
     }
 }
 
+static BODY: LazyLock<Selector> = LazyLock::new(|| Selector::parse("body").expect("static selector"));
+static TITLE: LazyLock<Selector> = LazyLock::new(|| Selector::parse("title").expect("static selector"));
+
 /// Diagnostic line logged once per run for a page without lessons.
 fn empty_page_diagnostic(label: &str, html: &str, page: &TimetablePage) -> String {
     let document = Html::parse_document(html);
     let count = |selector: &str| -> usize {
         Selector::parse(selector).map_or(0, |parsed| document.select(&parsed).count())
     };
-    let body_text = Selector::parse("body")
-        .ok()
-        .and_then(|selector| document.select(&selector).next())
-        .map(|body| body.text().collect::<String>())
-        .unwrap_or_default();
-    let text: String = body_text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let title = Selector::parse("title")
-        .ok()
-        .and_then(|selector| document.select(&selector).next())
-        .map(|title| title.text().collect::<String>())
-        .unwrap_or_default();
+    // cheerio's `.text()` of a selection is the text of all its elements.
+    let text_of = |selector: &Selector| -> String {
+        document.select(selector).flat_map(|element| element.text()).collect()
+    };
+    // `.replace(/\s+/g, ' ').trim()`, then `.slice(0, 160)` (UTF-16 units).
+    let mut text = String::new();
+    for part in text_of(&BODY).split(is_js_whitespace) {
+        if !part.is_empty() {
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(part);
+        }
+    }
+    let mut units = 0;
+    let shown: String = text
+        .chars()
+        .take_while(|c| {
+            units += c.len_utf16();
+            units <= 160
+        })
+        .collect();
     let format = match page.format {
         crate::bakalari_parser::PageFormat::Embedded => "embedded",
         crate::bakalari_parser::PageFormat::Legacy => "legacy",
@@ -962,13 +1047,13 @@ fn empty_page_diagnostic(label: &str, html: &str, page: &TimetablePage) -> Strin
     format!(
         "⚠️  0 lessons parsed for {label}: {} bytes, format={format}, allDaysOff={}, \
          .bk-timetable-row={}, .day-item-hover={}, [data-detail]={}, title=\"{}\", text=\"{}\"",
-        html.encode_utf16().count(),
+        js_length(html),
         page.all_days_off,
         count(".bk-timetable-row"),
         count(".day-item-hover"),
         count("[data-detail]"),
-        title.trim(),
-        text.chars().take(160).collect::<String>(),
+        js_trim(&text_of(&TITLE)),
+        shown,
     )
 }
 
@@ -1014,93 +1099,25 @@ async fn fetch_and_parse(
     Ok(page)
 }
 
-/// Snapshot from its document (`snapshotFromDoc`): None when missing or without lessons.
+/// Snapshot from its document (`snapshotFromDoc`): None when missing or when its `data`
+/// is not an array. The lessons are kept as stored (see `StoredSnapshot`).
 fn snapshot_from_doc(doc: Option<&Doc>) -> Option<StoredSnapshot> {
-    let doc = doc?;
-    let lessons = doc.data.get("data")?.as_array()?;
-    let lessons: Vec<Lesson> = lessons
-        .iter()
-        .map(|item| serde_json::from_value(item.clone()))
-        .collect::<Result<_, _>>()
-        .ok()?;
-    let days_off = doc
-        .data
-        .get("daysOff")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| serde_json::from_value(item.clone()).ok())
-                .collect::<Vec<DayOff>>()
-        });
-    Some(StoredSnapshot {
-        snap: Snapshot {
-            lessons,
-            week_start: doc
-                .data
-                .get("weekStart")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-        },
-        days_off,
-        last_update: doc.data.get("lastUpdate").cloned().unwrap_or(Value::Null),
-    })
+    let data = &doc?.data;
+    let lessons = data.get("data")?.as_array()?.clone();
+    let field = |key: &str| data.get(key).cloned().unwrap_or(Value::Null);
+    Some(StoredSnapshot::new(
+        lessons,
+        field("weekStart"),
+        data.get("daysOff").and_then(Value::as_array).cloned(),
+        field("lastUpdate"),
+    ))
 }
 
-/// SHA-1 digest (RFC 3174). Only for the change document IDs, which the Node code derives
-/// with SHA-1, so that a change stored by either server is recognised by the other.
+/// SHA-1 digest. Only for the change document IDs, which the Node code derives with
+/// SHA-1, so that a change stored by either server is recognised by the other.
 fn sha1(data: &[u8]) -> [u8; 20] {
-    let mut h: [u32; 5] = [
-        0x6745_2301,
-        0xEFCD_AB89,
-        0x98BA_DCFE,
-        0x1032_5476,
-        0xC3D2_E1F0,
-    ];
-    let mut message = data.to_vec();
-    let bit_len = (data.len() as u64).wrapping_mul(8);
-    message.push(0x80);
-    while message.len() % 64 != 56 {
-        message.push(0);
-    }
-    message.extend_from_slice(&bit_len.to_be_bytes());
-    for block in message.chunks(64) {
-        let mut w = [0u32; 80];
-        for (i, word) in block.chunks(4).enumerate() {
-            w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
-        }
-        for i in 16..80 {
-            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e] = h;
-        for (i, word) in w.iter().enumerate() {
-            let (f, k) = match i {
-                0..=19 => ((b & c) | (!b & d), 0x5A82_7999),
-                20..=39 => (b ^ c ^ d, 0x6ED9_EBA1),
-                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1B_BCDC),
-                _ => (b ^ c ^ d, 0xCA62_C1D6),
-            };
-            let temp = a
-                .rotate_left(5)
-                .wrapping_add(f)
-                .wrapping_add(e)
-                .wrapping_add(k)
-                .wrapping_add(*word);
-            e = d;
-            d = c;
-            c = b.rotate_left(30);
-            b = a;
-            a = temp;
-        }
-        for (slot, value) in h.iter_mut().zip([a, b, c, d, e]) {
-            *slot = slot.wrapping_add(value);
-        }
-    }
-    let mut digest = [0u8; 20];
-    for (chunk, word) in digest.chunks_mut(4).zip(h) {
-        chunk.copy_from_slice(&word.to_be_bytes());
-    }
-    digest
+    use sha1::Digest;
+    sha1::Sha1::digest(data).into()
 }
 
 /// Deterministic ID of a change document: the timetable + a hash of the baseline
@@ -1136,7 +1153,7 @@ fn change_doc_id(
         .collect();
     let text = Value::Array(vec![
         baseline.last_update.clone(),
-        json!(baseline.snap.week_start),
+        baseline.week_start_raw.clone(),
         json!(week_start),
         Value::Array(fingerprint),
     ])
@@ -1161,6 +1178,24 @@ fn to_json<T: Serialize>(value: &T) -> Value {
 /// Stable JSON text of a value (sorted keys), for "same content" comparisons.
 fn stable<T: Serialize>(value: &T) -> String {
     stable_stringify(&to_json(value))
+}
+
+/// The copy of a stored permanent lesson that marks it cancelled this week: the JS
+/// `{ ...permLesson, date, type: 'removed', changed: true, changeInfo }`, every other
+/// field kept as stored.
+fn removed_copy(raw: &Value, typed: &Lesson, week_start: Option<&str>) -> Value {
+    let mut copy = raw.as_object().cloned().unwrap_or_default();
+    copy.insert("date".to_string(), json!(removed_lesson_date(week_start, typed.day)));
+    copy.insert("type".to_string(), json!("removed"));
+    copy.insert("changed".to_string(), json!(true));
+    copy.insert(
+        "changeInfo".to_string(),
+        to_json(&ChangeInfo {
+            raw: REMOVED_LESSON_INFO.to_string(),
+            description: REMOVED_LESSON_INFO.to_string(),
+        }),
+    );
+    Value::Object(copy)
 }
 
 /// Status of a run, from the counters and the last error. Every timetable failed →
@@ -1234,15 +1269,18 @@ async fn extract_class_groups(
         for (class, result) in chunk.iter().zip(results) {
             match result {
                 Ok((actual, next)) => {
-                    let mut groups = BTreeSet::new();
+                    // A JS Set (first-seen order), then `sort((a, b) => a.localeCompare(b))`.
+                    let mut groups: Vec<String> = Vec::new();
+                    let mut seen: HashSet<String> = HashSet::new();
                     for lesson in actual.lessons.iter().chain(next.lessons.iter()) {
                         if let Some(group) = lesson.group.as_deref().filter(|g| !g.is_empty()) {
                             let standardized = standardize_group_name(Some(group));
-                            if !standardized.is_empty() {
-                                groups.insert(standardized);
+                            if !standardized.is_empty() && seen.insert(standardized.clone()) {
+                                groups.push(standardized);
                             }
                         }
                     }
+                    groups.sort_by(|a, b| locale_compare(a, b));
                     stage
                         .prefetched
                         .insert(format!("Class_{}_Actual", class.id), actual);
@@ -1250,9 +1288,8 @@ async fn extract_class_groups(
                         .prefetched
                         .insert(format!("Class_{}_Next", class.id), next);
                     if !groups.is_empty() {
-                        let list: Vec<String> = groups.into_iter().collect();
-                        info!("   {}: {}", class.name, list.join(", "));
-                        stage.class_groups.insert(class.id.clone(), list);
+                        info!("   {}: {}", class.name, groups.join(", "));
+                        stage.class_groups.insert(class.id.clone(), groups);
                     }
                 }
                 Err(error) => {
@@ -1441,8 +1478,10 @@ struct Shared {
 struct TaskCtx<'a> {
     session: &'a Session<'a>,
     store: &'a dyn Store,
+    /// Stamps the documents when they are written (`new Date()` in the JS).
+    clock: &'a dyn Clock,
+    /// "now" of the run, for the year of the "D.M." dates of the pages.
     now: DateTime<Utc>,
-    now_iso: String,
     total_expected: usize,
     /// Pages downloaded for the group step, by document key.
     prefetched: HashMap<String, TimetablePage>,
@@ -1511,10 +1550,10 @@ async fn process_task_inner(
     let previous = ctx.previous.get(&doc_key);
     // An empty page must not replace a non-empty snapshot (unless every day is a day off).
     if page.lessons.is_empty()
-        && previous.is_some_and(|p| !p.snap.lessons.is_empty())
+        && previous.is_some_and(|p| !p.raw.is_empty())
         && !page.all_days_off
     {
-        let kept = previous.map_or(0, |p| p.snap.lessons.len());
+        let kept = previous.map_or(0, |p| p.raw.len());
         {
             let mut shared = lock(ctx.shared);
             shared.stats.empty_guarded += 1;
@@ -1537,25 +1576,42 @@ async fn process_task_inner(
     } else {
         page.days_off.clone()
     };
-    let mut timetable_data = page.lessons.clone();
+    // The lessons to store: as values (what is written and compared, `timetableData`)
+    // and read as lessons (what the change detector and the aggregates look at).
+    let mut timetable_data: Vec<Lesson> = page.lessons.clone();
+    let mut timetable_values: Vec<Value> = timetable_data.iter().map(to_json).collect();
 
     // Actual schedule of a class: add the cancelled lessons of the permanent schedule.
-    let mut permanent_lessons: Option<Vec<Lesson>> = None;
+    let mut permanent: Option<StoredSnapshot> = None;
     if task.schedule == "Actual" && task.kind == "Class" {
         let key = format!("Class_{}_Permanent", task.entity.id);
-        let permanent = lock(ctx.shared)
+        let stored = lock(ctx.shared)
             .latest
             .get(&key)
-            .filter(|p| !p.snap.lessons.is_empty())
-            .map(|p| p.snap.lessons.clone());
-        if let Some(lessons) = permanent {
+            .filter(|p| !p.raw.is_empty())
+            .cloned();
+        if let Some(stored) = stored {
+            if stored.has_null {
+                return Err(null_lesson_error("type"));
+            }
+            let lessons = &stored.snap.lessons;
+            let copied = removed_from_permanent(&timetable_data, lessons, &days_off);
             timetable_data = add_removed_lessons_from_permanent(
                 &timetable_data,
-                &lessons,
+                lessons,
                 week_start.as_deref(),
                 &days_off,
             );
-            permanent_lessons = Some(lessons);
+            // The copies keep every stored field of the permanent lesson as it is.
+            let kept = timetable_data.len() - copied.len();
+            timetable_values = timetable_data[..kept]
+                .iter()
+                .map(to_json)
+                .chain(copied.iter().map(|&position| {
+                    removed_copy(&stored.raw[position], &lessons[position], week_start.as_deref())
+                }))
+                .collect();
+            permanent = Some(stored);
         }
     }
 
@@ -1580,6 +1636,9 @@ async fn process_task_inner(
     let mut note = String::new();
     let mut change_write: Option<ChangeWrite> = None;
     if let Some(base) = base_stored {
+        if base.has_null {
+            return Err(null_lesson_error("day"));
+        }
         let metadata = json!({
             "type": task.kind,
             "id": task.entity.id,
@@ -1587,13 +1646,14 @@ async fn process_task_inner(
             "scheduleType": task.schedule,
         });
         // The old Next snapshot never got the cancelled lessons; add them the same way.
-        let base_lessons = match (&permanent_lessons, baseline.source) {
+        let base_lessons = match (&permanent, baseline.source) {
             (Some(permanent), Some(BaselineSource::PreviousNext)) => {
+                let base_days_off = base.typed_days_off();
                 add_removed_lessons_from_permanent(
                     &base.snap.lessons,
-                    permanent,
+                    &permanent.snap.lessons,
                     week_start.as_deref(),
-                    base.days_off.as_deref().unwrap_or(days_off.as_slice()),
+                    base_days_off.as_deref().unwrap_or(days_off.as_slice()),
                 )
             }
             _ => base.snap.lessons.clone(),
@@ -1606,7 +1666,7 @@ async fn process_task_inner(
                 old_week_start: Some(base.snap.week_start.clone()),
                 new_week_start: Some(week_start.clone()),
             },
-            ctx.now,
+            ctx.clock.now(),
         );
         if !changes.is_empty() {
             let count = changes.len();
@@ -1620,24 +1680,25 @@ async fn process_task_inner(
                     "timetable": metadata,
                     "weekStart": week_start,
                     "changes": changes,
-                    "timestamp": ctx.now_iso,
+                    "timestamp": iso(ctx.clock.now()),
                     "sent": false,
                 }),
                 count,
                 vs_next: baseline.source == Some(BaselineSource::PreviousNext),
             });
         }
-    } else if previous.is_some_and(|p| !p.snap.lessons.is_empty()) {
+    } else if previous.is_some_and(|p| !p.raw.is_empty()) {
         // e.g. the first run after the change of the format, or a new Next week.
         lock(ctx.shared).stats.comparisons_skipped += 1;
         note = format!(", not compared: {}", baseline.reason);
     }
 
-    // Write only if the content differs (lessons, week or days off).
+    // Write only if the content differs (lessons, week or days off), compared as stored.
+    let days_off_values: Vec<Value> = days_off.iter().map(to_json).collect();
     let is_identical = previous.is_some_and(|p| {
-        p.snap.week_start == week_start
-            && stable(&p.days_off.clone().unwrap_or_default()) == stable(&days_off)
-            && stable(&p.snap.lessons) == stable(&timetable_data)
+        p.week_start_raw == json!(week_start)
+            && stable(&p.days_off.as_deref().unwrap_or(&[])) == stable(&days_off_values)
+            && stable(&p.raw) == stable(&timetable_values)
     });
     let snapshot_path = format!("timetables/{doc_key}");
     let snapshot_doc = if is_identical {
@@ -1649,10 +1710,10 @@ async fn process_task_inner(
             "name": task.entity.name,
             "scheduleType": task.schedule,
             "weekStart": week_start,
-            "daysOff": days_off,
-            "data": timetable_data,
-            "lessonCount": timetable_data.len(),
-            "lastUpdate": ctx.now_iso,
+            "daysOff": days_off_values,
+            "data": timetable_values,
+            "lessonCount": timetable_values.len(),
+            "lastUpdate": iso(ctx.clock.now()),
         }))
     };
 
@@ -1708,17 +1769,18 @@ async fn process_task_inner(
     if snapshot_doc.is_some() {
         {
             let mut shared = lock(ctx.shared);
-            shared.latest.insert(
-                doc_key,
-                StoredSnapshot {
-                    snap: Snapshot {
-                        lessons: timetable_data,
-                        week_start,
-                    },
-                    days_off: Some(days_off),
-                    last_update: Value::Null,
+            let written = StoredSnapshot {
+                raw: timetable_values,
+                snap: Snapshot {
+                    lessons: timetable_data,
+                    week_start: week_start.clone(),
                 },
-            );
+                has_null: false,
+                week_start_raw: json!(week_start),
+                days_off: Some(days_off_values),
+                last_update: Value::Null,
+            };
+            shared.latest.insert(doc_key, written);
             shared.stats.timetables_written += 1;
             shared.stats.success_count += 1;
         }
@@ -1837,16 +1899,16 @@ fn elapsed_ms(state: &AppState, start: DateTime<Utc>) -> u64 {
 /// Save the state of the daily re-check of the permanent schedules.
 async fn save_permanent_refresh(
     store: &dyn Store,
+    clock: &dyn Clock,
     plan: &PermanentPlan,
     pending: Vec<String>,
-    now: DateTime<Utc>,
 ) -> Result<(), PrefetchError> {
     let before: Vec<String> = plan.pending.iter().cloned().collect();
     if !plan.daily_due && pending == before {
         return Ok(());
     }
     let checked_at = if plan.daily_due {
-        json!(iso(now))
+        json!(iso(clock.now()))
     } else {
         match plan.refresh_state.get("checkedAt").and_then(Value::as_str) {
             Some(checked) if !checked.is_empty() => json!(checked),
@@ -1952,7 +2014,7 @@ async fn run_prefetch(
                 "teachers": definitions.teachers,
                 "rooms": definitions.rooms,
                 "classGroups": groups.class_groups,
-                "lastUpdate": iso(now),
+                "lastUpdate": iso(state.clock.now()),
             }),
         )
         .await
@@ -2008,8 +2070,8 @@ async fn run_prefetch(
     let ctx = TaskCtx {
         session,
         store,
+        clock: state.clock.as_ref(),
         now,
-        now_iso: iso(now),
         total_expected,
         prefetched: groups.prefetched,
         previous,
@@ -2031,7 +2093,7 @@ async fn run_prefetch(
         failed
     };
     if !plan.is_september {
-        save_permanent_refresh(store, &plan, failed_permanent, now).await?;
+        save_permanent_refresh(store, state.clock.as_ref(), &plan, failed_permanent).await?;
     }
 
     // Step 4: aggregates from the snapshots in memory, no extra Bakaláři request.
@@ -2039,7 +2101,7 @@ async fn run_prefetch(
         let guard = lock(shared);
         (guard.latest.clone(), guard.raster.clone())
     };
-    let generated_at = iso(now);
+    let generated_at = iso(state.clock.now());
     let mut aggregates_error = None;
     let mut aggregates_written = 0;
     let aggregates = aggregate_docs(&definitions, &latest, &raster, &generated_at);
