@@ -165,14 +165,24 @@ pub enum SendOutcome {
 pub trait Messaging: Send + Sync {
     /// `message` is the FCM HTTP v1 `message` object (token, notification, data, webpush, ...).
     async fn send(&self, message: Value) -> SendOutcome;
+
+    /// Dry run of `send` (`getMessaging().send(message, true)`, FCM `validate_only`): FCM
+    /// checks the message and its token without delivering anything. `Sent` = accepted.
+    /// The default accepts every message, for a `Messaging` that cannot validate.
+    async fn dry_run(&self, message: Value) -> SendOutcome {
+        let _ = message;
+        SendOutcome::Sent(String::new())
+    }
 }
 
 /// Test double: records messages; tokens listed in `invalid` / `failing` get that outcome.
+/// Dry runs are recorded in `dry_runs` (never in `sent`) and get the same outcomes.
 #[derive(Default)]
 pub struct FakeMessaging {
     pub sent: Mutex<Vec<Value>>,
     pub invalid: Mutex<Vec<String>>,
     pub failing: Mutex<Vec<String>>,
+    pub dry_runs: Mutex<Vec<Value>>,
 }
 impl FakeMessaging {
     pub fn new() -> Self {
@@ -192,6 +202,18 @@ impl Messaging for FakeMessaging {
         let mut sent = self.sent.lock().unwrap();
         sent.push(message);
         SendOutcome::Sent(format!("fake-message-{}", sent.len()))
+    }
+
+    async fn dry_run(&self, message: Value) -> SendOutcome {
+        let token = message.get("token").and_then(Value::as_str).unwrap_or_default().to_string();
+        self.dry_runs.lock().unwrap().push(message);
+        if self.invalid.lock().unwrap().contains(&token) {
+            return SendOutcome::InvalidToken("messaging/registration-token-not-registered".into());
+        }
+        if self.failing.lock().unwrap().contains(&token) {
+            return SendOutcome::Failed { code: "messaging/internal-error".into(), message: "fake failure".into() };
+        }
+        SendOutcome::Sent(String::new())
     }
 }
 
