@@ -15,7 +15,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use futures::{stream, StreamExt};
+use futures::StreamExt;
+use futures::stream::FuturesUnordered;
 use serde_json::{json, Map, Value};
 use tokio::sync::OnceCell;
 use tracing::{error, info, warn};
@@ -270,11 +271,27 @@ where
     F: Fn(&'a T, usize) -> Fut,
     Fut: Future<Output = R>,
 {
-    stream::iter(items.iter().enumerate())
-        .map(|(index, item)| worker(item, index))
-        .buffered(limit.max(1))
-        .collect()
-        .await
+    // A hand-written pool instead of `stream::iter(..).map(..).buffered(..)`: with the
+    // stream combinators rustc cannot prove the future `Send` (the closure is "not general
+    // enough"), and the job has to run under `tokio::spawn`.
+    let limit = limit.max(1);
+    let mut results: Vec<Option<R>> = Vec::with_capacity(items.len());
+    results.resize_with(items.len(), || None);
+    let mut in_flight = FuturesUnordered::new();
+    let mut next = 0;
+    loop {
+        while next < items.len() && in_flight.len() < limit {
+            let index = next;
+            let work = worker(&items[index], index);
+            in_flight.push(async move { (index, work.await) });
+            next += 1;
+        }
+        match in_flight.next().await {
+            Some((index, value)) => results[index] = Some(value),
+            None => break,
+        }
+    }
+    results.into_iter().flatten().collect()
 }
 
 /// Is `day_index` (on `today_date`, `YYYY-MM-DD`) a day off in a snapshot's `daysOff`
@@ -1225,5 +1242,14 @@ mod tests {
         assert_eq!(abbreviate_subject("Fyzika"), "FYZ");
         assert_eq!(abbreviate_subject("Hudební výchova"), "Hudební výchova");
         assert_eq!(abbreviate_subject(""), "");
+    }
+
+    /// The server runs this job with `tokio::spawn` (scheduler, /api/cron): it must be `Send`.
+    #[test]
+    fn the_job_future_can_be_spawned() {
+        fn assert_send<T: Send>(_: T) {}
+        let state = TestState::new(Config::from_map(Default::default()), Utc::now());
+        assert_send(send_lesson_reminders(&state.state));
+        assert_send(send_lesson_reminders_with_options(&state.state, true));
     }
 }
