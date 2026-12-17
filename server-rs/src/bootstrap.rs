@@ -28,6 +28,21 @@ pub const DEV_SEED_VAR: &str = "DEV_SEED_FILE";
 /// Prefix of the ID tokens the fake backend accepts: `valid:<uid>` (as the Node tests do).
 pub const DEV_TOKEN_PREFIX: &str = "valid:";
 
+/// What every binary does first: read `.env` (as `require('dotenv').config()` did),
+/// start logging, and read the configuration from the environment.
+pub fn init() -> Config {
+    let _ = dotenvy::dotenv();
+    init_logging();
+    Config::from_env()
+}
+
+/// Log lines on stdout; `RUST_LOG` sets the level (default `info`). Safe to call twice.
+pub fn init_logging() {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let _ = tracing_subscriber::fmt().with_env_filter(filter).with_target(false).try_init();
+}
+
 pub fn is_dev_backend(config: &Config) -> bool {
     config.var(DEV_BACKEND_VAR) == Some("1")
 }

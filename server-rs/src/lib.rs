@@ -19,6 +19,7 @@ pub mod cron;
 pub mod custom_token;
 pub mod fcm;
 pub mod ical;
+pub mod js_compat;
 pub mod lesson_reminder;
 pub mod lesson_times;
 pub mod notification_tracker;
