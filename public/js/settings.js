@@ -20,6 +20,10 @@ import { getThemeMode, setThemeMode } from './theme.js';
 import { isBackgroundAnimated, setBackgroundAnimated, motionReduced } from './sky.js';
 import { esc, setPressed } from './utils.js';
 import { initDisplayDiagnostics } from './display-diagnostics.js';
+import { getMyTimetable, setMyTimetable } from './my-timetable.js';
+import { classGroups } from './calendar-sheet.js';
+import { fetchTimetable } from './api.js';
+import { getDropdownValue } from './dropdown.js';
 
 const TRANSPARENCY_KEY = 'transparency';
 /** Description under the "Animované pozadí" switch: what it does, or why it cannot be turned on. */
@@ -34,6 +38,7 @@ const $ = (id) => document.getElementById(id);
  */
 export function showSettingsModal() {
     syncAppearance();
+    syncMyTimetable();
     updateLayoutDescription(state.layoutMode);
     if (isLayoutPanelOpen()) populateInlineLayoutOptions();
     openBottomSheet('settingsModal');
@@ -45,6 +50,79 @@ export function showSettingsModal() {
  */
 export function closeSettingsModal() {
     closeBottomSheet('settingsModal');
+}
+
+/* ── Můj rozvrh ──────────────────────────────────────────────────────── */
+
+let myGroupsFor = ''; // třída, jejíž skupiny jsou v nabídce
+
+/** Skupiny třídy ze stálého i aktuálního rozvrhu (dělení se mezi týdny liší); co se nenačte, vynechá. */
+async function loadClassGroups(id) {
+    const lessons = [];
+    if (state.selectedType === 'Class' && getDropdownValue() === id) lessons.push(...(state.currentTimetableData || []));
+    for (const schedule of ['permanent', 'actual']) {
+        try { lessons.push(...(await fetchTimetable('Class', id, schedule, null, { quiet: true }) || [])); } catch { /* offline: stačí, co je */ }
+    }
+    return classGroups(lessons);
+}
+
+function renderMyGroups(groups, chosen) {
+    const box = $('settingsMyGroupsBox');
+    const list = $('settingsMyGroups');
+    if (!box || !list) return;
+    // uložená skupina, která v rozvrhu zrovna není, v nabídce zůstane (jinak by nešla odškrtnout)
+    const all = [...new Set([...groups, ...chosen])];
+    box.hidden = all.length === 0;
+    list.innerHTML = all.map(g =>
+        `<label class="cal-chip"><input type="checkbox" class="g-check" name="myGroup" value="${esc(g)}"${chosen.includes(g) ? ' checked' : ''}><span>${esc(g)}</span></label>`).join('');
+}
+
+/** Nabídka tříd a skupin podle uloženého stavu (při každém otevření: definice se mohly načíst později). */
+async function syncMyTimetable() {
+    const select = $('settingsMyClass');
+    if (!select) return;
+    const my = getMyTimetable();
+    const classes = [...((state.definitions && state.definitions.classes) || [])]
+        .filter(c => c.id && c.name)
+        .sort((a, b) => a.name.localeCompare(b.name, 'cs', { numeric: true }));
+    select.innerHTML = '<option value="">Nenastaveno</option>'
+        + classes.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+    select.value = my ? my.id : '';
+    if (!my) { myGroupsFor = ''; renderMyGroups([], []); return; }
+    renderMyGroups([], my.groups);
+    myGroupsFor = my.id;
+    const groups = await loadClassGroups(my.id);
+    const now = getMyTimetable();
+    if (now && now.id === my.id && myGroupsFor === my.id) renderMyGroups(groups, now.groups);
+}
+
+function initMyTimetable() {
+    const select = $('settingsMyClass');
+    const list = $('settingsMyGroups');
+    if (select) {
+        select.addEventListener('change', async () => {
+            const id = select.value;
+            setMyTimetable(id ? { id, groups: [] } : null);
+            await syncMyTimetable();
+            if (!id) return;
+            // nová třída je hned na obrazovce
+            const { applyDeepLink } = await import('./deeplink.js');
+            await applyDeepLink({ type: 'Class', id, schedule: 'actual', day: null, highlight: false });
+        });
+    }
+    if (list) {
+        list.addEventListener('change', async () => {
+            const my = getMyTimetable();
+            if (!my) return;
+            const groups = [...list.querySelectorAll('input[name="myGroup"]:checked')].map(i => i.value);
+            setMyTimetable({ id: my.id, groups });
+            // rozvrh dne: ztlumení cizích skupin se překreslí
+            if (state.selectedType === 'Class' && getDropdownValue() === my.id) {
+                const { loadTimetable } = await import('./timetable.js');
+                loadTimetable({ keepShown: true });
+            }
+        });
+    }
 }
 
 /* ── Vzhled ──────────────────────────────────────────────────────────── */
@@ -187,6 +265,7 @@ export function updateLayoutDescription(layoutId) {
 let diagnostics = null;
 
 export function initSettings() {
+    initMyTimetable();
     diagnostics = initDisplayDiagnostics();
     const settingsToggle = $('settingsToggle');
     if (settingsToggle) settingsToggle.addEventListener('click', showSettingsModal);

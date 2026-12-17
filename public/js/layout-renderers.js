@@ -22,6 +22,8 @@ import {
     lessonSentence, isThisWeek,
 } from './rozvrh-core.js';
 import { removalReason, czPlural } from './changes-core.js';
+import { getDropdownValue } from './dropdown.js';
+import { getMyTimetable, myGroupsFor, isMyLesson } from './my-timetable.js';
 
 // AbortControllers for cleanup of event listeners
 let swipeController = null;
@@ -120,6 +122,8 @@ function lessonAttrs(item, day, base) {
     const cls = [base, 'lesson', 'g-bar'];
     if (item.kind && KINDS[item.kind]) cls.push(`g-bar--${KINDS[item.kind].bar}`, `is-${item.kind}`);
     if (cancelled) cls.push('is-cancelled');
+    // Můj rozvrh: hodina cizí skupiny je v rozvrhu dne vidět, jen ztlumená
+    if (!isMyLesson(l, myGroupsFor(getMyTimetable(), state.selectedType, getDropdownValue()))) cls.push('is-other-group');
     let attrs = '';
     if (!cancelled && tracksTime()) {
         const timeClass = getLessonTimeClass(day, l.hour);
@@ -353,14 +357,14 @@ function listRowHtml(item, day, showTime) {
     const { cls, attrs } = lessonAttrs(item, day, 'ls-row');
     const s = startMin(l.hour);
     const e = endMin(l.hour);
-    return `<li class="ls-item"><button type="button" class="${cls}"${attrs}>
+    return `<button type="button" class="${cls}"${attrs}>
         <span class="ls-time${showTime ? '' : ' is-cont'}"><span class="ls-t1">${s != null ? fmtMin(s) : `${l.hour}.`}</span><span>${e != null ? fmtMin(e) : ''}</span></span>
         <span class="ls-main">
             <span class="ls-l1"><span class="ls-s">${esc(p.subject)}</span>${p.place ? `<span class="ls-r">${esc(p.place)}</span>` : ''}</span>
             <span class="ls-l2">${metaLine(item, p)}</span>
             ${p.note ? `<span class="ls-l3">${esc(p.note)}</span>` : ''}
         </span>
-    </button></li>`;
+    </button>`;
 }
 
 /**
@@ -392,7 +396,11 @@ export function renderCompactListLayout() {
             rows += `<li class="ls-item"><div class="ls-row ls-free"><span class="ls-time"><span class="ls-t1">${s != null ? fmtMin(s) : `${h}.`}</span><span>${endMin(h) != null ? fmtMin(endMin(h)) : ''}</span></span><span class="ls-main"><span class="ls-s">Volno</span><span class="ls-l2">${h}. hodina</span></span></div></li>`;
             continue;
         }
-        items.forEach((item, i) => { rows += listRowHtml(item, day, i === 0); });
+        // dělená hodina (skupiny): půlky v jednom bloku, čas jen u první
+        const inner = items.map((item, i) => listRowHtml(item, day, i === 0)).join('');
+        rows += items.length > 1
+            ? `<li class="ls-item ls-split"><div class="ls-split-box">${inner}</div></li>`
+            : `<li class="ls-item">${inner}</li>`;
     }
     root.innerHTML = `<section class="ls g-veil" aria-label="${esc(dayLabel)}"><ul class="ls-list" role="list">${rows}</ul></section>`;
 

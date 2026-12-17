@@ -1405,9 +1405,14 @@ jako v `deploy/hestia/crontab.hestia`: sběr (`scripts/run-prefetch.js`) každý
 sběru, ne každých 5 min. Sběr běží jako samostatný podproces, ne v procesu
 webu, takže pomalý sběr neblokuje stránky.
 
-Plánovač nahrazuje jen tři řádky sběru a notifikací. Upomínky
-(`send-lesson-reminders.js`) a úklid (`cleanup.js`) zůstávají, kde jsou
-(cron v panelu Hestie nebo GitHub, 4.8 a 4.9).
+Se zapnutým plánovačem běží i připomínky před hodinou
+(`scripts/send-lesson-reminders.js`): každou minutu Po–Pá 7:00–17:59, vždy jen
+jeden běh najednou, do logu se píše jen chyba nebo překročení času. Bez nich
+připomínky závisely na vnějším cronu a server bez něj neposlal žádnou. Odeslání
+si připomínka nejdřív zapíše do Firestore, takže souběžný vnější cron ji
+neodešle podruhé. Vypnout jdou samostatně proměnnou `RUN_REMINDERS=0`.
+
+Úklid (`cleanup.js`) zůstává, kde je (cron v panelu Hestie nebo GitHub, 4.8 a 4.9).
 
 **Postup (pořadí je důležité):**
 
@@ -1428,7 +1433,7 @@ Plánovač nahrazuje jen tři řádky sběru a notifikací. Upomínky
      **Netlačit „Disable workflow“**: to by vypnulo i ruční spuštění.
    - na cron-job.org vypnout úlohy *Prefetch* a *Notifikace*.
    - v panelu Hestie smazat tři řádky sběru (`*/15 6-17`, `7 0-5,18-23` a `7 * * * 0,6`)
-     a řádek notifikací (`*/5`). Upomínky a úklid nechat.
+     a řádek notifikací (`*/5`) i řádek upomínek (`* 7-17`). Úklid nechat.
 
 Do kroku 4 sběr běží dvakrát (plánovač a GitHub). Neškodí, jen je to zbytečné.
 
