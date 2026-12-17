@@ -72,3 +72,33 @@ above 1 Rust is faster, below 1 Node is faster.
   (6 and 22 lessons), so per-call overhead weighs more than in large pages.
 - Only the parts with an identical, comparable result are measured; the HTTP download, scheduling and
   Firestore access are not part of it.
+
+## HTTP benchmark
+
+`tools/bench/http.js` starts the **whole servers** and loads them over HTTP with ApacheBench (`/usr/sbin/ab`,
+part of macOS): the Express app (`routes/index.js` `createApp`, launcher `http-node.js`) and the Rust binary
+`server`. Everything stays on 127.0.0.1.
+
+- Both run on in-memory stores with the same seed (`http-seed.js`: 130 timetables x 3 schedules, definitions,
+  the health document, 200 users): Node on the test suite's Firestore fake, Rust with `DEV_FAKE_BACKEND=1`.
+  ID tokens are the test tokens `valid:<uid>`. No Firebase, no `.env` (the servers run in an empty temporary
+  directory with a minimal environment), no outgoing network.
+- So the numbers describe the servers themselves: routing, guards, JSON, building the calendar, static files.
+  In production every API request also waits for Firestore, the same on both sides; that part is not measured.
+- Targets: Node, Rust with one worker thread (`TOKIO_WORKER_THREADS=1`, the like-for-like comparison with
+  single-threaded Node) and Rust with one worker thread per core.
+- Measured: time from starting the process to the first answer and the memory after start (empty store, median
+  of `STARTS` fresh processes after one unrecorded warm-up), then per request type throughput and latency at 1
+  and 64 kept-alive connections, the server's processor time per request and its memory (`ps`), and what has
+  to be installed on the server. Only read requests are loaded: the writing routes are rate limited.
+- `ab` is single-threaded; where it used more than 85 % of a core the report marks the number, the server
+  could do more.
+
+```
+cd server-rs && cargo build --release --offline --bin server
+RUST_SERVER=$CARGO_TARGET_DIR/release/server \
+STATIC_DIR=/path/to/public NODE_PATH=/path/to/node_modules NODE_MODULES=/path/to/node_modules \
+node tools/bench/http.js          # SECONDS=5 RUNS=3 STARTS=10 by default, about 12 minutes
+```
+
+Results: `results/http.jsonl` (every measurement) and `results/http.md` (medians). Run it on an idle machine.
