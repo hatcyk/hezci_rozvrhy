@@ -103,6 +103,53 @@ async fn set_merge_with_nested_delete_field_removes_nested_field() {
 }
 
 #[tokio::test]
+async fn set_merge_deep_scenario_matches_rest_encoding() {
+    // Same data as firestore_rest::set_merge_deep_mask_with_nested_sentinels_and_empty_map:
+    // mask a.b.c, a.b.d, a.f, a.t, g; transforms a.e, only.n.
+    let s = MemoryStore::new();
+    let at = Utc.with_ymd_and_hms(2026, 3, 4, 5, 6, 7).unwrap();
+    *s.now.lock().unwrap() = Some(at);
+    s.set(
+        "c/a",
+        json!({
+            "a": { "b": { "c": 0, "d": { "old": 1 }, "keep": 1 }, "e": 5, "f": 1, "keep": 2 },
+            "g": [1, 2],
+            "only": { "n": 1, "keep": 3 },
+            "top": 4
+        }),
+    )
+    .await
+    .unwrap();
+    s.set_merge(
+        "c/a",
+        json!({
+            "a": { "b": { "c": 1, "d": {} }, "e": increment(2), "f": delete_field(), "t": { "$timestamp": "2026-01-01T00:00:00Z" } },
+            "g": [{ "x": 1 }],
+            "only": { "n": server_timestamp() }
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        s.get("c/a").await.unwrap().unwrap(),
+        json!({
+            "a": { "b": { "c": 1, "d": {}, "keep": 1 }, "e": 7, "keep": 2, "t": { "$timestamp": "2026-01-01T00:00:00Z" } },
+            "g": [{ "x": 1 }],
+            "only": { "n": ts(at), "keep": 3 },
+            "top": 4
+        })
+    );
+}
+
+#[tokio::test]
+async fn set_merge_into_a_non_map_field_replaces_it_with_a_map() {
+    let s = MemoryStore::new();
+    s.set("c/a", json!({ "n": "text" })).await.unwrap();
+    s.set_merge("c/a", json!({ "n": { "k": 1 } })).await.unwrap();
+    assert_eq!(s.get("c/a").await.unwrap().unwrap(), json!({ "n": { "k": 1 } }));
+}
+
+#[tokio::test]
 async fn set_resolves_server_timestamp_nested() {
     let s = MemoryStore::new();
     let at = Utc.with_ymd_and_hms(2026, 5, 6, 7, 8, 9).unwrap();
@@ -743,10 +790,12 @@ async fn filter_eq_compares_numbers_by_value_not_representation() {
 }
 
 #[tokio::test]
-async fn filter_ne_excludes_missing_but_not_null() {
+async fn filter_ne_excludes_missing_and_null() {
+    // Firestore `!=` returns documents where the field exists with a value other than the
+    // operand or null (the SDKs' local matching checks `nullValue === undefined` too).
     let s = numbers().await;
     let got = s.list("c", Query::new().filter("n", Op::Ne, json!(2))).await.unwrap();
-    assert_eq!(ids(&got), vec!["a", "c", "d"], "missing field e is excluded, null d is included");
+    assert_eq!(ids(&got), vec!["a", "c"], "missing field e and null d are excluded");
 }
 
 #[tokio::test]
@@ -856,7 +905,9 @@ async fn order_asc_and_desc_by_number() {
 async fn order_leaves_out_documents_without_the_field() {
     let s = numbers().await;
     let got = s.list("c", Query::new().order("t", Dir::Asc)).await.unwrap();
-    assert_eq!(ids(&got), vec!["a", "b", "c"]);
+    // d and e have no `t`; Firestore sorts arrays element by element, then by length:
+    // [] < ["x", "y"] < ["y"]
+    assert_eq!(ids(&got), vec!["c", "a", "b"]);
 }
 
 #[tokio::test]
@@ -908,7 +959,9 @@ async fn order_by_timestamps_compares_instants() {
 }
 
 #[tokio::test]
-async fn order_by_two_fields_and_ties_break_by_id() {
+async fn order_by_two_fields_and_ties_break_by_id_in_the_last_direction() {
+    // Firestore appends `__name__` with the direction of the last order:
+    // `ORDER BY a DESC` becomes `ORDER BY a DESC, __name__ DESC`.
     let s = MemoryStore::new();
     seed(
         &s,
@@ -921,11 +974,13 @@ async fn order_by_two_fields_and_ties_break_by_id() {
     )
     .await;
     let q = Query::new().order("g", Dir::Asc).order("v", Dir::Desc);
-    assert_eq!(ids(&s.list("c", q).await.unwrap()), vec!["a", "b", "d", "c"]);
+    assert_eq!(ids(&s.list("c", q).await.unwrap()), vec!["a", "d", "b", "c"]);
     let q = Query::new().order("v", Dir::Asc);
     assert_eq!(ids(&s.list("c", q).await.unwrap()), vec!["b", "c", "d", "a"]);
     let q = Query::new().order("g", Dir::Desc).order("v", Dir::Desc);
-    assert_eq!(ids(&s.list("c", q).await.unwrap()), vec!["c", "a", "b", "d"]);
+    assert_eq!(ids(&s.list("c", q).await.unwrap()), vec!["c", "a", "d", "b"]);
+    let q = Query::new().order("v", Dir::Desc).order("g", Dir::Asc);
+    assert_eq!(ids(&s.list("c", q).await.unwrap()), vec!["a", "b", "d", "c"], "last order ascending: ids ascending");
 }
 
 #[tokio::test]

@@ -3,12 +3,14 @@
 //! Replaces `firebase-admin` (`admin.firestore()`): every call is an HTTPS request
 //! sent through `ports::HttpFetch`, authorized with a service-account access token
 //! from `ports::AccessTokens`. The sentinels of `store` become field transforms and
-//! a `Precondition` becomes a `currentDocument` condition.
+//! a `Precondition` becomes a `currentDocument` condition. Writes are encoded from the
+//! same `store::WritePlan` the memory store applies, so both stores agree on what a
+//! write does (deep merge, transforms, deletes).
 use crate::error::{AppError, AppResult};
 use crate::ports::{AccessTokens, HttpFetch, HttpRequest, HttpResponse};
-use crate::store::{Dir, Doc, Op, Precondition, Query, Store, Write};
+use crate::store::{is_timestamp, Dir, Doc, Op, Precondition, Query, Store, Transform, Write, WritePlan};
 use async_trait::async_trait;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Map, Number, Value};
 use std::sync::Arc;
 
 const DEFAULT_BASE_URL: &str = "https://firestore.googleapis.com/v1";
@@ -85,7 +87,14 @@ impl Store for FirestoreRest {
         let body = json!({ "structuredQuery": structured_query(collection, &query, true) });
         let rows = read_json(&self.send("POST", url, Some(body)).await?)?;
         let rows = rows.as_array().ok_or_else(|| AppError::Store("runQuery: response is not an array".into()))?;
-        rows.iter().filter_map(|row| row.get("document")).map(doc_from_json).collect()
+        let mut docs = Vec::new();
+        for row in rows {
+            stream_error(row)?;
+            if let Some(doc) = row.get("document") {
+                docs.push(doc_from_json(doc)?);
+            }
+        }
+        Ok(docs)
     }
 
     async fn count(&self, collection: &str, query: Query) -> AppResult<usize> {
@@ -95,11 +104,16 @@ impl Store for FirestoreRest {
             "aggregations": [{ "alias": "count", "count": {} }],
         });
         let rows = read_json(&self.send("POST", url, Some(body)).await?)?;
-        rows.as_array()
-            .and_then(|rows| rows.first())
+        let rows = rows.as_array().map(Vec::as_slice).unwrap_or_default();
+        for row in rows {
+            stream_error(row)?;
+        }
+        rows.first()
             .and_then(|row| row.pointer("/result/aggregateFields/count/integerValue"))
-            .and_then(Value::as_str)
-            .and_then(|n| n.parse::<usize>().ok())
+            .and_then(|n| match n {
+                Value::String(s) => s.parse::<usize>().ok(),
+                other => other.as_u64().and_then(|n| usize::try_from(n).ok()),
+            })
             .ok_or_else(|| AppError::Store("runAggregationQuery: no count in response".into()))
     }
 
@@ -107,25 +121,45 @@ impl Store for FirestoreRest {
         if writes.is_empty() && preconditions.is_empty() {
             return Ok(true);
         }
-        let has_create = writes.iter().any(|w| matches!(w, Write::Create { .. }));
-        let has_update = writes.iter().any(|w| matches!(w, Write::Update { .. }));
+        if let Some(p) = preconditions.iter().find(|p| p.version.as_deref() == Some("")) {
+            // e.g. a document read with `select` that came back without `updateTime`
+            return Err(AppError::Store(format!("precondition on {} has no version", p.path)));
+        }
         let mut encoded: Vec<(&str, Map<String, Value>)> = writes.iter().map(|w| (write_path(w), self.write_json(w))).collect();
 
-        // A precondition goes on the write of the same document; otherwise it gets its own `verify` write.
+        // A precondition goes on the first write of its document, which sees the document as
+        // it was before the commit; a document the commit does not write gets a `verify` write.
+        // A precondition that contradicts the write's own condition (an `Update` of a document
+        // that must not exist, a `Create` with a version) is checked by a `verify` placed first.
+        let mut leading = Vec::new();
         let mut verifies = Vec::new();
         for p in &preconditions {
             let condition = match &p.version {
                 Some(update_time) => json!({ "updateTime": update_time }),
                 None => json!({ "exists": false }),
             };
-            match encoded.iter_mut().find(|(path, _)| *path == p.path.as_str()) {
-                Some((_, write)) => {
+            let verify = json!({ "verify": self.doc_name(&p.path), "currentDocument": condition });
+            let Some((_, write)) = encoded.iter_mut().find(|(path, _)| *path == p.path.as_str()) else {
+                verifies.push(verify);
+                continue;
+            };
+            match write.get("currentDocument") {
+                None => {
                     write.insert("currentDocument".into(), condition);
                 }
-                None => verifies.push(json!({ "verify": self.doc_name(&p.path), "currentDocument": condition })),
+                Some(own) if *own == condition => {}
+                // `updateTime` implies that the document exists
+                Some(own) if *own == json!({ "exists": true }) && p.version.is_some() => {
+                    write.insert("currentDocument".into(), condition);
+                }
+                Some(_) => leading.push(verify),
             }
         }
-        let mut all: Vec<Value> = encoded.into_iter().map(|(_, write)| Value::Object(write)).collect();
+        // TODO(emulator): verify that a commit may hold a `verify` and a write of the same
+        // document, and that each write's condition is checked against the result of the
+        // writes before it in the same commit (the memory store does both).
+        let mut all = leading;
+        all.extend(encoded.into_iter().map(|(_, write)| Value::Object(write)));
         all.extend(verifies);
 
         let url = format!("{}:commit", self.documents_url());
@@ -133,17 +167,7 @@ impl Store for FirestoreRest {
         if (200..300).contains(&resp.status) {
             return Ok(true);
         }
-        let (status, message) = api_error_parts(&resp);
-        if !preconditions.is_empty() && matches!(status.as_str(), "FAILED_PRECONDITION" | "ABORTED") {
-            return Ok(false);
-        }
-        if has_create && (status == "ALREADY_EXISTS" || resp.status == 409) {
-            return Err(AppError::Conflict(message));
-        }
-        if has_update && (status == "NOT_FOUND" || resp.status == 404) {
-            return Err(AppError::NotFound(message));
-        }
-        Err(AppError::Store(format!("Firestore HTTP {} {status}: {message}", resp.status)))
+        self.commit_failure(&resp, &writes, &preconditions)
     }
 
     async fn add(&self, collection: &str, data: Value) -> AppResult<String> {
@@ -157,14 +181,14 @@ impl FirestoreRest {
     /// One entry of `writes` of a commit request.
     fn write_json(&self, write: &Write) -> Map<String, Value> {
         match write {
-            Write::Set { path, data, merge } => self.update_write(path, encode_entries(entries(data, false)), *merge),
+            Write::Set { path, data, merge } => self.update_write(path, WritePlan::set(data, *merge)),
             Write::Create { path, data } => {
-                let mut w = self.update_write(path, encode_entries(entries(data, false)), false);
+                let mut w = self.update_write(path, WritePlan::set(data, false));
                 w.insert("currentDocument".into(), json!({ "exists": false }));
                 w
             }
             Write::Update { path, fields } => {
-                let mut w = self.update_write(path, encode_entries(entries(fields, true)), true);
+                let mut w = self.update_write(path, WritePlan::update(fields));
                 w.insert("currentDocument".into(), json!({ "exists": true }));
                 w
             }
@@ -176,17 +200,80 @@ impl FirestoreRest {
         }
     }
 
-    fn update_write(&self, path: &str, encoded: Encoded, with_mask: bool) -> Map<String, Value> {
+    /// `update` write: fields, the mask (absent = replace the document; a masked path
+    /// without a value is deleted) and the transforms.
+    fn update_write(&self, path: &str, plan: WritePlan) -> Map<String, Value> {
         let mut w = Map::new();
-        let fields = to_fields(&Value::Object(encoded.fields));
+        let fields = to_fields(&Value::Object(plan.fields));
         w.insert("update".into(), json!({ "name": self.doc_name(path), "fields": fields }));
-        if with_mask {
-            w.insert("updateMask".into(), json!({ "fieldPaths": encoded.mask }));
+        if let Some(mask) = &plan.mask {
+            let paths: Vec<String> = mask.iter().map(|p| field_path(p)).collect();
+            w.insert("updateMask".into(), json!({ "fieldPaths": paths }));
         }
-        if !encoded.transforms.is_empty() {
-            w.insert("updateTransforms".into(), Value::Array(encoded.transforms));
+        if !plan.transforms.is_empty() {
+            let transforms = plan.transforms.iter().map(|(p, t)| transform_json(&field_path(p), t)).collect();
+            w.insert("updateTransforms".into(), Value::Array(transforms));
         }
         w
+    }
+
+    /// Error of a failed commit, mapped to what the memory store reports for the same case:
+    /// a failed precondition is `Ok(false)`, a `Create` of an existing document is
+    /// `Conflict`, an `Update` of a missing one is `NotFound`.
+    fn commit_failure(&self, resp: &HttpResponse, writes: &[Write], preconditions: &[Precondition]) -> AppResult<bool> {
+        let (status, message) = api_error_parts(resp);
+        let is = |code: &str, http: u16| status == code || (status.is_empty() && resp.status == http);
+        if !preconditions.is_empty() && matches!(status.as_str(), "FAILED_PRECONDITION" | "ABORTED") {
+            return Ok(false);
+        }
+        // TODO(emulator): check the statuses of failed conditions: `exists: false` ->
+        // ALREADY_EXISTS (409), `exists: true` or `updateTime` on a missing document ->
+        // NOT_FOUND (404), stale `updateTime` -> FAILED_PRECONDITION (400), and that the
+        // message names the document (`blame` uses it when the commit is ambiguous).
+        if is("ALREADY_EXISTS", 409) {
+            let guarded: Vec<&str> = preconditions.iter().filter(|p| p.version.is_none()).map(|p| p.path.as_str()).collect();
+            let plain: Vec<&str> = writes
+                .iter()
+                .filter_map(|w| match w {
+                    Write::Create { path, .. } if !guarded.contains(&path.as_str()) => Some(path.as_str()),
+                    _ => None,
+                })
+                .collect();
+            match self.blame(&message, &guarded, &plain) {
+                Some(true) => return Ok(false),
+                Some(false) => return Err(AppError::Conflict(message)),
+                None => {}
+            }
+        }
+        if is("NOT_FOUND", 404) {
+            let guarded: Vec<&str> = preconditions.iter().filter(|p| p.version.is_some()).map(|p| p.path.as_str()).collect();
+            let plain: Vec<&str> = writes
+                .iter()
+                .filter_map(|w| match w {
+                    Write::Update { path, .. } if !guarded.contains(&path.as_str()) => Some(path.as_str()),
+                    _ => None,
+                })
+                .collect();
+            match self.blame(&message, &guarded, &plain) {
+                Some(true) => return Ok(false),
+                Some(false) => return Err(AppError::NotFound(message)),
+                None => {}
+            }
+        }
+        Err(AppError::Store(format!("Firestore HTTP {} {status}: {message}", resp.status)))
+    }
+
+    /// Who caused a failed existence check: a precondition (`Some(true)`, the caller re-reads
+    /// and retries) or a plain write (`Some(false)`); `None` when neither can have. When both
+    /// can, the document named in the message decides, otherwise the precondition is blamed.
+    fn blame(&self, message: &str, guarded: &[&str], plain: &[&str]) -> Option<bool> {
+        let named = |paths: &[&str]| paths.iter().any(|p| names_document(message, &self.doc_name(p)));
+        match (guarded.is_empty(), plain.is_empty()) {
+            (true, true) => None,
+            (false, true) => Some(true),
+            (true, false) => Some(false),
+            (false, false) => Some(!(named(plain) && !named(guarded))),
+        }
     }
 }
 
@@ -205,17 +292,7 @@ fn structured_query(collection: &str, query: &Query, with_select: bool) -> Value
     let mut sq = Map::new();
     sq.insert("from".into(), json!([{ "collectionId": collection_id }]));
 
-    let mut filters: Vec<Value> = query
-        .filters
-        .iter()
-        .map(|(field, op, value)| {
-            json!({ "fieldFilter": {
-                "field": { "fieldPath": field_path_of(field) },
-                "op": op_name(*op),
-                "value": to_firestore_value(value),
-            } })
-        })
-        .collect();
+    let mut filters: Vec<Value> = query.filters.iter().map(|(field, op, value)| filter_json(field, *op, value)).collect();
     if !filters.is_empty() {
         let filter = if filters.len() == 1 {
             filters.remove(0)
@@ -236,7 +313,8 @@ fn structured_query(collection: &str, query: &Query, with_select: bool) -> Value
             .collect();
         sq.insert("orderBy".into(), Value::Array(order));
     }
-    // `before: false` starts just after the cursor values (start_after semantics).
+    // `before: false` starts just after the cursor values (start_after semantics); Firestore
+    // matches them against the ordering it completes itself (inequality fields, `__name__`).
     if let Some(cursor) = &query.start_after {
         sq.insert("startAt".into(), json!({ "values": to_values(cursor), "before": false }));
     }
@@ -244,10 +322,26 @@ fn structured_query(collection: &str, query: &Query, with_select: bool) -> Value
         sq.insert("limit".into(), json!(n));
     }
     if let Some(fields) = query.select.as_ref().filter(|_| with_select) {
-        let paths: Vec<Value> = fields.iter().map(|f| json!({ "fieldPath": field_path_of(f) })).collect();
+        // An empty `fields` list would return whole documents; `__name__` alone returns none of the fields.
+        let paths: Vec<Value> = if fields.is_empty() {
+            vec![json!({ "fieldPath": "__name__" })]
+        } else {
+            fields.iter().map(|f| json!({ "fieldPath": field_path_of(f) })).collect()
+        };
         sq.insert("select".into(), json!({ "fields": paths }));
     }
     Value::Object(sq)
+}
+
+/// One filter. Null takes the unary `IS_NULL` / `IS_NOT_NULL` filters, as the SDKs send it
+/// (`NOT_EQUAL` must not be given null).
+fn filter_json(field: &str, op: Op, value: &Value) -> Value {
+    let field = json!({ "fieldPath": field_path_of(field) });
+    match (op, value) {
+        (Op::Eq, Value::Null) => json!({ "unaryFilter": { "field": field, "op": "IS_NULL" } }),
+        (Op::Ne, Value::Null) => json!({ "unaryFilter": { "field": field, "op": "IS_NOT_NULL" } }),
+        _ => json!({ "fieldFilter": { "field": field, "op": op_name(op), "value": to_firestore_value(value) } }),
+    }
 }
 
 fn op_name(op: Op) -> &'static str {
@@ -293,6 +387,8 @@ fn doc_from_json(doc: &Value) -> AppResult<Doc> {
         path: path.to_string(),
         id: path.rsplit('/').next().unwrap_or(path).to_string(),
         data: from_fields(doc.get("fields").unwrap_or(&Value::Null)),
+        // TODO(emulator): check that query results with a `select` projection still carry
+        // `updateTime`. Without it the version is empty and `commit` refuses it as a precondition.
         version: doc.get("updateTime").and_then(Value::as_str).unwrap_or_default().to_string(),
     })
 }
@@ -306,141 +402,52 @@ fn read_json(resp: &HttpResponse) -> AppResult<Value> {
     serde_json::from_str(&resp.body).map_err(|e| AppError::Store(format!("invalid Firestore response: {e}")))
 }
 
+/// An `{"error": ...}` entry of a streamed (`runQuery`, `runAggregationQuery`) response.
+fn stream_error(row: &Value) -> AppResult<()> {
+    match row.get("error") {
+        Some(error) => {
+            let (status, message) = error_parts(error);
+            Err(AppError::Store(format!("Firestore {status}: {}", message.unwrap_or_default())))
+        }
+        None => Ok(()),
+    }
+}
+
 /// `(error.status, error.message)` of a failed call; the raw body as message if it has no error object.
+/// A streamed call reports its error as the first entry of an array.
 fn api_error_parts(resp: &HttpResponse) -> (String, String) {
     let parsed: Value = serde_json::from_str(&resp.body).unwrap_or(Value::Null);
-    let error = parsed.get("error");
-    let status = error.and_then(|e| e.get("status")).and_then(Value::as_str).unwrap_or_default().to_string();
-    let message = error
-        .and_then(|e| e.get("message"))
-        .and_then(Value::as_str)
-        .map_or_else(|| resp.body.clone(), str::to_string);
-    (status, message)
+    let error = parsed.get("error").or_else(|| parsed.get(0).and_then(|row| row.get("error")));
+    let (status, message) = error.map(error_parts).unwrap_or_default();
+    (status, message.unwrap_or_else(|| resp.body.clone()))
+}
+
+fn error_parts(error: &Value) -> (String, Option<String>) {
+    let status = error.get("status").and_then(Value::as_str).unwrap_or_default().to_string();
+    (status, error.get("message").and_then(Value::as_str).map(str::to_string))
+}
+
+/// True if `message` names the document `name` (not just a document whose name starts with it).
+fn names_document(message: &str, name: &str) -> bool {
+    message.match_indices(name).any(|(at, _)| {
+        message[at + name.len()..].chars().next().is_none_or(|c| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | ')'))
+    })
 }
 
 // ---------------------------------------------------------------- write encoding
 
-/// Encoded fields of one write: plain values, field transforms and the update mask.
-#[derive(Default)]
-struct Encoded {
-    fields: Map<String, Value>,
-    transforms: Vec<Value>,
-    mask: Vec<String>,
-}
-
-/// `(field path segments, value)` per key of a document or update.
-/// Keys of an update are dotted field paths; keys of a document are literal names.
-fn entries(data: &Value, dotted: bool) -> Vec<(Vec<String>, &Value)> {
-    data.as_object()
-        .map(|map| {
-            map.iter()
-                .map(|(key, value)| {
-                    let segments: Vec<String> = if dotted { key.split('.').map(str::to_string).collect() } else { vec![key.clone()] };
-                    (segments, value)
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// Splits sentinels off the data. Transform-only entries stay out of the mask,
-/// so they do not delete the field before the transform runs. A delete is a mask
-/// entry without a field.
-fn encode_entries(entries: Vec<(Vec<String>, &Value)>) -> Encoded {
-    let mut encoded = Encoded::default();
-    for (segments, value) in entries {
-        if !transform_only(value) {
-            encoded.mask.push(field_path(&segments));
-        }
-        let mut path = segments.clone();
-        if let Some(plain) = strip(value, &mut path, &mut encoded.transforms) {
-            insert_plain(&mut encoded.fields, &segments, plain);
-        }
-    }
-    encoded
-}
-
-/// Value without its sentinels; the transforms are pushed with their full field path.
-/// `None` when nothing is left to write (a transform or a delete).
-fn strip(value: &Value, segments: &mut Vec<String>, transforms: &mut Vec<Value>) -> Option<Value> {
-    if is_delete(value) {
-        return None;
-    }
-    if let Some(transform) = transform_of(&field_path(segments), value) {
-        transforms.push(transform);
-        return None;
-    }
-    match value {
-        Value::Object(map) if !map.contains_key("$timestamp") => {
-            let mut plain = Map::new();
-            for (key, child) in map {
-                segments.push(key.clone());
-                if let Some(v) = strip(child, segments, transforms) {
-                    plain.insert(key.clone(), v);
-                }
-                segments.pop();
-            }
-            Some(Value::Object(plain))
-        }
-        other => Some(other.clone()),
-    }
-}
-
-/// Puts a plain value at a (nested) field path of the fields being built.
-fn insert_plain(root: &mut Map<String, Value>, segments: &[String], value: Value) {
-    let Some((last, parents)) = segments.split_last() else {
-        return;
+/// `FieldTransform` of a sentinel.
+fn transform_json(path: &str, transform: &Transform) -> Value {
+    let (kind, body) = match transform {
+        Transform::ServerTimestamp => ("setToServerValue", json!("REQUEST_TIME")),
+        Transform::Increment(by) => ("increment", to_firestore_value(by)),
+        Transform::ArrayUnion(items) => ("appendMissingElements", json!({ "values": to_values(items) })),
+        Transform::ArrayRemove(items) => ("removeAllFromArray", json!({ "values": to_values(items) })),
     };
-    let mut cur = root;
-    for seg in parents {
-        let entry = cur.entry(seg.clone()).or_insert_with(|| json!({}));
-        if !entry.is_object() {
-            *entry = json!({});
-        }
-        let Some(next) = entry.as_object_mut() else {
-            return;
-        };
-        cur = next;
-    }
-    cur.insert(last.clone(), value);
-}
-
-/// True if the value only holds sentinels (so its write needs no mask entry).
-fn transform_only(value: &Value) -> bool {
-    if is_delete(value) {
-        return false;
-    }
-    if transform_of("", value).is_some() {
-        return true;
-    }
-    match value {
-        Value::Object(map) => !map.is_empty() && map.values().all(transform_only),
-        _ => false,
-    }
-}
-
-fn is_delete(value: &Value) -> bool {
-    value.as_object().is_some_and(|m| m.contains_key("$delete"))
-}
-
-/// `FieldTransform` for a sentinel object (`store::server_timestamp`, `increment`, `array_union`, `array_remove`).
-fn transform_of(path: &str, value: &Value) -> Option<Value> {
-    let obj = value.as_object()?;
-    let (kind, body) = if obj.contains_key("$serverTimestamp") {
-        Some(("setToServerValue", json!("REQUEST_TIME")))
-    } else if let Some(by) = obj.get("$increment") {
-        Some(("increment", to_firestore_value(by)))
-    } else if let Some(items) = obj.get("$arrayUnion").and_then(Value::as_array) {
-        Some(("appendMissingElements", json!({ "values": to_values(items) })))
-    } else {
-        obj.get("$arrayRemove")
-            .and_then(Value::as_array)
-            .map(|items| ("removeAllFromArray", json!({ "values": to_values(items) })))
-    }?;
     let mut out = Map::new();
     out.insert("fieldPath".into(), path.into());
     out.insert(kind.into(), body);
-    Some(Value::Object(out))
+    Value::Object(out)
 }
 
 /// Field path as Firestore expects it: segments outside `[A-Za-z0-9_]` (or starting
@@ -476,18 +483,20 @@ fn to_values(items: &[Value]) -> Vec<Value> {
 }
 
 /// Plain JSON value to a Firestore `Value`. `{"$timestamp": ...}` becomes a timestamp,
-/// integers are sent as strings (`integerValue`), other numbers as `doubleValue`.
+/// integers are sent as strings (`integerValue`), other numbers as `doubleValue`
+/// (a JSON value never holds NaN or an infinity).
 pub fn to_firestore_value(value: &Value) -> Value {
     match value {
         Value::Null => json!({ "nullValue": null }),
         Value::Bool(b) => json!({ "booleanValue": b }),
         Value::Number(n) => match n.as_i64() {
             Some(i) => json!({ "integerValue": i.to_string() }),
-            None => json!({ "doubleValue": n }),
+            // f64 (or an integer beyond i64, which Firestore can only hold as a double)
+            None => json!({ "doubleValue": n.as_f64().and_then(Number::from_f64).map_or(Value::Null, Value::Number) }),
         },
         Value::String(s) => json!({ "stringValue": s }),
         Value::Array(items) => json!({ "arrayValue": { "values": to_values(items) } }),
-        Value::Object(map) => match map.get("$timestamp").and_then(Value::as_str) {
+        Value::Object(map) => match map.get("$timestamp").and_then(Value::as_str).filter(|_| is_timestamp(value)) {
             Some(raw) => json!({ "timestampValue": raw }),
             None => json!({ "mapValue": { "fields": to_fields(value) } }),
         },
@@ -507,10 +516,17 @@ pub fn from_firestore_value(value: &Value) -> Value {
             Value::Number(n) => Value::Number(n.clone()),
             _ => Value::Null,
         },
-        "doubleValue" => match inner {
-            Value::Number(n) => Value::Number(n.clone()),
-            _ => Value::Null,
-        },
+        // Stays a double even when the JSON number is whole (`2`). NaN and the infinities
+        // arrive as the strings "NaN" / "Infinity" / "-Infinity"; JSON cannot hold them, so
+        // they read back as null.
+        "doubleValue" => {
+            let number = match inner {
+                Value::Number(n) => n.as_f64(),
+                Value::String(s) => s.parse::<f64>().ok(),
+                _ => None,
+            };
+            number.and_then(Number::from_f64).map_or(Value::Null, Value::Number)
+        }
         "stringValue" => inner.clone(),
         "timestampValue" => json!({ "$timestamp": inner }),
         "arrayValue" => {
@@ -599,9 +615,43 @@ mod tests {
     }
 
     #[test]
+    fn doubles_stay_doubles_and_non_finite_read_as_null() {
+        assert!(from_firestore_value(&json!({ "doubleValue": 2 })).is_f64(), "a whole double must not turn into an integer");
+        assert_eq!(from_firestore_value(&json!({ "doubleValue": "1.5" })).as_f64(), Some(1.5));
+        for raw in ["NaN", "Infinity", "-Infinity"] {
+            assert_eq!(from_firestore_value(&json!({ "doubleValue": raw })), Value::Null, "{raw}");
+        }
+        assert_eq!(to_firestore_value(&json!(u64::MAX)), json!({ "doubleValue": u64::MAX as f64 }));
+        // only a single-key `$timestamp` object is a timestamp
+        let map = json!({ "$timestamp": "2026-01-01T00:00:00Z", "x": 1 });
+        assert!(to_firestore_value(&map).get("mapValue").is_some());
+    }
+
+    #[test]
     fn field_paths_are_quoted_when_needed() {
         assert_eq!(field_path(&["a".into(), "b_1".into()]), "a.b_1");
         assert_eq!(field_path(&["a-b".into(), "c`d".into(), "1st".into()]), "`a-b`.`c\\`d`.`1st`");
+    }
+
+    #[test]
+    fn null_filters_are_unary() {
+        let sq = structured_query("c", &Query::new().filter("a", Op::Eq, Value::Null).filter("b", Op::Ne, Value::Null), true);
+        assert_eq!(
+            sq["where"]["compositeFilter"]["filters"],
+            json!([
+                { "unaryFilter": { "field": { "fieldPath": "a" }, "op": "IS_NULL" } },
+                { "unaryFilter": { "field": { "fieldPath": "b" }, "op": "IS_NOT_NULL" } }
+            ])
+        );
+    }
+
+    #[test]
+    fn document_names_in_error_messages() {
+        let name = doc_name("users/abc");
+        assert!(names_document(&format!("No document to update: {name}"), &name));
+        assert!(names_document(&format!("Document \"{name}\" already exists"), &name));
+        assert!(!names_document(&format!("No document to update: {name}d"), &name));
+        assert!(!names_document("something else", &name));
     }
 
     #[tokio::test]
@@ -668,6 +718,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn streamed_error_entries_are_errors() {
+        let (fake, store) = setup();
+        let url = format!("{}:runQuery", root());
+        fake.respond(
+            &url,
+            200,
+            r#"[{"document":{"name":"projects/demo-project/databases/(default)/documents/c/a","updateTime":"u"}},
+                {"error":{"code":500,"message":"stream broke","status":"INTERNAL"}}]"#,
+        );
+        let err = store.list("c", Query::new()).await.unwrap_err();
+        assert!(matches!(&err, AppError::Store(m) if m.contains("stream broke")), "{err:?}");
+        let agg = format!("{}:runAggregationQuery", root());
+        fake.respond(&agg, 400, r#"[{"error":{"code":400,"message":"needs an index","status":"FAILED_PRECONDITION"}}]"#);
+        let err = store.count("c", Query::new()).await.unwrap_err();
+        assert!(matches!(&err, AppError::Store(m) if m.contains("needs an index") && m.contains("FAILED_PRECONDITION")), "{err:?}");
+    }
+
+    #[tokio::test]
     async fn count_uses_aggregation_query() {
         let (fake, store) = setup();
         let url = format!("{}:runAggregationQuery", root());
@@ -680,7 +748,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn set_merge_sends_top_level_mask_and_transforms() {
+    async fn set_merge_sends_leaf_mask_and_transforms() {
         let (fake, store) = setup();
         let url = format!("{}:commit", root());
         fake.respond(&url, 200, "{}");
@@ -698,7 +766,7 @@ mod tests {
                     "name": doc_name("users/abc"),
                     "fields": { "name": { "stringValue": "x" }, "nested": { "mapValue": { "fields": { "k": { "integerValue": "1" } } } } }
                 },
-                "updateMask": { "fieldPaths": ["gone", "name", "nested"] },
+                "updateMask": { "fieldPaths": ["gone", "name", "nested.k"] },
                 "updateTransforms": [{ "fieldPath": "count", "increment": { "integerValue": "1" } }]
             }] })
         );
@@ -754,6 +822,13 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn aborted_create_is_not_a_conflict() {
+        let (fake, store) = setup();
+        fake.respond(&format!("{}:commit", root()), 409, r#"{"error":{"code":409,"message":"contention","status":"ABORTED"}}"#);
+        assert!(matches!(store.create("users/abc", json!({})).await, Err(AppError::Store(_))));
+    }
+
+    #[tokio::test]
     async fn precondition_failure_is_ok_false() {
         let (fake, store) = setup();
         let url = format!("{}:commit", root());
@@ -779,6 +854,72 @@ mod tests {
                 { "verify": doc_name("users/other"), "currentDocument": { "exists": false } }
             ] })
         );
+    }
+
+    #[tokio::test]
+    async fn contradicting_precondition_is_verified_first() {
+        let (fake, store) = setup();
+        let url = format!("{}:commit", root());
+        fake.respond(&url, 200, "{}");
+        store
+            .commit(
+                vec![
+                    Write::Update { path: "c/u".into(), fields: json!({ "a": 1 }) },
+                    Write::Create { path: "c/n".into(), data: json!({}) },
+                ],
+                vec![
+                    Precondition { path: "c/u".into(), version: None },
+                    Precondition { path: "c/n".into(), version: Some("v".into()) },
+                ],
+            )
+            .await
+            .expect("commit");
+        let writes = sent(&fake, "POST", &url)["writes"].clone();
+        assert_eq!(writes[0], json!({ "verify": doc_name("c/u"), "currentDocument": { "exists": false } }));
+        assert_eq!(writes[1], json!({ "verify": doc_name("c/n"), "currentDocument": { "updateTime": "v" } }));
+        assert_eq!(writes[2]["currentDocument"], json!({ "exists": true }), "the update keeps its own condition");
+        assert_eq!(writes[3]["currentDocument"], json!({ "exists": false }), "the create keeps its own condition");
+    }
+
+    #[tokio::test]
+    async fn existence_failures_are_blamed_on_the_named_document() {
+        let (fake, store) = setup();
+        let url = format!("{}:commit", root());
+        // the migration in routes/auth: a plain Create and a Create guarded by a precondition
+        let writes = || {
+            vec![
+                Write::Create { path: "users/new".into(), data: json!({}) },
+                Write::Create { path: "migrations/old".into(), data: json!({}) },
+            ]
+        };
+        let pre = || vec![Precondition { path: "migrations/old".into(), version: None }];
+        let body = |path: &str| {
+            json!({ "error": { "code": 409, "status": "ALREADY_EXISTS", "message": format!("Document already exists: {}", doc_name(path)) } })
+                .to_string()
+        };
+        fake.respond(&url, 409, &body("users/new"));
+        assert!(matches!(store.commit(writes(), pre()).await, Err(AppError::Conflict(_))));
+        fake.respond(&url, 409, &body("migrations/old"));
+        assert!(matches!(store.commit(writes(), pre()).await, Ok(false)));
+        fake.respond(&url, 409, r#"{"error":{"code":409,"status":"ALREADY_EXISTS","message":"exists"}}"#);
+        assert!(matches!(store.commit(writes(), pre()).await, Ok(false)), "unknown: the caller re-reads and retries");
+
+        // an Update of a missing document next to a version precondition on another one
+        let writes = || vec![Write::Update { path: "c/u".into(), fields: json!({ "a": 1 }) }, Write::Delete { path: "c/v".into() }];
+        let pre = || vec![Precondition { path: "c/v".into(), version: Some("t".into()) }];
+        let missing = format!(r#"{{"error":{{"code":404,"status":"NOT_FOUND","message":"No document to update: {}"}}}}"#, doc_name("c/u"));
+        fake.respond(&url, 404, &missing);
+        assert!(matches!(store.commit(writes(), pre()).await, Err(AppError::NotFound(_))));
+        fake.respond(&url, 404, r#"{"error":{"code":404,"status":"NOT_FOUND","message":"gone"}}"#);
+        assert!(matches!(store.commit(writes(), pre()).await, Ok(false)));
+    }
+
+    #[tokio::test]
+    async fn precondition_without_version_is_refused() {
+        let (fake, store) = setup();
+        let r = store.commit(vec![], vec![Precondition { path: "c/a".into(), version: Some(String::new()) }]).await;
+        assert!(matches!(r, Err(AppError::Store(_))), "{r:?}");
+        assert!(fake.requests.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
