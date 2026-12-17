@@ -154,14 +154,6 @@ pub fn check_claimed_user_id(uid: &str, claimed: Option<&Value>) -> Result<(), R
     Ok(())
 }
 
-fn is_json_content_type(headers: &HeaderMap) -> bool {
-    headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(';').next())
-        .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
-}
-
 /// The Express `requireUser` guard, for `route_layer(from_fn_with_state(state, require_user))`.
 /// The userId comes from the path parameter `userId` if the route has one, otherwise from
 /// the JSON body (`req.body.userId`). The body is buffered and handed on unchanged.
@@ -180,7 +172,10 @@ pub async fn require_user(
     let path_claim = path.and_then(|Path(params)| params.get("userId").cloned());
     let (body, body_claim) = match path_claim {
         Some(_) => (body, None),
-        None if is_json_content_type(&parts.headers) => {
+        None => {
+            // The body is read whatever its Content-Type says. A handler may accept more media
+            // types than this guard would recognise (axum's `Json` takes any `application/*+json`),
+            // and a userId the guard did not see would not be checked against the token.
             let bytes = match to_bytes(body, MAX_GUARD_BODY_BYTES).await {
                 Ok(bytes) => bytes,
                 Err(_) => return error_response(StatusCode::PAYLOAD_TOO_LARGE, json!({"error": "Payload too large"})),
@@ -191,7 +186,6 @@ pub async fn require_user(
                 .and_then(|parsed| parsed.get("userId").cloned());
             (Body::from(bytes), claim)
         }
-        None => (body, None),
     };
 
     let claimed = match path_claim {
@@ -494,5 +488,14 @@ mod tests {
         let (status, _, body) = send(app, get_req("/cron", Some("Bearer s3cret"))).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body, "ok");
+    }
+
+    #[test]
+    fn guard_reads_the_body_whatever_the_content_type() {
+        // regression: the userId check must not depend on a Content-Type the handler may read differently
+        let source = include_str!("auth_middleware.rs");
+        let guard = &source[source.find("pub async fn require_user").unwrap()..];
+        let guard = &guard[..guard.find("\n}\n").unwrap()];
+        assert!(!guard.contains("CONTENT_TYPE") && !guard.contains("content_type"));
     }
 }
