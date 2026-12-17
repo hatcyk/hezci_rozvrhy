@@ -126,7 +126,8 @@ fn is_reminder_due_matches_js_for_every_minute() {
 #[test]
 fn enabled_flags_match_js_env_forms() {
     // (env, isSchedulerEnabled, areRemindersEnabled) as printed by the Node implementation.
-    let table: &[(&[(&str, &str)], bool, bool)] = &[
+    type Env<'a> = &'a [(&'a str, &'a str)];
+    let table: &[(Env, bool, bool)] = &[
         (&[("RUN_SCHEDULER", "1")], true, true),
         (&[("RUN_SCHEDULER", "0")], false, false),
         (&[("RUN_SCHEDULER", "true")], false, false),

@@ -206,10 +206,10 @@ impl Faulty {
             if rule.op != op || !targets.iter().any(|t| t.starts_with(&rule.prefix)) {
                 continue;
             }
-            if let Some(field) = rule.filter_field {
-                if !filter_fields.iter().any(|f| f == field) {
-                    continue;
-                }
+            if let Some(field) = rule.filter_field
+                && !filter_fields.iter().any(|f| f == field)
+            {
+                continue;
             }
             rule.seen += 1;
             if rule.seen > rule.skip && rule.seen <= rule.skip + rule.times {
@@ -351,9 +351,13 @@ async fn run_golden_process(scenario: &Value, normalize_undefined: bool) -> Vec<
     let refused: Vec<String> = messaging.invalid.lock().unwrap().iter().chain(messaging.failing.lock().unwrap().iter()).cloned().collect();
     let mut want_sent: Vec<Value> = expect["sent"].as_array().unwrap().iter().filter(|m| !refused.contains(&m["token"].as_str().unwrap_or("<null>").to_string())).cloned().collect();
     if normalize_undefined {
+        // Known difference (PORTING.md): a missing or null hour is written "?.h" where Node writes
+        // "undefined.h" / "null.h", and a missing value is left empty where Node writes "undefined".
         for m in &mut want_sent {
-            let text = m["data"]["detailedBody"].as_str().unwrap().replace(": undefined - ", ":  - ").replace(": undefined", ": ");
-            m["data"]["detailedBody"] = json!(text);
+            for field in ["body", "detailedBody"] {
+                let text = m["data"][field].as_str().unwrap().replace("undefined.h", "?.h").replace("null.h", "?.h").replace("undefined", "");
+                m["data"][field] = json!(text);
+            }
         }
     }
     let want_sent = &want_sent;
@@ -445,7 +449,9 @@ async fn assert_golden(prefixes: &[&str]) {
     assert_golden_with(prefixes, false).await;
 }
 
-/// `normalize_undefined`: Node prints a missing lesson subject in the detailed text as the word `undefined`.
+/// `normalize_undefined`: Node prints a missing value as the word `undefined` (a missing lesson subject in
+/// the detailed text, a missing hour as "undefined.h", a null hour as "null.h"); the port writes nothing
+/// and "?.h" (PORTING.md, known differences).
 async fn assert_golden_with(prefixes: &[&str], normalize_undefined: bool) {
     let mut failures = Vec::new();
     let scenarios = golden(prefixes);
@@ -493,9 +499,9 @@ async fn golden_incomplete_change_documents_old_prefetch() {
 
 #[tokio::test]
 async fn golden_changes_without_day_or_hour_are_sent_like_node() {
-    // Node only needs a known `type`: a missing day or hour is printed ("Po undefined.h: ...") and the
-    // change is sent; the port drops such a change (and, for a document made only of them, sends nothing).
-    // `undefined` of a missing subject in the detailed text is normalised (see `assert_golden_with`).
+    // Node only needs a known `type`: a change without day or hour is described and sent, and so is it
+    // by the port. Node prints the missing hour as "undefined.h", the port as "?.h" (normalised, see
+    // `assert_golden_with`).
     assert_golden_with(&WITHOUT_DAY_OR_HOUR, true).await;
 }
 
@@ -508,8 +514,9 @@ async fn golden_changes_without_lesson_are_sent_like_node() {
 
 #[tokio::test]
 async fn golden_changes_with_wrongly_typed_fields() {
-    // String day / hour, null hour, numbers in text fields: Node prints them with String().
-    assert_golden(&["exotic/day", "exotic/hour", "exotic/dayName", "exotic/lesson", "exotic/change", "exotic/substitute"]).await;
+    // String day / hour, null hour, numbers in text fields: Node prints them with String(), and so does
+    // the port, except "null.h" / "undefined" (normalised, see `assert_golden_with`).
+    assert_golden_with(&["exotic/day", "exotic/hour", "exotic/dayName", "exotic/lesson", "exotic/change", "exotic/substitute"], true).await;
 }
 
 #[tokio::test]
@@ -536,10 +543,71 @@ async fn golden_replaced_and_restored_without_change_object() {
 
 #[tokio::test]
 async fn golden_corrupt_documents_node_garbles_or_aborts() {
-    // Corrupt data (tokens as a string, null entries, a numeric group, a missing timetable, watchedTimetables
-    // that is no array): Node iterates the string, sends to `null`, compares String(group), or throws in
-    // the middle of the run; the port ignores what is not a string and carries on. Not produced by the app.
-    assert_golden(&["exotic/tokens", "exotic/group", "exotic/timetable", "exotic/watched"]).await;
+    // A numeric group: Node compares String(group), and so does the port.
+    assert_golden(&["=exotic/group-number"]).await;
+}
+
+/// Message of the corrupt-document scenarios: one room change of timetable `TT` on Monday 9. 11.
+fn room_change_message(token: &str, hour: i64, room: &str) -> Value {
+    json!({
+        "token": token,
+        "data": {
+            "title": "1.A AKTUÁLNÍ: Změny v rozvrhu",
+            "body": format!("Po {hour}.h: Matematika - učebna {room}"),
+            "icon": "/icon-g-192.png",
+            "type": "timetable_change",
+            "timetableType": "Class",
+            "timetableId": "ZL",
+            "scheduleType": "Actual",
+            "changeCount": "1",
+            "day": "0",
+            "timestamp": NOW,
+            "detailedBody": format!("Po 9. 11.:\n  {hour}.h: Matematika - učebna žádná → {room}"),
+        },
+        "webpush": { "headers": { "TTL": "259200", "Urgency": "high" } },
+    })
+}
+
+/// The documents of a golden scenario with what the port does instead of Node.
+async fn assert_port_differs_from_node(name: &str, expect: Value) {
+    let mut scenario = golden(&[&format!("={name}")]).remove(0);
+    scenario["expect"] = expect;
+    let problems = run_golden_process(&scenario, false).await;
+    assert!(problems.is_empty(), "{name}:\n    {}", problems.join("\n    "));
+}
+
+#[tokio::test]
+async fn corrupt_documents_are_delivered_where_node_garbles_or_aborts() {
+    // Known differences (PORTING.md). Node sends a string `tokens` to each of its characters and an
+    // entry `null` to `null`; the port sends the string as one token and skips what is not a string.
+    let sent = |count: usize| json!({ "sent": true, "sentAt": NOW, "sentToUsers": count, "sentToDevices": count });
+    let messages = |tokens: &[&str]| -> Vec<Value> { tokens.iter().map(|token| room_change_message(token, 1, "B1")).collect() };
+    assert_port_differs_from_node("exotic/tokens-malformed", json!({
+        "results": [{ "processedCount": 1, "sentCount": 4 }],
+        "sent": messages(&["abc", "ok", "tok-f", ""]),
+        "final": { "changes/c1": sent(4) },
+    })).await;
+    // `groupFilters` stored as one string: Node fails on it and the user gets nothing; the port reads it
+    // as that one filter (the lesson is of group 1.sk, so both users get it).
+    assert_port_differs_from_node("exotic/group-filters-string", json!({
+        "results": [{ "processedCount": 1, "sentCount": 2 }],
+        "sent": messages(&["f-string", "ok"]),
+        "final": { "changes/c1": sent(2) },
+    })).await;
+    // A document without `timetable`: Node throws after claiming it and the run stops (the next
+    // document waits for the next run). The port records it as watched by nobody and goes on.
+    assert_port_differs_from_node("exotic/timetable-missing", json!({
+        "results": [{ "processedCount": 2, "sentCount": 1 }],
+        "sent": [room_change_message("tk", 2, "B2")],
+        "final": { "changes/c1": sent(0), "changes/c2": sent(1) },
+    })).await;
+    // `watchedTimetables` that is no array: Node throws and loses the claimed document for every user;
+    // the port skips that user only.
+    assert_port_differs_from_node("exotic/watched-not-array", json!({
+        "results": [{ "processedCount": 2, "sentCount": 2 }],
+        "sent": [room_change_message("tk", 1, "B1"), room_change_message("tk", 2, "B2")],
+        "final": { "changes/c1": sent(1), "changes/c2": sent(1) },
+    })).await;
 }
 
 #[tokio::test]
@@ -663,9 +731,9 @@ fn prefs_cancelled_lesson_is_gated_by_the_removed_switch() {
     assert_eq!(preference_key_for_change("type_change"), "lesson_removed");
     assert_eq!(preference_key_for_change("substitution"), "substitution");
     let cancelled = nchange("type_change", json!({}));
-    assert_eq!(filtered(&[cancelled.clone()], &prefs(defaults())), vec![cancelled.clone()]);
-    assert_eq!(filtered(&[cancelled.clone()], &prefs(all_off())), Vec::<Value>::new());
-    assert_eq!(filtered(&[cancelled.clone()], &prefs(json!({}))), vec![cancelled]);
+    assert_eq!(filtered(std::slice::from_ref(&cancelled), &prefs(defaults())), vec![cancelled.clone()]);
+    assert_eq!(filtered(std::slice::from_ref(&cancelled), &prefs(all_off())), Vec::<Value>::new());
+    assert_eq!(filtered(std::slice::from_ref(&cancelled), &prefs(json!({}))), vec![cancelled]);
     assert_eq!(filtered(&[nchange("lesson_added", json!({}))], &prefs(json!({}))), Vec::<Value>::new());
 }
 
@@ -696,17 +764,17 @@ fn prefs_lesson_replaced_goes_through_any_of_its_three_switches() {
         "lesson": { "subject": "Fyzika", "teacher": "P. Novák", "room": "A102" },
         "change": { "field": "lesson", "oldValue": "Matematika", "newValue": "Fyzika" },
     }));
-    assert_eq!(filtered(&[replaced.clone()], &prefs(defaults())), vec![replaced.clone()]);
+    assert_eq!(filtered(std::slice::from_ref(&replaced), &prefs(defaults())), vec![replaced.clone()]);
     for key in ["lesson_removed", "substitution", "subject_change"] {
         let mut p = all_off();
         p[key] = json!(true);
-        assert_eq!(filtered(&[replaced.clone()], &prefs(p)), vec![replaced.clone()], "{key}");
+        assert_eq!(filtered(std::slice::from_ref(&replaced), &prefs(p)), vec![replaced.clone()], "{key}");
     }
     let mut other = all_off();
     other["room_change"] = json!(true);
     other["lesson_added"] = json!(true);
-    assert_eq!(filtered(&[replaced.clone()], &prefs(other)), Vec::<Value>::new());
-    assert_eq!(filtered(&[replaced.clone()], &prefs(json!({}))), vec![replaced.clone()]);
+    assert_eq!(filtered(std::slice::from_ref(&replaced), &prefs(other)), Vec::<Value>::new());
+    assert_eq!(filtered(std::slice::from_ref(&replaced), &prefs(json!({}))), vec![replaced.clone()]);
     assert_eq!(filtered(&[nchange("subject_change", json!({}))], &prefs(defaults())), Vec::<Value>::new());
 
     let typed = parsed(&[replaced]);
@@ -718,10 +786,10 @@ fn prefs_lesson_replaced_goes_through_any_of_its_three_switches() {
 fn prefs_called_off_cancellation_goes_to_those_who_got_the_cancellation() {
     assert_eq!(preference_key_for_change("lesson_restored"), "lesson_removed");
     let restored = nchange("lesson_restored", json!({ "change": { "field": "type", "oldValue": "removed", "newValue": "normal" } }));
-    assert_eq!(filtered(&[restored.clone()], &prefs(defaults())), vec![restored.clone()]);
+    assert_eq!(filtered(std::slice::from_ref(&restored), &prefs(defaults())), vec![restored.clone()]);
     let mut no_removed = defaults();
     no_removed["lesson_removed"] = json!(false);
-    assert_eq!(filtered(&[restored.clone()], &prefs(no_removed)), Vec::<Value>::new());
+    assert_eq!(filtered(std::slice::from_ref(&restored), &prefs(no_removed)), Vec::<Value>::new());
     let typed = parsed(&[restored]);
     assert_eq!(create_change_summary(&typed), "Po 3.h: Matematika se koná (zrušení odvoláno)");
 }
@@ -739,8 +807,8 @@ fn prefs_substitute_makes_a_restored_lesson_a_substitution_too() {
     assert_eq!(preference_keys_for_change("room_change", Some(&with_substitute)), strs(&["room_change"]));
     let mut only_sub = all_off();
     only_sub["substitution"] = json!(true);
-    assert_eq!(filtered(&[with_substitute.clone()], &prefs(only_sub)), vec![with_substitute.clone()]);
-    assert_eq!(filtered(&[with_substitute.clone()], &prefs(all_off())), Vec::<Value>::new());
+    assert_eq!(filtered(std::slice::from_ref(&with_substitute), &prefs(only_sub)), vec![with_substitute.clone()]);
+    assert_eq!(filtered(std::slice::from_ref(&with_substitute), &prefs(all_off())), Vec::<Value>::new());
     let typed = parsed(&[with_substitute]);
     assert_eq!(create_change_summary(&typed), "Po 3.h: Matematika se koná, supluje K. Malá (zrušení odvoláno)");
 }
@@ -754,7 +822,7 @@ fn prefs_texts_do_not_break_on_changes_without_lesson_or_change() {
             failures.push(format!("{kind}: a change without lesson and change is describable in Node (isDescribableChange), the port drops it"));
             continue;
         }
-        let typed = parsed(&[bare.clone()]);
+        let typed = parsed(std::slice::from_ref(&bare));
         if create_change_summary(&typed).is_empty() {
             failures.push(format!("{kind}: empty summary"));
         }
@@ -1604,8 +1672,9 @@ async fn prune_removes_from_exactly_one_user_and_survives_a_missing_document() {
 
 #[tokio::test]
 async fn change_without_day_or_hour_is_described_and_sent_like_node() {
-    // Node: isDescribableChange only asks for a known `type`; day and hour are printed as they are
-    // ("Po undefined.h: ...") and the first change's missing day gives an empty `day` data field.
+    // Node: isDescribableChange only asks for a known `type`; the change is described and sent, and the
+    // first change's missing day gives an empty `day` data field. A missing hour is written "?.h" (Node:
+    // "undefined.h", a known difference in PORTING.md).
     let base = json!({ "type": "substitution", "dayName": "Po", "hour": 2, "lesson": lesson("Matematika", ""), "change": { "oldValue": "A. První", "newValue": "C. Třetí" } });
     let mut without_day = base.clone();
     without_day["day"] = json!(null);
@@ -1615,8 +1684,8 @@ async fn change_without_day_or_hour_is_described_and_sent_like_node() {
     let bare = json!({ "type": "substitution" });
     for (name, c, body, day) in [
         ("no day", without_day, "Po 2.h: Matematika - supluje C. Třetí", ""),
-        ("no hour", without_hour, "Po undefined.h: Matematika - supluje C. Třetí", "0"),
-        ("bare", bare, " undefined.h:  - supluje ?", ""),
+        ("no hour", without_hour, "Po ?.h: Matematika - supluje C. Třetí", "0"),
+        ("bare", bare, " ?.h:  - supluje ?", ""),
     ] {
         assert_eq!(describable_changes(&json!([c.clone()]), "x").len(), 1, "{name}: describable");
         let store = store_with(&[("users/u1", user(&["t1"], &["all"], defaults())), ("changes/c1", change_doc(vec![c]))]).await;
@@ -1990,7 +2059,7 @@ fn matrix_restored_lesson_follows_the_removed_switch_and_a_substitute_also_the_s
 fn matrix_added_lesson_stays_behind_its_own_switch() {
     let normal = lsn("Matematika", "Mgr. A", json!({}));
     let extra = lsn("Seminář", "Mgr. E", json!({ "hour": 8 }));
-    let added = detect("Class", &class_snapshot(&[normal.clone()]), &class_snapshot(&[normal.clone(), extra.clone()]));
+    let added = detect("Class", &class_snapshot(std::slice::from_ref(&normal)), &class_snapshot(&[normal.clone(), extra.clone()]));
     assert_eq!(types_of(&added), ["lesson_added"]);
     assert!(filtered(&added, &prefs(defaults())).is_empty(), "off by default in the app");
     assert_eq!(create_change_summary(&parsed(&filtered(&added, &only("lesson_added")))), "Po 8.h: Přidána Seminář");
