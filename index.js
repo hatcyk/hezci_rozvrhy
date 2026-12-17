@@ -6,7 +6,7 @@ require('dotenv').config();
 require('express');
 const os = require('os');
 const { createApp, listenHost } = require('./routes');
-const { createScheduler, isSchedulerEnabled } = require('./backend/scheduler');
+const { createScheduler, isSchedulerEnabled, createReminderScheduler, areRemindersEnabled } = require('./backend/scheduler');
 
 // Debug mode
 const DEBUG = process.env.DEBUG === 'true';
@@ -39,8 +39,14 @@ function startScheduler() {
     const scheduler = createScheduler();
     console.log('[plánovač] zapnut (RUN_SCHEDULER=1)');
     scheduler.start();
+    // Lesson reminders every minute during school hours (RUN_REMINDERS=0 turns them off)
+    const reminders = areRemindersEnabled() ? createReminderScheduler() : null;
+    if (reminders) {
+        console.log('[plánovač] připomínky před hodinou zapnuty (každou minutu Po–Pá 7–17 h)');
+        reminders.start();
+    }
     process.once('SIGTERM', () => {
-        scheduler.stop().then(() => process.exit(0));
+        Promise.all([scheduler.stop(), reminders ? reminders.stop() : null]).then(() => process.exit(0));
     });
 }
 

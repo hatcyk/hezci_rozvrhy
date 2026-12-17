@@ -204,4 +204,94 @@ function createScheduler({
     return { start, stop, runCycle, isRunning: () => running };
 }
 
-module.exports = { nextRun, isSchedulerEnabled, createScheduler };
+/**
+ * Lesson reminders are due every minute on weekdays 7:00-17:59 Prague time
+ * (deploy/hestia/crontab.hestia: "* 7-17 * * 1-5").
+ */
+function isReminderDue(instant) {
+    const { hour, isoDay } = pragueFields(instant);
+    return isoDay <= 5 && hour >= 7 && hour <= 17;
+}
+
+const REMINDER_TIMEOUT_MS = 50 * 1000;
+
+/**
+ * Minute tick for scripts/send-lesson-reminders.js, next to the prefetch
+ * scheduler. Without it the reminders depended on an external cron hitting
+ * /api/cron/lesson-reminders, and a server without that cron sent none.
+ * A reminder is claimed in Firestore before it is sent (notification-tracker.js),
+ * so an external cron running as well does not send it twice.
+ * One run at a time; only failures and timeouts are logged (a line per minute would flood the log).
+ */
+function createReminderScheduler({
+    spawn = childProcess.spawn,
+    now = () => new Date(),
+    setTimer = setTimeout,
+    clearTimer = clearTimeout,
+    log = console.log,
+    timeoutMs = REMINDER_TIMEOUT_MS,
+    scriptsDir = path.join(ROOT, 'scripts'),
+} = {}) {
+    const say = (text) => log(`${LOG_PREFIX} ${text}`);
+    const SCRIPT = 'send-lesson-reminders.js';
+    let child = null;
+    let timer = null;
+    let stopped = false;
+
+    function runOnce() {
+        if (child) return Promise.resolve(null); // previous minute still running
+        return new Promise((resolve) => {
+            const proc = spawn(process.execPath, [path.join(scriptsDir, SCRIPT)], {
+                cwd: ROOT,
+                stdio: ['ignore', 'ignore', 'pipe'],
+                env: { ...process.env, RUN_TRIGGER: 'cron' },
+            });
+            child = proc;
+            let errText = '';
+            if (proc.stderr) proc.stderr.on('data', (chunk) => { if (errText.length < 2000) errText += String(chunk); });
+            const killer = setTimer(() => {
+                say(`${SCRIPT} běží déle než ${Math.round(timeoutMs / 1000)} s, ukončuji`);
+                proc.kill('SIGTERM');
+            }, timeoutMs);
+            const done = (code) => {
+                clearTimer(killer);
+                if (child === proc) child = null;
+                if (code !== 0) say(`${SCRIPT} selhal (kód ${code})${errText ? `: ${errText.trim().split('\n').pop()}` : ''}`);
+                resolve(code);
+            };
+            proc.once('exit', done);
+            proc.once('error', (error) => { errText = error.message; done(null); });
+        });
+    }
+
+    function arm() {
+        if (stopped) return;
+        const at = Math.floor(now().getTime() / MINUTE_MS) * MINUTE_MS + MINUTE_MS;
+        timer = setTimer(() => {
+            timer = null;
+            if (stopped) return;
+            if (now().getTime() >= at && isReminderDue(new Date(at))) runOnce();
+            arm();
+        }, Math.max(0, at - now().getTime()));
+    }
+
+    return {
+        start() { stopped = false; arm(); },
+        async stop() {
+            stopped = true;
+            if (timer !== null) { clearTimer(timer); timer = null; }
+            const proc = child;
+            if (!proc) return;
+            await new Promise((resolve) => { proc.once('exit', resolve); proc.kill('SIGTERM'); });
+        },
+        runOnce,
+        isRunning: () => !!child,
+    };
+}
+
+/** Reminders run with the scheduler unless RUN_REMINDERS=0 (e.g. an external cron sends them). */
+function areRemindersEnabled(env = process.env) {
+    return isSchedulerEnabled(env) && env.RUN_REMINDERS !== '0';
+}
+
+module.exports = { nextRun, isSchedulerEnabled, createScheduler, isReminderDue, createReminderScheduler, areRemindersEnabled };
