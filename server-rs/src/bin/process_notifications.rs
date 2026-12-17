@@ -69,8 +69,6 @@ fn report_failure(error: &AppError) -> i32 {
     EXIT_FAILED
 }
 
-/// `error.message` of the JS error: the text without the variant prefix that `Display` adds.
-
 #[cfg(test)]
 mod tests {
     use super::*;

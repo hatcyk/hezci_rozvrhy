@@ -68,8 +68,6 @@ pub async fn run_with(state: &AppState, trigger: &str) -> i32 {
     }
 }
 
-/// The text of an error as Node's `error.message` gives it (no variant prefix).
-
 /// `r.sent || 0` and friends: a missing counter is 0.
 fn count(result: &Value, key: &str) -> i64 {
     result.get(key).and_then(Value::as_i64).unwrap_or(0)

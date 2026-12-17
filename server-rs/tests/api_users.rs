@@ -622,15 +622,13 @@ async fn validation_errors_have_the_texts_of_node() {
         ),
     ];
     // writes are limited per user (60): use a fresh user per group to stay below it
-    let mut sent = 0;
-    for (path, body, expected) in cases {
+    for (sent, (path, body, expected)) in (0u32..).zip(cases) {
         let who = uid(100 + sent / 40);
         let mut body = body;
         if body.get("userId") == Some(&json!(a)) {
             body["userId"] = json!(who);
         }
         let reply = post_as(&w, &who, path, body.clone()).await;
-        sent += 1;
         assert_eq!(reply.code(), 400, "{path} {body}: {}", reply.text());
         assert_eq!(reply.json(), json!({ "error": expected }), "{path} {body}");
     }

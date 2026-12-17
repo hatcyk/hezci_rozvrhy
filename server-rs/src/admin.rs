@@ -178,8 +178,6 @@ fn days_before(now: DateTime<Utc>, days: i64) -> AppResult<DateTime<Utc>> {
         .ok_or_else(|| AppError::Other(anyhow::anyhow!("Invalid time value")))
 }
 
-/// The text of an error as JS `error.message` gives it (without the Rust variant prefix).
-
 /// Firestore error that means "this query needs a composite index" (`isMissingIndex`).
 /// The REST API reports it as `FAILED_PRECONDITION` with "requires an index" in the message.
 pub fn is_missing_index(error: &AppError) -> bool {

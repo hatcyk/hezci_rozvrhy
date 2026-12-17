@@ -6,6 +6,8 @@
 //! seeded random sequence of `status` / `fail` / `reset` / `prune` calls through the JS class and
 //! the Rust struct, the address tables run `clientIp` / `rateLimitKey` of Node. The JSON fixtures
 //! below are generated data; the cases written by hand follow them.
+// The Node fixtures below contain U+00A0, U+FEFF and U+200B on purpose (white space cases).
+#![allow(clippy::invisible_characters)]
 
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use chrono::DateTime;

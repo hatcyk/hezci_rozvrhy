@@ -772,7 +772,9 @@ async fn the_github_token_never_leaves_the_server() {
     let env = json!({"GITHUB_DISPATCH_TOKEN": TOKEN, "GITHUB_REPO": "hatcyk/hezci_rozvrhy", "ADMIN_SECRET": SECRET});
     let url = "https://api.github.com/repos/hatcyk/hezci_rozvrhy/actions/workflows/prefetch.yml/dispatches";
     // every kind of GitHub failure, some of them echoing the token the way a proxy or a debug page might
-    let answers: Vec<(Option<(u16, String)>, Option<String>)> = vec![
+    // (GitHub status and body, or the network error)
+    type Answer = (Option<(u16, String)>, Option<String>);
+    let answers: Vec<Answer> = vec![
         (Some((401, json!({"message": "Bad credentials"}).to_string())), None),
         (Some((401, json!({"message": format!("Bad credentials for {TOKEN}")}).to_string())), None),
         (Some((404, json!({"message": "Not Found"}).to_string())), None),

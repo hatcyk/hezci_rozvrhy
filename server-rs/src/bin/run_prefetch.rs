@@ -36,8 +36,6 @@ pub fn exit_code(status: RunStatus) -> i32 {
     }
 }
 
-/// Message of an error without the category prefix that `Display` adds (JS `error.message`).
-
 /// `result[key] ?? '?'` as JavaScript prints it.
 fn count_text(result: &Value, key: &str) -> String {
     match result.get(key) {

@@ -30,7 +30,7 @@ const FORMAT: &str = "lepsi-rozvrh/users-backup@1";
 const TS_KEY: &str = "__timestamp__";
 /// Documents per `get_many` call (Firestore `getAll` chunk size of the Node script).
 const CHUNK: usize = 300;
-const USAGE: &str = "Použití: node scripts/backup-users.js export|restore <soubor.json> [--yes]";
+const USAGE: &str = "Použití: backup_users export|restore <soubor.json> [--yes]";
 
 /// Counts of a restore, as the Node script returns them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
