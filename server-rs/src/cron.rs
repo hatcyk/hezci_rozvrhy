@@ -9,8 +9,9 @@
 //! Bookkeeping is best effort: a store failure while logging must never fail
 //! the job itself.
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, app_error_message, thrown_error_text};
 use crate::fcm;
+use crate::js_compat::js_slice;
 use crate::prefetch::{self, PrefetchOptions, RunStatus};
 use crate::state::AppState;
 use crate::store::{self, Op, Precondition, Query, Write};
@@ -149,21 +150,6 @@ fn parse_instant(value: &Value) -> Option<DateTime<Utc>> {
     })
 }
 
-fn app_error_message(error: &AppError) -> String {
-    match error {
-        AppError::NotFound(m)
-        | AppError::BadRequest(m)
-        | AppError::Unauthorized(m)
-        | AppError::Forbidden(m)
-        | AppError::Conflict(m)
-        | AppError::TooManyRequests(m)
-        | AppError::Upstream(m)
-        | AppError::Store(m)
-        | AppError::Config(m) => m.clone(),
-        AppError::Other(e) => e.to_string(),
-    }
-}
-
 fn parse_status(text: &str) -> Option<RunStatus> {
     match text {
         "ok" => Some(RunStatus::Ok),
@@ -280,22 +266,9 @@ fn error_text(value: &Value) -> Option<String> {
     })
 }
 
-/// The first 500 UTF-16 units of the text; None when empty.
+/// `text.slice(0, 500)` (UTF-16 units, a cut pair stored as U+FFFD); None when empty.
 fn truncate_error(text: &str) -> Option<String> {
-    if text.is_empty() {
-        return None;
-    }
-    let mut units = 0;
-    let mut out = String::new();
-    for ch in text.chars() {
-        let width = ch.len_utf16();
-        if units + width > MAX_ERROR_LENGTH {
-            break;
-        }
-        units += width;
-        out.push(ch);
-    }
-    Some(out)
+    (!text.is_empty()).then(|| js_slice(text, MAX_ERROR_LENGTH))
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -487,7 +460,7 @@ where
                     finished_at: None,
                     status: RunStatus::Error,
                     counts: Map::new(),
-                    error: Some(app_error_message(&e)),
+                    error: Some(thrown_error_text(&e)),
                 },
             )
             .await;
@@ -674,7 +647,9 @@ where
             status
         }
         Err(e) => {
-            let message = app_error_message(&e);
+            // `String((error && error.message) || error)` and `truncateError(error)`: an empty
+            // message is "Error" in both.
+            let message = thrown_error_text(&e);
             let status = classify_error(&message);
             error = Some(message);
             status

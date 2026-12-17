@@ -2,7 +2,7 @@
 //! of one timetable. Public like the app itself (see the Node file header).
 //! Mounted under `/api` by the caller.
 use crate::bakalari_parser::{js_number_to_string, lenient};
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, app_error_message};
 use crate::ical::{build_calendar, is_ical_enabled, parse_schedule_param, Schedule, ScheduleSource, TimetableRef, TimetableSnapshot};
 use crate::js_compat::js_trim;
 use crate::routes::csp_report::not_found;
@@ -78,7 +78,7 @@ async fn get_ical(
         Ok(Some(ics)) => calendar_response(&method, &request_headers, &kind, id, ics),
         Ok(None) => json_response(StatusCode::NOT_FOUND, json!({ "error": "Timetable not found" })),
         Err(e) => {
-            tracing::error!("iCal export error: {}", raw_message(&e));
+            tracing::error!("iCal export error: {}", app_error_message(&e));
             json_response(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": "Failed to build calendar" }))
         }
     }
@@ -258,20 +258,6 @@ fn parse_group_param(params: &[(String, String)]) -> Vec<String> {
 }
 
 /// The message without the `Display` prefix, as Node logs `error.message`.
-fn raw_message(e: &AppError) -> String {
-    match e {
-        AppError::NotFound(m)
-        | AppError::BadRequest(m)
-        | AppError::Unauthorized(m)
-        | AppError::Forbidden(m)
-        | AppError::Conflict(m)
-        | AppError::TooManyRequests(m)
-        | AppError::Upstream(m)
-        | AppError::Store(m)
-        | AppError::Config(m) => m.clone(),
-        AppError::Other(err) => err.to_string(),
-    }
-}
 
 /// `res.json()` in Express: JSON body with `application/json; charset=utf-8`.
 fn json_response(status: StatusCode, body: Value) -> Response {

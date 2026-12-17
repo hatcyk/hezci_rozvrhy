@@ -16,7 +16,7 @@ use std::io::IsTerminal;
 
 use lepsi_rozvrh_server::bootstrap;
 use lepsi_rozvrh_server::cron::{get_trigger, run_job};
-use lepsi_rozvrh_server::error::AppError;
+use lepsi_rozvrh_server::error::app_error_message;
 use lepsi_rozvrh_server::lesson_reminder::send_lesson_reminders;
 use lepsi_rozvrh_server::state::AppState;
 use serde_json::{Value, json};
@@ -41,7 +41,7 @@ async fn run() -> i32 {
     let state = match bootstrap::state_from_env(config).await {
         Ok(state) => state,
         Err(e) => {
-            eprintln!("❌ Lesson reminders failed: {}", message_of(&e));
+            eprintln!("❌ Lesson reminders failed: {}", app_error_message(&e));
             return 1;
         }
     };
@@ -62,27 +62,13 @@ pub async fn run_with(state: &AppState, trigger: &str) -> i32 {
             0
         }
         Err(e) => {
-            eprintln!("❌ Lesson reminders failed: {}", message_of(&e));
+            eprintln!("❌ Lesson reminders failed: {}", app_error_message(&e));
             1
         }
     }
 }
 
 /// The text of an error as Node's `error.message` gives it (no variant prefix).
-fn message_of(error: &AppError) -> String {
-    match error {
-        AppError::NotFound(m)
-        | AppError::BadRequest(m)
-        | AppError::Unauthorized(m)
-        | AppError::Forbidden(m)
-        | AppError::Conflict(m)
-        | AppError::TooManyRequests(m)
-        | AppError::Upstream(m)
-        | AppError::Store(m)
-        | AppError::Config(m) => m.clone(),
-        AppError::Other(e) => e.to_string(),
-    }
-}
 
 /// `r.sent || 0` and friends: a missing counter is 0.
 fn count(result: &Value, key: &str) -> i64 {
@@ -129,7 +115,7 @@ mod tests {
     use super::*;
     use async_trait::async_trait;
     use lepsi_rozvrh_server::config::Config;
-    use lepsi_rozvrh_server::error::AppResult;
+    use lepsi_rozvrh_server::error::{AppError, AppResult};
     use lepsi_rozvrh_server::state::TestState;
     use lepsi_rozvrh_server::store::{Doc, Precondition, Query, Store, Write};
     use std::collections::HashMap;

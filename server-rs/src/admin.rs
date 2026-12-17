@@ -8,8 +8,8 @@
 
 use crate::config::Config;
 use crate::cron;
-use crate::error::{AppError, AppResult};
-use crate::js_compat::is_js_whitespace;
+use crate::error::{AppError, AppResult, app_error_message, thrown_error_text};
+use crate::js_compat::{is_js_whitespace, js_slice};
 use crate::ports::HttpRequest;
 use crate::state::AppState;
 use crate::store::{self, Dir, Doc, Op, Precondition, Query, Write};
@@ -118,22 +118,6 @@ fn text_or_empty(value: Option<&Value>) -> String {
     value.filter(|v| truthy(v)).map_or_else(String::new, js_to_string)
 }
 
-/// `String.prototype.slice(0, n)`, which counts UTF-16 code units. A surrogate pair cut
-/// in half is left out (Rust strings cannot hold a lone surrogate).
-fn js_slice(text: &str, max_units: usize) -> String {
-    let mut units = 0;
-    let mut out = String::new();
-    for c in text.chars() {
-        let width = c.len_utf16();
-        if units + width > max_units {
-            break;
-        }
-        units += width;
-        out.push(c);
-    }
-    out
-}
-
 /// `parseInt(text, 10)`; `None` for NaN and for values that are not finite.
 fn js_parse_int(text: Option<&str>) -> Option<f64> {
     let text = text?.trim_start_matches(is_js_whitespace);
@@ -195,25 +179,11 @@ fn days_before(now: DateTime<Utc>, days: i64) -> AppResult<DateTime<Utc>> {
 }
 
 /// The text of an error as JS `error.message` gives it (without the Rust variant prefix).
-fn error_message(error: &AppError) -> String {
-    match error {
-        AppError::NotFound(m)
-        | AppError::BadRequest(m)
-        | AppError::Unauthorized(m)
-        | AppError::Forbidden(m)
-        | AppError::Conflict(m)
-        | AppError::TooManyRequests(m)
-        | AppError::Upstream(m)
-        | AppError::Store(m)
-        | AppError::Config(m) => m.clone(),
-        AppError::Other(e) => e.to_string(),
-    }
-}
 
 /// Firestore error that means "this query needs a composite index" (`isMissingIndex`).
 /// The REST API reports it as `FAILED_PRECONDITION` with "requires an index" in the message.
 pub fn is_missing_index(error: &AppError) -> bool {
-    let message = error_message(error).to_ascii_lowercase();
+    let message = app_error_message(error).to_ascii_lowercase();
     message.contains("failed_precondition") || message.contains("requires an index")
 }
 
@@ -518,7 +488,7 @@ fn stat<T: Into<Value>>(result: AppResult<T>, problems: &mut Vec<Value>, label: 
             problems.push(json!({
                 "stat": label,
                 "indexMissing": is_missing_index(&error),
-                "error": js_slice(&error_message(&error), 300),
+                "error": js_slice(&thrown_error_text(&error), 300),
             }));
             Value::Null
         }
@@ -635,7 +605,7 @@ pub async fn write_audit(
     }
     let record = Value::Object(record);
     if let Err(error) = state.store.add(AUDIT_COLLECTION, record.clone()).await {
-        error!("⚠️  Failed to write audit record: {}", error_message(&error));
+        error!("⚠️  Failed to write audit record: {}", app_error_message(&error));
     }
     record
 }
@@ -668,7 +638,7 @@ pub async fn cleanup_old_audit(state: &AppState, days_to_keep: i64) -> Value {
     match delete_audit_older_than(state, days_to_keep).await {
         Ok(deleted) => json!({"deleted": deleted, "errors": 0}),
         Err(error) => {
-            let message = error_message(&error);
+            let message = app_error_message(&error);
             error!("❌ [CLEANUP AUDIT ERROR] {message}");
             json!({"deleted": 0, "errors": 1, "error": message})
         }
@@ -774,7 +744,7 @@ async fn release_dispatch_slot(state: &AppState, previous: &Value) {
         .set_merge(DISPATCH_PATH, json!({"lastDispatchAt": value}))
         .await
     {
-        error!("⚠️  Failed to release the dispatch slot: {}", error_message(&error));
+        error!("⚠️  Failed to release the dispatch slot: {}", app_error_message(&error));
     }
 }
 
@@ -850,7 +820,7 @@ pub async fn dispatch_prefetch(state: &AppState) -> AppResult<DispatchOutcome> {
             return Ok(DispatchOutcome::GithubError {
                 http_status: 502,
                 github_status: None,
-                message: js_slice(&scrub(&error_message(&error), &config.token), 300),
+                message: js_slice(&scrub(&thrown_error_text(&error), &config.token), 300),
             });
         }
     };

@@ -56,7 +56,10 @@ pub fn format_prague_time(instant: DateTime<Utc>, pattern: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PragueTimeInfo {
-    /// Prague wall-clock time as a zoned `DateTime`.
+    /// Prague wall-clock time as a zoned `DateTime`. Serialized as `toISOString()` of the
+    /// instant (`2026-11-04T09:00:00.000Z`), what Node's zoned `Date` gives on a server in
+    /// Europe/Prague.
+    #[serde(serialize_with = "serialize_js_iso")]
     pub time: DateTime<Tz>,
     /// `yyyy-MM-dd HH:mm:ss`.
     pub formatted: String,
@@ -79,6 +82,12 @@ pub struct PragueTimeInfo {
     /// Serialized as `isDST`, the key of the Node object.
     #[serde(rename = "isDST")]
     pub is_dst: bool,
+}
+
+/// `Date.prototype.toISOString()` of the instant: UTC, milliseconds, `Z`.
+fn serialize_js_iso<S: serde::Serializer>(value: &DateTime<Tz>, serializer: S) -> Result<S::Ok, S::Error> {
+    let text = value.with_timezone(&Utc).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    serializer.serialize_str(&text)
 }
 
 /// A float as `JSON.stringify` writes a JS number: whole values without a fraction.

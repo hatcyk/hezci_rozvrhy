@@ -43,7 +43,7 @@ use tracing::{error, info};
 
 use crate::auth_middleware::{error_response, is_production_env};
 use crate::bakalari_parser::js_number_to_string;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult, app_error_message};
 use crate::fcm::{Notification, SendResult, process_pending_changes, send_notification_to_tokens};
 use crate::js_compat::{is_js_whitespace, js_length, js_trim};
 use crate::lesson_reminder::{LESSON_TIMES, send_lesson_reminders_with_options};
@@ -312,9 +312,10 @@ fn iso(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-/// The error answer of a failed handler (`res.status(500).json({ error: error.message })`).
-fn server_error(e: &impl std::fmt::Display) -> Response {
-    error_response(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": e.to_string() }))
+/// The error answer of a failed handler (`res.status(500).json({ error: error.message })`):
+/// the bare message, without the category prefix of `AppError`'s `Display`.
+fn server_error(e: &AppError) -> Response {
+    error_response(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": app_error_message(e) }))
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -484,7 +485,9 @@ async fn simulate(state: &AppState, body: &Value) -> AppResult<Response> {
         "sent": false,
     });
 
-    let change_id = state.store.add("changes", fake_change.clone()).await?;
+    // `changeRef.id`: the store gives the path, Node answers with the bare id.
+    let change_path = state.store.add("changes", fake_change.clone()).await?;
+    let change_id = change_path.rsplit('/').next().unwrap_or_default().to_string();
     info!("✅ Fake change created: {change_id}");
 
     info!("🔔 Processing fake change and sending notifications...");

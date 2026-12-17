@@ -29,9 +29,41 @@ pub fn js_length(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
+/// JS `text.slice(0, max_units)`: the first `max_units` UTF-16 code units. Where the cut
+/// splits a surrogate pair, JS keeps the lone high surrogate, which Firestore, `JSON` writers
+/// and the log turn into U+FFFD; here it is U+FFFD directly (one unit, so the result never
+/// exceeds the limit).
+pub fn js_slice(text: &str, max_units: usize) -> String {
+    let mut out = String::new();
+    let mut units = 0;
+    for c in text.chars() {
+        let width = c.len_utf16();
+        if units + width > max_units {
+            if units < max_units {
+                out.push('\u{FFFD}');
+            }
+            break;
+        }
+        units += width;
+        out.push(c);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slice_counts_utf16_units_and_marks_a_cut_pair() {
+        assert_eq!(js_slice("abc", 2), "ab");
+        assert_eq!(js_slice("abc", 5), "abc");
+        assert_eq!(js_slice("😀😀", 4), "😀😀");
+        assert_eq!(js_slice("😀😀", 3), "😀\u{FFFD}");
+        assert_eq!(js_slice("a😀", 1), "a");
+        assert_eq!(js_slice("😀", 0), "");
+        assert_eq!(js_length(&js_slice(&format!("{}😀", "a".repeat(499)), 500)), 500);
+    }
 
     #[test]
     fn trim_follows_javascript_not_rust() {

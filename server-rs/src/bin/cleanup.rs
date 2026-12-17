@@ -12,7 +12,7 @@
 use lepsi_rozvrh_server::admin::{self, AUDIT_KEEP_DAYS};
 use lepsi_rozvrh_server::bootstrap;
 use lepsi_rozvrh_server::cron::{CleanupOutcome, cleanup_old_runs, failed_cleanup, get_trigger, run_job};
-use lepsi_rozvrh_server::error::AppError;
+use lepsi_rozvrh_server::error::{AppError, app_error_message};
 use lepsi_rozvrh_server::fcm;
 use lepsi_rozvrh_server::notification_tracker;
 use lepsi_rozvrh_server::state::AppState;
@@ -107,25 +107,11 @@ fn counted(result: &Value, key: &str) -> u64 {
 
 /// `console.error('❌ Cleanup failed:', error.message)`; the exit code of a run that threw.
 fn report_failure(error: &AppError) -> i32 {
-    eprintln!("❌ Cleanup failed: {}", error_message(error));
+    eprintln!("❌ Cleanup failed: {}", app_error_message(error));
     EXIT_FAILED
 }
 
 /// `error.message` of the JS error: the text without the variant prefix that `Display` adds.
-fn error_message(error: &AppError) -> String {
-    match error {
-        AppError::NotFound(m)
-        | AppError::BadRequest(m)
-        | AppError::Unauthorized(m)
-        | AppError::Forbidden(m)
-        | AppError::Conflict(m)
-        | AppError::TooManyRequests(m)
-        | AppError::Upstream(m)
-        | AppError::Store(m)
-        | AppError::Config(m) => m.clone(),
-        AppError::Other(e) => e.to_string(),
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -279,11 +265,6 @@ mod tests {
         assert_eq!(report_failure(&AppError::Config("no key".into())), EXIT_FAILED);
     }
 
-    #[test]
-    fn error_message_drops_the_variant_prefix() {
-        assert_eq!(error_message(&AppError::Store("UNAVAILABLE".into())), "UNAVAILABLE");
-        assert_eq!(error_message(&AppError::Config("no key".into())), "no key");
-    }
 
     #[test]
     fn audit_outcome_reads_the_helper_result() {

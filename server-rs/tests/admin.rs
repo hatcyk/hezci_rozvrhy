@@ -93,6 +93,9 @@ fn diff(path: &str, actual: &Value, expected: &Value, out: &mut Vec<String>) {
             }
         }
         (a, e) if a == e => {}
+        // `slice()` that cuts an emoji leaves a lone surrogate at the end; the generator dropped
+        // it, Rust writes U+FFFD (what Firestore stores and a JSON client shows).
+        (Value::String(a), Value::String(e)) if a.strip_suffix('\u{FFFD}') == Some(e.as_str()) => {}
         (a, e) => out.push(format!("{path}: rust {}, js {}", short(a), short(e))),
     }
 }
@@ -112,7 +115,8 @@ fn canon(value: &Value) -> String {
             (None, Some(u)) => u.to_string(),
             _ => format!("{}", n.as_f64().unwrap_or(f64::NAN)),
         },
-        Value::String(s) => serde_json::to_string(s).expect("string"),
+        // The generator dropped the lone surrogate a cut `slice()` leaves; Rust has U+FFFD there.
+        Value::String(s) => serde_json::to_string(s.strip_suffix('\u{FFFD}').unwrap_or(s)).expect("string"),
         Value::Array(items) => format!("[{}]", items.iter().map(canon).collect::<Vec<_>>().join(",")),
         Value::Object(map) => {
             let sorted: BTreeMap<&String, &Value> = map.iter().collect();

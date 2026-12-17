@@ -12,7 +12,7 @@
 use lepsi_rozvrh_server::bootstrap;
 use lepsi_rozvrh_server::config::Config;
 use lepsi_rozvrh_server::cron::{PrefetchOutcome, get_trigger, run_prefetch_job};
-use lepsi_rozvrh_server::error::AppError;
+use lepsi_rozvrh_server::error::app_error_message;
 use lepsi_rozvrh_server::prefetch::RunStatus;
 use lepsi_rozvrh_server::state::AppState;
 use serde_json::Value;
@@ -37,20 +37,6 @@ pub fn exit_code(status: RunStatus) -> i32 {
 }
 
 /// Message of an error without the category prefix that `Display` adds (JS `error.message`).
-fn error_message(error: &AppError) -> String {
-    match error {
-        AppError::NotFound(m)
-        | AppError::BadRequest(m)
-        | AppError::Unauthorized(m)
-        | AppError::Forbidden(m)
-        | AppError::Conflict(m)
-        | AppError::TooManyRequests(m)
-        | AppError::Upstream(m)
-        | AppError::Store(m)
-        | AppError::Config(m) => m.clone(),
-        AppError::Other(e) => e.to_string(),
-    }
-}
 
 /// `result[key] ?? '?'` as JavaScript prints it.
 fn count_text(result: &Value, key: &str) -> String {
@@ -129,7 +115,7 @@ async fn run() -> i32 {
     let state = match bootstrap::state_from_env(config).await {
         Ok(state) => state,
         Err(error) => {
-            eprintln!("❌ Firebase Admin init failed: {}", error_message(&error));
+            eprintln!("❌ Firebase Admin init failed: {}", app_error_message(&error));
             return 1;
         }
     };
@@ -272,13 +258,6 @@ mod tests {
         assert_eq!(count_text(&result, "definitionsCount"), "1.5");
     }
 
-    #[test]
-    fn error_message_drops_the_category_prefix() {
-        assert_eq!(
-            error_message(&AppError::Config("FIREBASE missing".to_string())),
-            "FIREBASE missing"
-        );
-    }
 
     #[tokio::test]
     async fn run_with_without_credentials_is_login_failed_and_exits_0() {

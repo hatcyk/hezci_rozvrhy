@@ -16,7 +16,7 @@ use crate::auth_middleware::{CronAuth, error_response};
 use crate::cron::{
     CleanupOutcome, PrefetchOutcome, cleanup_old_runs, failed_cleanup, run_job, trigger_manual_prefetch,
 };
-use crate::error::{AppError, AppResult};
+use crate::error::{AppResult, app_error_message};
 use crate::fcm;
 use crate::lesson_reminder::send_lesson_reminders;
 use crate::notification_tracker::cleanup_old_notifications;
@@ -109,20 +109,6 @@ fn merge_counts(body: &mut Value, counts: &Value) {
 }
 
 /// `error.message` of the Node error: the text without the variant prefix.
-fn error_message(error: &AppError) -> String {
-    match error {
-        AppError::NotFound(m)
-        | AppError::BadRequest(m)
-        | AppError::Unauthorized(m)
-        | AppError::Forbidden(m)
-        | AppError::Conflict(m)
-        | AppError::TooManyRequests(m)
-        | AppError::Upstream(m)
-        | AppError::Store(m)
-        | AppError::Config(m) => m.clone(),
-        AppError::Other(e) => e.to_string(),
-    }
-}
 
 /// JS truthiness of a JSON value.
 fn is_truthy(value: &Value) -> bool {
@@ -215,13 +201,13 @@ async fn start_prefetch(state: &AppState) -> PrefetchStart {
         // Finished during the first poll (nothing to wait for).
         Poll::Ready(Ok(Some(_))) => PrefetchStart::Started,
         Poll::Ready(Err(e)) => {
-            error!("Cron prefetch error: {}", error_message(&e));
+            error!("Cron prefetch error: {}", app_error_message(&e));
             PrefetchStart::Started
         }
         Poll::Pending => {
             tokio::spawn(async move {
                 if let Err(e) = run.await {
-                    error!("Cron prefetch error: {}", error_message(&e));
+                    error!("Cron prefetch error: {}", app_error_message(&e));
                 }
             });
             PrefetchStart::Started
@@ -239,7 +225,7 @@ async fn reminders_job(state: AppState) -> AppResult<Value> {
     })
     .await;
     if let Err(e) = &outcome {
-        error!("Cron lesson reminders error: {}", error_message(e));
+        error!("Cron lesson reminders error: {}", app_error_message(e));
     }
     outcome
 }
@@ -258,7 +244,7 @@ async fn lesson_reminders(_: CronAuth, State(state): State<AppState>) -> Respons
             with_times(json!({ "success": true, "result": outcome["result"].clone() }), now),
         ),
         Ok(Budget::Finished(Err(e))) => {
-            error_response(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": error_message(&e) }))
+            error_response(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": app_error_message(&e) }))
         }
         Ok(Budget::Pending) => {
             warn!("⏳ Lesson reminders still running after {budget_ms} ms - answering early");
@@ -295,8 +281,8 @@ async fn process_notifications(_: CronAuth, State(state): State<AppState>) -> Re
             )
         }
         Err(e) => {
-            error!("Cron process-notifications error: {}", error_message(&e));
-            error_response(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": error_message(&e) }))
+            error!("Cron process-notifications error: {}", app_error_message(&e));
+            error_response(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": app_error_message(&e) }))
         }
     }
 }
@@ -345,8 +331,8 @@ async fn cleanup(_: CronAuth, State(state): State<AppState>) -> Response {
             error_response(StatusCode::OK, with_times(body, now))
         }
         Err(e) => {
-            error!("Cron cleanup error: {}", error_message(&e));
-            error_response(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": error_message(&e) }))
+            error!("Cron cleanup error: {}", app_error_message(&e));
+            error_response(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": app_error_message(&e) }))
         }
     }
 }
@@ -354,6 +340,7 @@ async fn cleanup(_: CronAuth, State(state): State<AppState>) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::AppError;
     use crate::config::Config;
     use crate::cron::is_prefetch_running;
     use crate::error::AppResult;

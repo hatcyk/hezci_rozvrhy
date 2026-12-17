@@ -21,8 +21,7 @@
 //! headers (`Cache-Control: no-store`, `X-Robots-Tag`) are a stateless layer on the outside.
 use crate::admin::{self, AttemptLimiter};
 use crate::auth_middleware::{bearer_token, error_response, is_production_env, safe_equal};
-use crate::error::AppError;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult, app_error_message};
 use crate::rate_limit::socket_ip;
 pub use crate::rate_limit::{client_ip, rate_limit_key};
 use crate::routes::csp_report::not_found;
@@ -199,18 +198,20 @@ async fn view(state: &AppState, ip: &str, action: &str, result: AppResult<(Value
     }
 }
 
-/// The status of an error and its message (the message is shown only below 500).
+/// The status of an error (`error.status || 500`) and its bare message (shown only below 500).
 fn error_answer(error: &AppError) -> (StatusCode, String) {
-    match error {
-        AppError::BadRequest(m) => (StatusCode::BAD_REQUEST, m.clone()),
-        AppError::Unauthorized(m) => (StatusCode::UNAUTHORIZED, m.clone()),
-        AppError::Forbidden(m) => (StatusCode::FORBIDDEN, m.clone()),
-        AppError::NotFound(m) => (StatusCode::NOT_FOUND, m.clone()),
-        AppError::Conflict(m) => (StatusCode::CONFLICT, m.clone()),
-        AppError::TooManyRequests(m) => (StatusCode::TOO_MANY_REQUESTS, m.clone()),
-        AppError::Upstream(m) | AppError::Store(m) | AppError::Config(m) => (StatusCode::INTERNAL_SERVER_ERROR, m.clone()),
-        AppError::Other(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    }
+    let status = match error {
+        AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
+        AppError::Unauthorized(_) => StatusCode::UNAUTHORIZED,
+        AppError::Forbidden(_) => StatusCode::FORBIDDEN,
+        AppError::NotFound(_) => StatusCode::NOT_FOUND,
+        AppError::Conflict(_) => StatusCode::CONFLICT,
+        AppError::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
+        AppError::Upstream(_) | AppError::Store(_) | AppError::Config(_) | AppError::Other(_) => {
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+    };
+    (status, app_error_message(error))
 }
 
 /// A field of a response body, `null` when absent (the JS `body.field`).
