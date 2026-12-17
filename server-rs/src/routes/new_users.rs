@@ -33,27 +33,8 @@ pub fn new_users_limit(config: &Config) -> u32 {
 }
 
 /// JavaScript `Number(text)` for an optional string; None for NaN (absent or not numeric).
-/// `0x`/`0o`/`0b` literals of any length (a hex value beyond u64 is a huge number, not NaN);
-/// the words `inf`/`nan` that Rust's parser knows are NaN in JS.
 fn js_number(text: Option<&str>) -> Option<f64> {
-    let text = crate::js_compat::js_trim(text?);
-    if text.is_empty() {
-        return Some(0.0);
-    }
-    for (prefix, radix) in [("0x", 16), ("0o", 8), ("0b", 2)] {
-        if text.get(..2).is_some_and(|p| p.eq_ignore_ascii_case(prefix)) {
-            let digits = &text[2..];
-            if digits.is_empty() {
-                return None;
-            }
-            return digits.chars().try_fold(0.0f64, |value, c| Some(value * f64::from(radix) + f64::from(c.to_digit(radix)?)));
-        }
-    }
-    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
-    if unsigned.starts_with(|c: char| c.is_ascii_alphabetic()) && unsigned != "Infinity" {
-        return None;
-    }
-    text.parse::<f64>().ok()
+    crate::js_compat::js_number(text?)
 }
 
 /// `admitNewUser(req, res)`: call right before the write that creates `users/{uid}`.
