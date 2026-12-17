@@ -73,9 +73,23 @@ pub struct PragueTimeInfo {
     pub day_index: i32,
     pub time_in_minutes: u32,
     pub timezone: String,
-    /// UTC offset in hours (1 or 2).
+    /// UTC offset in hours (1 or 2); serialized like a JS number (`2`, not `2.0`).
+    #[serde(serialize_with = "serialize_js_number")]
     pub utc_offset: f64,
+    /// Serialized as `isDST`, the key of the Node object.
+    #[serde(rename = "isDST")]
     pub is_dst: bool,
+}
+
+/// A float as `JSON.stringify` writes a JS number: whole values without a fraction.
+fn serialize_js_number<S: serde::Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Error> {
+    // Whole numbers below 2^53 are exactly representable as i64.
+    const MAX_SAFE: f64 = 9_007_199_254_740_992.0;
+    if value.fract() == 0.0 && value.abs() < MAX_SAFE {
+        serializer.serialize_i64(*value as i64)
+    } else {
+        serializer.serialize_f64(*value)
+    }
 }
 
 /// Comprehensive Prague time information for the instant.
@@ -239,6 +253,22 @@ mod tests {
         // Saturday 10:00 UTC is a weekend day in Prague.
         assert!(is_weekend(utc(2026, 11, 7, 10, 0, 0)));
     }
+
+    #[test]
+    fn time_info_json_uses_node_keys_and_number_format() {
+        let summer = serde_json::to_string(&get_prague_time_info(utc(2026, 7, 1, 10, 0, 0))).unwrap();
+        assert!(summer.contains(r#""utcOffset":2,"isDST":true"#), "{summer}");
+        assert!(!summer.contains("isDst"), "{summer}");
+        let winter = serde_json::to_string(&get_prague_time_info(utc(2026, 1, 15, 10, 0, 0))).unwrap();
+        assert!(winter.contains(r#""utcOffset":1,"isDST":false"#), "{winter}");
+        // a fractional offset keeps its fraction (JSON.stringify(1.5) is "1.5")
+        let fractional = serde_json::to_value(JsNumber(1.5)).unwrap();
+        assert_eq!(fractional.to_string(), "1.5");
+        assert_eq!(serde_json::to_value(JsNumber(-2.0)).unwrap().to_string(), "-2");
+    }
+
+    #[derive(Serialize)]
+    struct JsNumber(#[serde(serialize_with = "serialize_js_number")] f64);
 
     #[test]
     fn zoned_time_fields() {

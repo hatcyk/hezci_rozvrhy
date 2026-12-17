@@ -88,6 +88,32 @@ fn ipv4_mapped_ipv6_is_checked_as_ipv4() {
 fn ipv4_mapped_ipv6_in_other_notations_is_checked_as_ipv4() {
     // Node: net.BlockList treats these like the dotted mapped form.
     check(&[("::ffff:6810:1", true), ("0:0:0:0:0:ffff:104.16.0.1", true)]);
+    // more notations, values from the Node module
+    check(&[
+        ("::FFFF:6810:0001", true),
+        ("0:0:0:0:0:ffff:6810:1", true),
+        ("0:0:0:0:0:FFFF:104.16.0.1", true),
+        ("0::ffff:104.16.0.1", true),
+        ("::ffff:6817:ffff", true),
+        ("::ffff:6818:0", true),
+        ("::ffff:808:808", false),
+        ("::ffff:0808:0808", false),
+        ("::ffff:ffff:ffff", false),
+    ]);
+}
+
+#[test]
+fn other_ipv4_embeddings_are_not_trusted_as_ipv4() {
+    // Only ::ffff:0:0/96 is IPv4-mapped; the other forms stay IPv6 addresses (Node agrees).
+    check(&[
+        ("::104.16.0.1", false),
+        ("::6810:1", false),
+        ("::ffff:0:104.16.0.1", false),
+        ("64:ff9b::104.16.0.1", false),
+        ("2002:6810:1::1", false),
+        ("::ffff:104.16.0.1:80", false),
+        ("::ffff:1.2.3.4.5", false),
+    ]);
 }
 
 #[test]
@@ -102,9 +128,27 @@ fn whitespace_and_case_are_ignored() {
 }
 
 #[test]
+fn whitespace_is_what_javascript_trim_removes() {
+    // String.prototype.trim removes U+FEFF and U+00A0/U+2028, but not U+0085 or U+180E.
+    check(&[
+        ("\u{feff}104.16.0.1", true),
+        ("\u{a0}::ffff:6810:1", true),
+        ("\u{2028}104.16.0.1", true),
+        ("\u{85}104.16.0.1", false),
+        ("104.16.0.1\u{85}", false),
+        ("\u{180e}104.16.0.1", false),
+        ("\u{130}", false),
+    ]);
+}
+
+#[test]
 fn malformed_input_is_rejected() {
     check(&[
         ("fe80::1%eth0", false),
+        // Node accepts a zone id even on a global address ("2606:4700::1%eth0" is
+        // trusted there); the port rejects it, a socket peer address never carries one.
+        ("2606:4700::1%eth0", false),
+        ("::ffff:6810:1%1", false),
         ("104.16.0.1/32", false),
         ("104.16.0.1:80", false),
         ("[2606:4700::1]", false),

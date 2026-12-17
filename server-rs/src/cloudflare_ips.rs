@@ -55,25 +55,53 @@ static PARSED_RANGES: LazyLock<Vec<IpNet>> = LazyLock::new(|| {
 
 /// True for an address of Cloudflare's proxy (IPv4, IPv4-mapped IPv6 or IPv6).
 /// `None` (a missing value) and anything that is not an IP address give `false`.
+///
+/// An IPv4-mapped IPv6 address (`::ffff:0:0/96`) is checked as the IPv4 address it
+/// carries, in every notation (`::ffff:104.16.0.1`, `::ffff:6810:1`,
+/// `0:0:0:0:0:ffff:104.16.0.1`), as Node's `net.BlockList` does. Other embeddings
+/// (IPv4-compatible `::a.b.c.d`, NAT64 `64:ff9b::/96`, 6to4) are plain IPv6 addresses.
 pub fn is_cloudflare_ip(ip: Option<&str>) -> bool {
     let Some(ip) = ip else {
         return false;
     };
-    let lowered = ip.trim().to_lowercase();
-    let address = match strip_ipv4_mapped_prefix(&lowered) {
-        Some(v4) => IpAddr::V4(v4),
+    let lowered = ip.trim_matches(is_js_whitespace).to_lowercase();
+    let address = match dotted_ipv4_mapped(&lowered) {
+        // `::ffff:` followed by digits and dots: only a valid dotted IPv4 address counts
+        Some(rest) => match rest.parse::<Ipv4Addr>() {
+            Ok(v4) => IpAddr::V4(v4),
+            Err(_) => return false,
+        },
         None => match lowered.parse::<IpAddr>() {
-            Ok(addr) => addr,
+            Ok(IpAddr::V6(v6)) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
+            Ok(v4) => v4,
             Err(_) => return false,
         },
     };
     PARSED_RANGES.iter().any(|range| range.contains(&address))
 }
 
-/// `::ffff:a.b.c.d` -> `a.b.c.d` (only when the rest is a dotted IPv4 address).
-fn strip_ipv4_mapped_prefix(address: &str) -> Option<Ipv4Addr> {
+/// The Node regex `/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/`: the part after `::ffff:` when
+/// it has the shape of a dotted IPv4 address (four runs of ASCII digits).
+fn dotted_ipv4_mapped(address: &str) -> Option<&str> {
     let rest = address.strip_prefix("::ffff:")?;
-    rest.parse::<Ipv4Addr>().ok()
+    let mut parts = 0;
+    for part in rest.split('.') {
+        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        parts += 1;
+    }
+    (parts == 4).then_some(rest)
+}
+
+/// Whitespace removed by JavaScript `String.prototype.trim` (U+FEFF is, U+0085 is not).
+fn is_js_whitespace(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}'
+            | '\u{2000}'..='\u{200A}'
+            | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}'
+    )
 }
 
 #[cfg(test)]
@@ -125,5 +153,19 @@ mod tests {
         assert!(is_cloudflare_ip(Some("::ffff:104.16.0.1")));
         assert!(is_cloudflare_ip(Some("::FFFF:104.16.0.1")));
         assert!(!is_cloudflare_ip(Some("::ffff:8.8.8.8")));
+        assert!(is_cloudflare_ip(Some("::ffff:6810:1")));
+        assert!(is_cloudflare_ip(Some("0:0:0:0:0:ffff:104.16.0.1")));
+        assert!(!is_cloudflare_ip(Some("::ffff:808:808")));
+    }
+
+    #[test]
+    fn dotted_mapped_shape_follows_the_node_regex() {
+        assert_eq!(dotted_ipv4_mapped("::ffff:1.2.3.4"), Some("1.2.3.4"));
+        assert_eq!(dotted_ipv4_mapped("::ffff:01.2.3.4"), Some("01.2.3.4"));
+        assert_eq!(dotted_ipv4_mapped("::ffff:6810:1"), None);
+        assert_eq!(dotted_ipv4_mapped("::ffff:1.2.3"), None);
+        assert_eq!(dotted_ipv4_mapped("::ffff:1.2.3.4.5"), None);
+        assert_eq!(dotted_ipv4_mapped("::ffff:1..3.4"), None);
+        assert_eq!(dotted_ipv4_mapped("::ffff:"), None);
     }
 }

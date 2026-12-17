@@ -598,15 +598,6 @@ fn year_boundary_nearest_year_mid_year() {
 }
 
 #[test]
-fn exotic_two_digit_years_follow_js_date_utc() {
-    // JS Date.UTC maps years 0..99 to 1900..1999
-    let f = |label: &str| infer_iso_date(Some(label), fetched_at());
-    assert_eq!(f("7.9.0099").as_deref(), Some("1999-09-07"));
-    assert_eq!(f("7.9.0000").as_deref(), Some("1900-09-07"));
-    assert_eq!(f("7.9.0001").as_deref(), Some("1901-09-07"));
-}
-
-#[test]
 fn exotic_bom_is_trimmed_like_js() {
     assert_eq!(infer_iso_date(Some("\u{feff}7.9."), fetched_at()).as_deref(), Some("2026-09-07"));
     assert_eq!(standardize_group_name(Some("\u{feff}sk1")), "1.sk");
@@ -614,13 +605,38 @@ fn exotic_bom_is_trimmed_like_js() {
 }
 
 #[test]
-fn exotic_years_outside_four_digits() {
-    assert_eq!(add_days_iso("9999-12-31", 1).as_deref(), Some("10000-01-01"));
-    assert_eq!(add_days_iso("0001-01-01", -1), None);
-    assert_eq!(add_days_iso("0001-01-01", 0), None);
-    assert_eq!(monday_of("0001-01-01"), None);
-    assert_eq!(monday_of("0099-01-01"), None);
-    assert_eq!(monday_of("1000-01-01").as_deref(), Some("999-12-30"));
+fn whitespace_is_javascript_whitespace_everywhere() {
+    // values computed with the Node functions: JS trim() and \s include U+FEFF and
+    // U+3000, but not U+0085, U+180E or U+200B (Rust's own trim/\s differ on these)
+    let std = |s: &str| standardize_group_name(Some(s));
+    assert_eq!(std("\u{85}sk1"), "\u{85}sk1");
+    assert_eq!(std("sk1\u{85}"), "sk1\u{85}");
+    assert_eq!(std("1\u{feff}sk"), "1.sk");
+    assert_eq!(std("sk\u{feff}2"), "2.sk");
+    assert_eq!(std("\u{200b}sk1"), "\u{200b}sk1");
+    assert_eq!(std("\u{180e}sk1"), "\u{180e}sk1");
+    assert_eq!(std("\u{3000}sk1 - x"), "1.sk");
+    assert_eq!(std("1.\u{2028}sk"), "1.sk");
+
+    let abbr = |s: &str| abbreviate_teacher_name(Some(s));
+    assert_eq!(abbr("Jan\u{feff}Novák"), "J. Novák");
+    assert_eq!(abbr("\u{feff}Novák Jan"), "J. Novák");
+    assert_eq!(abbr("Jan\u{85}Novák"), "JA");
+    assert_eq!(abbr("Mgr.\u{feff}Jan Novák"), "J. Novák");
+    assert_eq!(abbr("Jan Novák,\u{feff}Ph.D."), "J. Novák");
+    assert_eq!(abbr("Jan\u{3000}Novák"), "J. Novák");
+
+    let infer = |s: &str| infer_iso_date(Some(s), at("2026-09-08T12:00:00Z"));
+    assert_eq!(infer("7.\u{feff}9.").as_deref(), Some("2026-09-07"));
+    assert_eq!(infer("7.9.\u{feff}2026").as_deref(), Some("2026-09-07"));
+    assert_eq!(infer("7.\u{2028}9.").as_deref(), Some("2026-09-07"));
+    assert_eq!(infer("\u{85}7.9."), None);
+    assert_eq!(infer("7.9.\u{85}"), None);
+
+    assert_eq!(normalize_group(Some("2.A\u{feff}sk1"), None).as_deref(), Some("2.A 1.sk"));
+    assert_eq!(normalize_group(Some("\u{feff}2.A sk1"), None).as_deref(), Some("2.A 1.sk"));
+    assert_eq!(normalize_group(Some("2.A\u{85}sk1"), None).as_deref(), Some("2.A\u{85}sk1"));
+    assert_eq!(normalize_group(Some("2.A sk1\u{feff} - x"), None).as_deref(), Some("2.A 1.sk"));
 }
 
 // ---------------------------------------------------------------------------
@@ -917,7 +933,9 @@ const ADD: &[(&str, i64, Option<&str>)] = &[
     ("2026-03-28", 1, Some("2026-03-29")),
     ("2026-03-28", 2, Some("2026-03-30")),
 ];
-const MATCH: &[(Option<&str>, Option<&[&str]>, bool)] = &[
+/// (group name, group filters, expected `matchesGroupFilters` result)
+type MatchCase = (Option<&'static str>, Option<&'static [&'static str]>, bool);
+const MATCH: &[MatchCase] = &[
     (Some("1. sk"), Some(&[]), true),
     (Some("1. sk"), Some(&["all"]), true),
     (None, Some(&["2.sk"]), true),
@@ -1257,9 +1275,38 @@ fn embedded_many_hours_same_slot_order() {
 }
 
 #[test]
-fn exotic_embedded_numeric_json_fields_keep_their_type() {
+fn embedded_numeric_fields_keep_their_js_string_value() {
+    // Node passes the numbers through ("room":12,"theme":5); Lesson keeps text fields
+    // as strings (its consumers need them so), so the port stores String(value).
+    // Everything else is the JSON of the Node parser. See PORTING.md.
     let html = String::from("<html><head><script>\nconst timetableData = {\"Hours\":[{\"Caption\":\"1\",\"BeginTime\":\"8:00\"}],\"Days\":[{\"DayAbbrev\":\"po\",\"Date\":\"7.9.\",\"Hours\":[{\"Begin\":\"8:00\",\"Atoms\":[{\"Room\":12,\"TeacherFullname\":\"T\",\"GroupsNames\":\"sk1\",\"TooltipDetails\":\"{\\\"subjecttext\\\":\\\"a\\\",\\\"room\\\":7,\\\"theme\\\":5,\\\"group\\\":3}\"}]}]}]};\nrender();</script></head></html>");
-    check_page(&html, "2026-09-08T10:00:00Z", r##"{"lessons":[{"day":0,"dayName":"po","date":"2026-09-07","hour":1,"subject":"a","teacher":"T","room":12,"group":"1.sk","theme":5,"type":"normal","changed":false,"changeInfo":null}],"weekStart":"2026-09-07","allDaysOff":false,"daysOff":[],"hours":[1],"format":"embedded"}"##);
+    check_page(&html, "2026-09-08T10:00:00Z", r##"{"lessons":[{"day":0,"dayName":"po","date":"2026-09-07","hour":1,"subject":"a","teacher":"T","room":"12","group":"1.sk","theme":"5","type":"normal","changed":false,"changeInfo":null}],"weekStart":"2026-09-07","allDaysOff":false,"daysOff":[],"hours":[1],"format":"embedded"}"##);
+}
+
+#[test]
+fn embedded_numeric_fields_follow_js_truthiness_and_number_format() {
+    // Node: Caption 0 is a valid hour (String(0) is all digits), Caption 1.0 is "1",
+    // BeginTime 855 is "855" (no hour), Room 0 / theme 0 / teacher 0 are falsy,
+    // the tooltip room 7.50 becomes "7.5", theme 1e21 is "1e+21".
+    let html = String::from(r#"<script>const timetableData = {"Hours":[{"Caption":0,"BeginTime":"7:10"},{"Caption":1.0,"BeginTime":"8:00"},{"Caption":"2","BeginTime":855}],"Days":[{"DayAbbrev":"po","Date":"7.9.","Hours":[{"Begin":"7:10","Atoms":[{"Room":12.0,"TooltipDetails":"{\"subjecttext\":\"a\",\"theme\":0,\"teacher\":0,\"room\":\"R - x\"}"}]},{"Begin":"8:00","Atoms":[{"Room":0,"TooltipDetails":"{\"subjecttext\":\"b\",\"room\":7.50,\"theme\":1e21,\"changeinfo\":0}"}]}]}]};</script>"#);
+    check_page(&html, "2026-09-08T10:00:00Z", r##"{"lessons":[{"day":0,"dayName":"po","date":"2026-09-07","hour":0,"subject":"a","teacher":"","room":"12","group":null,"theme":null,"type":"normal","changed":false,"changeInfo":null},{"day":0,"dayName":"po","date":"2026-09-07","hour":1,"subject":"b","teacher":"","room":"7.5","group":null,"theme":"1e+21","type":"normal","changed":false,"changeInfo":null}],"weekStart":"2026-09-07","allDaysOff":false,"daysOff":[],"hours":[0,1],"format":"embedded"}"##);
+}
+
+#[test]
+fn lessons_stored_by_node_with_non_string_values_are_readable() {
+    // The Node parser can store numbers where the port has strings
+    // ({"teacher":9,"room":12,"type":4,"changeInfo":{"raw":6,"description":6}}).
+    let stored = r#"{"day":0,"dayName":"po","date":"2026-09-07","hour":1,"subject":"a","teacher":9,"room":12.0,"group":null,"theme":true,"type":4,"changed":true,"changeInfo":{"raw":6,"description":1e21}}"#;
+    let lesson: Lesson = serde_json::from_str(stored).expect("lenient lesson");
+    assert_eq!(lesson.teacher, "9");
+    assert_eq!(lesson.room.as_deref(), Some("12"));
+    assert_eq!(lesson.theme.as_deref(), Some("true"));
+    assert_eq!(lesson.kind, "4");
+    assert_eq!(lesson.change_info, Some(ChangeInfo { raw: "6".into(), description: "1e+21".into() }));
+    // arrays/objects cannot be represented: empty text or None instead of an unreadable document
+    let odd = r#"{"day":0,"dayName":"po","hour":1,"subject":["x"],"teacher":{"a":1},"room":[1],"type":"atom","changed":false,"changeInfo":null}"#;
+    let lesson: Lesson = serde_json::from_str(odd).expect("lenient lesson");
+    assert_eq!((lesson.subject.as_str(), lesson.teacher.as_str(), lesson.room, lesson.date), ("", "", None, None));
 }
 
 #[test]

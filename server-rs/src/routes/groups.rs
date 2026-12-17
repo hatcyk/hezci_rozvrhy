@@ -1,9 +1,10 @@
 //! Port of routes/groups.js: the group list (1.sk, 2.sk, TVk1, ...) of a class,
 //! read from the cached `definitions/current` document. Mounted under `/api` by the caller.
 use crate::error::{AppError, AppResult};
+use crate::routes::csp_report::{error_page, not_found};
 use crate::state::AppState;
-use axum::extract::{Path, State};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::extract::State;
+use axum::http::{header, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -14,9 +15,45 @@ pub fn router() -> Router<AppState> {
         .route("/groups/{classId}", get(get_groups))
         // Express (non-strict routing) also matches a trailing slash
         .route("/groups/{classId}/", get(get_groups))
+        // Express has no route for other methods: they end in its 404 page like an
+        // unknown path, not in a 405. (Set after the routes it applies to.)
+        .method_not_allowed_fallback(not_found)
 }
 
-async fn get_groups(State(state): State<AppState>, Path(class_id): Path<String>) -> Response {
+/// The raw (still percent-encoded) `classId`: the last segment of the matched path
+/// `/groups/{classId}` or `/groups/{classId}/`, whatever prefix the router is nested under.
+fn raw_class_id(uri: &Uri) -> &str {
+    let path = uri.path();
+    let path = path.strip_suffix('/').unwrap_or(path);
+    path.rsplit('/').next().unwrap_or("")
+}
+
+/// JavaScript `decodeURIComponent`, which Express applies to route parameters:
+/// every `%` must start two hex digits and the decoded bytes must be valid UTF-8,
+/// otherwise None (Express answers 400). `+` stays `+`.
+fn decode_uri_component(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let (high, low) = (bytes.get(i + 1)?, bytes.get(i + 2)?);
+            let digit = |b: &u8| char::from(*b).to_digit(16);
+            out.push(u8::try_from(digit(high)? * 16 + digit(low)?).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+async fn get_groups(State(state): State<AppState>, uri: Uri) -> Response {
+    // Express: "Failed to decode param" -> 400 from its default error handler
+    let Some(class_id) = decode_uri_component(raw_class_id(&uri)) else {
+        return error_page(StatusCode::BAD_REQUEST, "Bad Request");
+    };
     if class_id.is_empty() {
         return json_response(StatusCode::BAD_REQUEST, json!({ "error": "classId is required" }));
     }
@@ -168,6 +205,42 @@ mod tests {
         t.store.set("definitions/current", json!({ "classGroups": { "1 A": ["2.sk"] } })).await.unwrap();
         assert_eq!(get_json(&t.state, "/groups/1%20A").await.2, json!({ "groups": ["2.sk"] }));
         assert_eq!(get_json(&t.state, "/groups/1%20A/").await.2, json!({ "groups": ["2.sk"] }));
+    }
+
+    #[test]
+    fn decode_uri_component_is_as_strict_as_javascript() {
+        assert_eq!(decode_uri_component("1%20A").as_deref(), Some("1 A"));
+        assert_eq!(decode_uri_component("a+b").as_deref(), Some("a+b"));
+        assert_eq!(decode_uri_component("%C4%9b").as_deref(), Some("ě"));
+        assert_eq!(decode_uri_component("").as_deref(), Some(""));
+        for bad in ["%", "%2", "%ZZ", "%+1", "%E0%A4%A", "%C0%80", "%ED%A0%80", "%FF", "a%"] {
+            assert_eq!(decode_uri_component(bad), None, "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn malformed_class_id_is_express_400_page() {
+        let t = test_state();
+        t.store.set("definitions/current", json!({ "classGroups": { "%ZZ": ["x"] } })).await.unwrap();
+        let app = router().with_state(t.state.clone());
+        let res = app.oneshot(Request::builder().uri("/groups/%ZZ").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(res.headers().get(header::CONTENT_TYPE).unwrap(), "text/html; charset=utf-8");
+        let page = res.into_body().collect().await.unwrap().to_bytes();
+        assert!(String::from_utf8_lossy(&page).contains("<pre>Bad Request</pre>"));
+    }
+
+    #[tokio::test]
+    async fn other_methods_get_the_express_404_page() {
+        let t = test_state();
+        let app = router().with_state(t.state.clone());
+        for method in ["POST", "PUT", "DELETE", "PATCH", "OPTIONS"] {
+            let req = Request::builder().method(method).uri("/groups/4A/?x=1").body(Body::empty()).unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(res.status(), StatusCode::NOT_FOUND, "{method}");
+            let page = res.into_body().collect().await.unwrap().to_bytes();
+            assert!(String::from_utf8_lossy(&page).contains(&format!("<pre>Cannot {method} /groups/4A/</pre>")), "{method}");
+        }
     }
 
     #[tokio::test]

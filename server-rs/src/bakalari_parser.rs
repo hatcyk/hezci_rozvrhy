@@ -26,22 +26,34 @@ const SURNAME_SUFFIXES: [&str; 10] = [
 ];
 
 /// A lesson (or a lesson-like entry: atom, removed, absent) of one day.
+///
+/// The text fields are read leniently (see `lenient`): the Node parser passes
+/// non-string Bakaláři values through (`room: 12`), so a stored snapshot may hold
+/// numbers or booleans there; they are read as JS `String(value)` instead of
+/// making the whole document unreadable.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Lesson {
     /// Day index 0-4 (Mon-Fri). Legacy pages may yield -1 for unknown day names.
     pub day: i64,
+    #[serde(deserialize_with = "lenient::text")]
     pub day_name: String,
     /// Calendar date 'YYYY-MM-DD' of the lesson, or null when the week is unknown.
+    #[serde(default, deserialize_with = "lenient::opt_text")]
     pub date: Option<String>,
     pub hour: i64,
+    #[serde(deserialize_with = "lenient::text")]
     pub subject: String,
+    #[serde(deserialize_with = "lenient::text")]
     pub teacher: String,
+    #[serde(default, deserialize_with = "lenient::opt_text")]
     pub room: Option<String>,
+    #[serde(default, deserialize_with = "lenient::opt_text")]
     pub group: Option<String>,
+    #[serde(default, deserialize_with = "lenient::opt_text")]
     pub theme: Option<String>,
     /// Bakaláři entry type: "atom", "removed", "absent", ... ("normal" when missing).
-    #[serde(rename = "type")]
+    #[serde(rename = "type", deserialize_with = "lenient::text")]
     pub kind: String,
     pub changed: bool,
     pub change_info: Option<ChangeInfo>,
@@ -51,8 +63,27 @@ pub struct Lesson {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangeInfo {
+    #[serde(deserialize_with = "lenient::text")]
     pub raw: String,
+    #[serde(deserialize_with = "lenient::text")]
     pub description: String,
+}
+
+/// Deserializers for the text fields of stored lessons.
+mod lenient {
+    use super::js_string;
+    use serde::{Deserialize, Deserializer};
+    use serde_json::Value;
+
+    /// A string field: `String(value)` of a number or boolean, "" for null, arrays and objects.
+    pub fn text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+        Ok(js_string(&Value::deserialize(deserializer)?).unwrap_or_default())
+    }
+
+    /// An optional string field: like `text`, but null (and arrays, objects) stay None.
+    pub fn opt_text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+        Ok(js_string(&Value::deserialize(deserializer)?))
+    }
 }
 
 /// A day of the week that is a holiday ("ředitelské volno", "prázdniny", ...).
@@ -86,25 +117,29 @@ pub struct TimetablePage {
     pub format: PageFormat,
 }
 
-static REMOVED_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"\(([^,]+),\s*([^)]+)\)").expect("static regex"));
+/// The JavaScript regex class `\s` (WhiteSpace and LineTerminator). It differs from
+/// the Unicode `\s` of the regex crate: U+FEFF is included, U+0085 is not.
+const JS_WHITESPACE_CLASS: &str =
+    r"[\t\n\x0B\x0C\r \xA0\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]";
+
+/// Compiles a fixed pattern written with JS `\s` semantics.
+fn js_regex(pattern: &str) -> Regex {
+    Regex::new(&pattern.replace(r"\s", JS_WHITESPACE_CLASS)).expect("static regex")
+}
+
+static REMOVED_RE: Lazy<Regex> = Lazy::new(|| js_regex(r"\(([^,]+),\s*([^)]+)\)"));
 static CODE_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"^(sk|ak|tvk)([0-9]+)$").expect("static regex"));
 static GROUP_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"^([0-9]+)[.\s]*(?:skupina|sk)?$|^(?:skupina|sk)[.\s]*([0-9]+)$")
-        .expect("static regex")
+    js_regex(r"^([0-9]+)[.\s]*(?:skupina|sk)?$|^(?:skupina|sk)[.\s]*([0-9]+)$")
 });
 static CLASS_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"^[0-9]+\.[A-Za-z]+$").expect("static regex"));
-static TITLE_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)^(?:Mgr\.|Ing\.|Bc\.|Dr\.|Ph\.D\.|RNDr\.|PaedDr\.|MBA)\s+")
-        .expect("static regex")
-});
-static DEGREE_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?i),?\s*(?:Ph\.D\.|CSc\.|MBA)$").expect("static regex"));
-static DATE_LABEL_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"^([0-9]{1,2})\.\s*([0-9]{1,2})\.?\s*([0-9]{4})?$").expect("static regex")
-});
+static TITLE_RE: Lazy<Regex> =
+    Lazy::new(|| js_regex(r"(?i)^(?:Mgr\.|Ing\.|Bc\.|Dr\.|Ph\.D\.|RNDr\.|PaedDr\.|MBA)\s+"));
+static DEGREE_RE: Lazy<Regex> = Lazy::new(|| js_regex(r"(?i),?\s*(?:Ph\.D\.|CSc\.|MBA)$"));
+static DATE_LABEL_RE: Lazy<Regex> =
+    Lazy::new(|| js_regex(r"^([0-9]{1,2})\.\s*([0-9]{1,2})\.?\s*([0-9]{4})?$"));
 static ISO_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"^([0-9]{4})-([0-9]{2})-([0-9]{2})$").expect("static regex"));
 static TIME_RE: Lazy<Regex> =
@@ -135,18 +170,82 @@ fn items(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
 }
 
-/// `String(value)` for strings and numbers; None for empty strings and other values.
-fn value_text(value: &Value) -> Option<String> {
+/// JavaScript `String(value)` of a primitive (numbers formatted as JS does);
+/// None for null, arrays and objects.
+fn js_string(value: &Value) -> Option<String> {
     match value {
-        Value::String(s) if !s.is_empty() => Some(s.clone()),
-        Value::Number(n) => Some(n.to_string()),
-        _ => None,
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.as_f64().map_or_else(|| n.to_string(), js_number_to_string)),
+        Value::Bool(b) => Some(b.to_string()),
+        Value::Null | Value::Array(_) | Value::Object(_) => None,
     }
 }
 
-/// `String(value[key])` when it is a non-empty string or number.
+/// `String(value[key])` when the value is truthy (the JS `value[key] || fallback`):
+/// None for missing, null, `""`, `0` and `false`.
 fn str_field(value: &Value, key: &str) -> Option<String> {
-    value_text(field(value, key))
+    let value = field(value, key);
+    if truthy(value) { js_string(value) } else { None }
+}
+
+/// JavaScript `String(number)` (Number::toString): shortest round-trip digits,
+/// plain notation for exponents -7 < e < 21, otherwise `1e+21` / `1.5e-7`.
+pub fn js_number_to_string(value: f64) -> String {
+    if value.is_nan() {
+        return "NaN".to_string();
+    }
+    if value == 0.0 {
+        return "0".to_string(); // also -0
+    }
+    if value.is_infinite() {
+        return if value > 0.0 { "Infinity" } else { "-Infinity" }.to_string();
+    }
+    let sign = if value < 0.0 { "-" } else { "" };
+    // `{:e}` gives the shortest digits that round-trip: "1.2345e-7", "1e21".
+    let scientific = format!("{:e}", value.abs());
+    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((scientific.as_str(), "0"));
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let k = digits.len() as i64;
+    // value = 0.digits × 10^n
+    let n = exponent.parse::<i64>().unwrap_or(0) + 1;
+    let body = if k <= n && n <= 21 {
+        format!("{digits}{}", "0".repeat((n - k) as usize))
+    } else if 0 < n && n <= 21 {
+        let (int, frac) = digits.split_at(n as usize);
+        format!("{int}.{frac}")
+    } else if -6 < n && n <= 0 {
+        format!("0.{}{digits}", "0".repeat((-n) as usize))
+    } else {
+        let e = n - 1;
+        let e_sign = if e < 0 { '-' } else { '+' };
+        let (first, rest) = digits.split_at(1);
+        if rest.is_empty() {
+            format!("{first}e{e_sign}{}", e.abs())
+        } else {
+            format!("{first}.{rest}e{e_sign}{}", e.abs())
+        }
+    };
+    format!("{sign}{body}")
+}
+
+/// Whitespace removed by JavaScript `String.prototype.trim` and matched by `\s`.
+fn is_js_whitespace(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}'
+            | '\u{2000}'..='\u{200A}'
+            | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}'
+    )
+}
+
+/// JavaScript `text.trim()`.
+fn js_trim(text: &str) -> &str {
+    text.trim_matches(is_js_whitespace)
+}
+
+/// JavaScript `text.split(/\s+/).filter(Boolean)`.
+fn js_split_whitespace(text: &str) -> impl Iterator<Item = &str> {
+    text.split(is_js_whitespace).filter(|part| !part.is_empty())
 }
 
 /// JS truthiness of a JSON value.
@@ -179,7 +278,7 @@ pub fn standardize_group_name(group_name: Option<&str>) -> String {
     };
 
     // "sk1 - 1. skupina" (2026 Bakaláři format): keep the code, drop the description
-    let code = name.split(" - ").next().unwrap_or("").trim();
+    let code = js_trim(name.split(" - ").next().unwrap_or(""));
     let lower = code.to_lowercase();
 
     // Whole class – callers treat "" the same as "no group"
@@ -240,9 +339,9 @@ pub fn abbreviate_teacher_name(full_name: Option<&str>) -> String {
         }
         cleaned = next;
     }
-    let cleaned = DEGREE_RE.replace(&cleaned, "").trim().to_string();
+    let cleaned = js_trim(&DEGREE_RE.replace(&cleaned, "")).to_string();
 
-    let parts: Vec<&str> = cleaned.split_whitespace().collect();
+    let parts: Vec<&str> = js_split_whitespace(&cleaned).collect();
     if parts.len() == 1 {
         return parts
             .first()
@@ -274,12 +373,12 @@ pub fn normalize_group(groups_names: Option<&str>, tooltip_group: Option<&str>) 
     let base = non_empty(groups_names)
         .or(non_empty(tooltip_group))
         .unwrap_or("");
-    let raw = base.split(" - ").next().unwrap_or("").trim();
+    let raw = js_trim(base.split(" - ").next().unwrap_or(""));
     if raw.is_empty() {
         return None;
     }
 
-    let parts: Vec<&str> = raw.split_whitespace().collect();
+    let parts: Vec<&str> = js_split_whitespace(raw).collect();
     let class_name = parts
         .first()
         .filter(|part| CLASS_RE.is_match(part))
@@ -289,7 +388,7 @@ pub fn normalize_group(groups_names: Option<&str>, tooltip_group: Option<&str>) 
     } else {
         raw.to_string()
     };
-    let code = code.trim();
+    let code = js_trim(&code);
     let normalized = if code.is_empty() {
         "celá".to_string()
     } else {
@@ -312,10 +411,15 @@ pub fn normalize_group(groups_names: Option<&str>, tooltip_group: Option<&str>) 
 // Lesson details
 // ---------------------------------------------------------------------------
 
+/// `text.charAt(0).toUpperCase() + text.slice(1)`. `charAt(0)` of a character
+/// outside the BMP is half a surrogate pair, which JS leaves as it is.
 fn capitalize(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        Some(first) if first.len_utf16() == 1 => {
+            first.to_uppercase().collect::<String>() + chars.as_str()
+        }
+        Some(_) => text.to_string(),
         None => String::new(),
     }
 }
@@ -323,7 +427,7 @@ fn capitalize(text: &str) -> String {
 /// Subject name from `subjecttext` ("Matematika | po 1 (8:00 - 8:45)" → "Matematika").
 fn subject_from_subjecttext(data: &Value) -> String {
     str_field(data, "subjecttext")
-        .map(|text| text.split('|').next().unwrap_or("").trim().to_string())
+        .map(|text| js_trim(text.split('|').next().unwrap_or("")).to_string())
         .unwrap_or_default()
 }
 
@@ -359,9 +463,9 @@ fn parse_lesson_detail(
         // "Vyjmuto z rozvrhu (PŘEDMĚT, UČITEL)" / "Zrušeno (PŘEDMĚT, UČITEL)"
         (Some("removed"), Some(info), _) => {
             if let Some(caps) = REMOVED_RE.captures(info) {
-                subject = caps.get(1).map_or("", |m| m.as_str()).trim().to_string();
+                subject = js_trim(caps.get(1).map_or("", |m| m.as_str())).to_string();
                 teacher =
-                    abbreviate_teacher_name(Some(caps.get(2).map_or("", |m| m.as_str()).trim()));
+                    abbreviate_teacher_name(Some(js_trim(caps.get(2).map_or("", |m| m.as_str()))));
             } else {
                 subject = subject_from_subjecttext(&data);
             }
@@ -439,7 +543,7 @@ fn midnight_ms(date: NaiveDate) -> i64 {
 /// `now`, so the week across New Year resolves correctly ("4.1." fetched on
 /// 30.12.2026 → 2027-01-04). An explicit year ("7.9.2026") is used as is.
 pub fn infer_iso_date(label: Option<&str>, now: DateTime<Utc>) -> Option<String> {
-    let caps = DATE_LABEL_RE.captures(non_empty(label)?.trim())?;
+    let caps = DATE_LABEL_RE.captures(js_trim(non_empty(label)?))?;
     let day: u32 = caps.get(1)?.as_str().parse().ok()?;
     let month: u32 = caps.get(2)?.as_str().parse().ok()?;
     if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
@@ -536,7 +640,8 @@ fn parse_embedded_timetable(data: &Value, now: DateTime<Utc>) -> TimetablePage {
         let Some(minutes) = to_minutes(str_field(raster_hour, "BeginTime").as_deref()) else {
             continue;
         };
-        let Some(caption) = str_field(raster_hour, "Caption") else {
+        // JS: /^\d+$/.test(String(h.Caption)), so a numeric 0 is a valid caption
+        let Some(caption) = js_string(field(raster_hour, "Caption")) else {
             continue;
         };
         if caption.chars().all(|c| c.is_ascii_digit())
@@ -559,10 +664,7 @@ fn parse_embedded_timetable(data: &Value, now: DateTime<Utc>) -> TimetablePage {
         {
             week_start = monday_of(date);
         }
-        let day_name = str_field(day, "DayAbbrev")
-            .unwrap_or_default()
-            .trim()
-            .to_string();
+        let day_name = js_trim(&str_field(day, "DayAbbrev").unwrap_or_default()).to_string();
         let day_index = DAY_NAMES
             .iter()
             .position(|name| *name == day_name.to_lowercase())
@@ -574,10 +676,7 @@ fn parse_embedded_timetable(data: &Value, now: DateTime<Utc>) -> TimetablePage {
             days_off.push(DayOff {
                 day: day_index,
                 date: date.clone(),
-                name: str_field(day, "DayOffName")
-                    .unwrap_or_default()
-                    .trim()
-                    .to_string(),
+                name: js_trim(&str_field(day, "DayOffName").unwrap_or_default()).to_string(),
             });
             continue;
         }
@@ -612,7 +711,7 @@ fn parse_embedded_timetable(data: &Value, now: DateTime<Utc>) -> TimetablePage {
                 let derived_room = lesson
                     .room
                     .as_deref()
-                    .map(|room| room.split(" - ").next().unwrap_or("").trim().to_string())
+                    .map(|room| js_trim(room.split(" - ").next().unwrap_or("")).to_string())
                     .filter(|room| !room.is_empty());
                 lesson.room = str_field(atom, "Room").or(derived_room);
                 lesson.group = normalize_group(
@@ -650,12 +749,8 @@ fn parse_legacy_timetable_html(html: &str) -> Vec<Lesson> {
     let mut lessons = Vec::new();
 
     for row in document.select(&ROW_SEL) {
-        let day_name = row
-            .select(&DAY_SEL)
-            .flat_map(|element| element.text())
-            .collect::<String>()
-            .trim()
-            .to_string();
+        let day_text: String = row.select(&DAY_SEL).flat_map(|element| element.text()).collect();
+        let day_name = js_trim(&day_text).to_string();
         let day_index = DAY_NAMES
             .iter()
             .position(|name| *name == day_name.to_lowercase())
@@ -715,8 +810,8 @@ fn lesson_key(lesson: &Lesson) -> String {
     [
         lesson.day.to_string(),
         lesson.hour.to_string(),
-        lesson.subject.trim().to_lowercase(),
-        lesson.teacher.trim().to_lowercase(),
+        js_trim(&lesson.subject).to_lowercase(),
+        js_trim(&lesson.teacher).to_lowercase(),
         standardize_group_name(lesson.group.as_deref()),
     ]
     .join("-")
@@ -999,6 +1094,52 @@ mod tests {
         ] {
             assert_eq!(infer_iso_date(bad, at("2026-09-08")), None, "input {bad:?}");
         }
+    }
+
+    #[test]
+    fn js_number_to_string_matches_node() {
+        // expected values: String(x) in Node 22
+        let cases: [(f64, &str); 21] = [
+            (1.0, "1"),
+            (1.5, "1.5"),
+            (1e21, "1e+21"),
+            (1e-7, "1e-7"),
+            (1e5, "100000"),
+            (12_345_678_901_234_567_890.0, "12345678901234567000"),
+            (-5.0, "-5"),
+            (0.1, "0.1"),
+            (123e-20, "1.23e-18"),
+            (f64::MAX, "1.7976931348623157e+308"),
+            (5e-324, "5e-324"),
+            (0.000_001, "0.000001"),
+            (1.234_567_890_123_456_8e20, "123456789012345680000"),
+            (1e20, "100000000000000000000"),
+            (9_007_199_254_740_992.0, "9007199254740992"),
+            (-0.0, "0"),
+            (-1.5e-10, "-1.5e-10"),
+            (123.456, "123.456"),
+            (1.0 / 3.0, "0.3333333333333333"),
+            (f64::INFINITY, "Infinity"),
+            (f64::NAN, "NaN"),
+        ];
+        for (value, expected) in cases {
+            assert_eq!(js_number_to_string(value), expected, "{value:e}");
+        }
+    }
+
+    #[test]
+    fn date_helpers_do_not_panic_on_extreme_input() {
+        assert_eq!(add_days_iso("2026-01-01", i64::MAX), None);
+        assert_eq!(add_days_iso("2026-01-01", i64::MIN), None);
+        assert!(add_days_iso("9999-12-31", 1).is_some());
+        assert!(add_days_iso("0000-01-01", -1).is_some());
+        assert!(monday_of("0000-01-01").is_some());
+        assert_eq!(monday_of("99999-01-01"), None);
+        assert_eq!(infer_iso_date(Some("31.12.9999"), fetched_at()).as_deref(), Some("9999-12-31"));
+        // years outside 0000-9999 are formatted by chrono (Node prints "10000-01-01");
+        // unreachable, the labels come from Bakaláři pages (see PORTING.md)
+        let far = Utc.with_ymd_and_hms(9999, 12, 31, 23, 59, 59).single().expect("valid date");
+        assert_eq!(infer_iso_date(Some("1.1."), far).as_deref(), Some("+10000-01-01"));
     }
 
     #[test]
