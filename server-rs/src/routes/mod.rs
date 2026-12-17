@@ -491,6 +491,21 @@ mod tests {
         assert_eq!(post.body, express_404("POST", "/admin"));
     }
 
+    /// Whatever spelling of the path reaches the admin page, it carries the admin headers.
+    #[tokio::test]
+    async fn admin_page_under_another_spelling_still_has_the_admin_headers() {
+        let site = site();
+        let app = app(test_state(&[]), Some(&site.dir));
+        for uri in ["/%61dmin", "/%61dmin/", "/%61dmin.html", "/admin%2Ehtml", "/admin.html", "//admin.html"] {
+            let reply = get(&app, uri).await;
+            if reply.status == StatusCode::OK {
+                assert_eq!(reply.body, "<p>admin page</p>", "{uri}");
+            }
+            assert_eq!(reply.header("content-security-policy"), Some(ADMIN_CSP), "{uri}");
+            assert_eq!(reply.header("x-robots-tag"), Some("noindex, nofollow"), "{uri}");
+        }
+    }
+
     #[tokio::test]
     async fn without_static_dir_there_is_no_admin_page() {
         let app = app(test_state(&[]), None);

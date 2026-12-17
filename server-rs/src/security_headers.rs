@@ -164,6 +164,26 @@ pub fn is_admin_path(path: &str) -> bool {
     path == "/admin" || path == "/admin/" || path == "/admin.html" || path.starts_with("/admin/")
 }
 
+/// `is_admin_path` for the path of a request as it arrives. The static file service
+/// percent-decodes the path, ignores repeated slashes, and on a case-insensitive disk
+/// also the case, so `/%61dmin.html`, `//admin.html` or `/ADMIN.html` reach the admin
+/// page too: the decision about its headers has to be made on the same normalized path.
+pub fn is_admin_request_path(raw_path: &str) -> bool {
+    let decoded = match urlencoding::decode(raw_path) {
+        Ok(decoded) => decoded.into_owned(),
+        Err(_) => raw_path.to_string(),
+    };
+    let mut normalized = String::with_capacity(decoded.len() + 1);
+    for segment in decoded.split('/').filter(|segment| !segment.is_empty()) {
+        normalized.push('/');
+        normalized.push_str(&segment.to_lowercase());
+    }
+    if normalized.is_empty() || decoded.ends_with('/') {
+        normalized.push('/');
+    }
+    is_admin_path(&normalized)
+}
+
 /// Whether HSTS is sent: production only, not on Vercel (it adds its own), and
 /// only when the first hop of `X-Forwarded-Proto` is https. The Node version
 /// also looks at the TLS socket; this server runs behind a proxy and cannot.
@@ -218,7 +238,7 @@ fn set_if_absent(headers: &mut HeaderMap, name: &str, value: &str) {
 /// with no inline script hashes, which blocks the inline scripts of index.html
 /// once the policy is enforced.
 pub async fn security_headers(State(state): State<AppState>, request: Request, next: Next) -> Response {
-    let admin = is_admin_path(request.uri().path());
+    let admin = is_admin_request_path(request.uri().path());
     let hsts = wants_hsts(request.headers(), &state.config);
     let csp = request
         .extensions()
@@ -433,5 +453,28 @@ mod tests {
         assert!(plain.get("strict-transport-security").is_none());
         let dev = headers_of(app(config(&[]), policy), "/", Some("https")).await;
         assert!(dev.get("strict-transport-security").is_none());
+    }
+
+    #[test]
+    fn admin_headers_follow_the_path_the_file_service_will_serve() {
+        for path in [
+            "/admin",
+            "/admin/",
+            "/admin.html",
+            "/admin/x.js",
+            "/%61dmin",
+            "/%61dmin.html",
+            "/admin%2Ehtml",
+            "//admin.html",
+            "/admin//x.js",
+            "/ADMIN.html",
+            "/Admin/",
+            "/%41DMIN",
+        ] {
+            assert!(is_admin_request_path(path), "{path}");
+        }
+        for path in ["/", "/index.html", "/administrator", "/api/admin-ish", "/x/admin.html", "/%2561dmin", "/admin%ZZ"] {
+            assert!(!is_admin_request_path(path), "{path}");
+        }
     }
 }
