@@ -21,6 +21,7 @@ pub mod lesson_reminder;
 pub mod lesson_times;
 pub mod notification_tracker;
 pub mod prefetch;
+pub mod rate_limit;
 pub mod schedule_calculator;
 pub mod scheduler;
 pub mod security_headers;

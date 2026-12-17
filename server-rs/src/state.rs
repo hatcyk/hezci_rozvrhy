@@ -4,6 +4,8 @@ use crate::ports::{
     Clock, CustomTokens, FakeCustomTokens, FakeHttp, FakeMessaging, FakeVerifier, FixedClock, HttpFetch, Messaging,
     TokenVerifier,
 };
+use crate::rate_limit::{AttemptLimiter, AttemptLimiterOptions};
+use crate::routes::new_users::{WINDOW_MS as NEW_USERS_WINDOW_MS, new_users_limit};
 use crate::store::{MemoryStore, Store};
 use std::sync::Arc;
 
@@ -17,6 +19,8 @@ pub struct AppState {
     pub clock: Arc<dyn Clock>,
     /// Signs the Firebase custom tokens of `/api/auth`.
     pub custom_tokens: Arc<dyn CustomTokens>,
+    /// New users per client address (routes/new-users.js), see `routes::new_users::admit_new_user`.
+    pub new_users: Arc<AttemptLimiter>,
 }
 
 /// State wired to fakes, with handles to them for assertions.
@@ -39,6 +43,12 @@ impl TestState {
         let http = Arc::new(FakeHttp::new());
         let clock = Arc::new(FixedClock::new(now));
         let custom_tokens = Arc::new(FakeCustomTokens::new());
+        let new_users = Arc::new(AttemptLimiter::new(AttemptLimiterOptions {
+            max: new_users_limit(&config),
+            window_ms: NEW_USERS_WINDOW_MS,
+            lock_ms: NEW_USERS_WINDOW_MS,
+            ..Default::default()
+        }));
         let state = AppState {
             config: Arc::new(config),
             store: store.clone(),
@@ -47,6 +57,7 @@ impl TestState {
             http: http.clone(),
             clock: clock.clone(),
             custom_tokens: custom_tokens.clone(),
+            new_users,
         };
         Self { state, store, verifier, messaging, http, clock, custom_tokens }
     }
