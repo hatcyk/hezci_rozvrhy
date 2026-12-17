@@ -74,3 +74,7 @@ Deliberate: Express/V8 quirks no browser, frontend or proxy depends on, or harde
 - A change document without `timetable`, or a user whose `watchedTimetables` is no array, does not abort the run: Node throws after the claim, so that document is never delivered and the following ones wait for the next run; the port records it as unwatched / skips that user and goes on.
 - A stored change whose `day`/`hour` JS cannot turn into a number (`"Po"`) sorts like a missing one (99) in the notification texts; Node's comparator returns NaN there, an inconsistent order.
 - A second `start()` of `Scheduler` / `ReminderScheduler` while it runs does nothing; Node starts another timer and every job runs twice.
+- A negative `PREFETCH_CONCURRENCY` (`parseInt` gives e.g. -2) makes Node's batch loop (`i += -2`) run forever; the port uses the default 3, like for 0 or garbage.
+- iCal export: lessons without an integer `day`/`hour` (only hand-edited or very old documents) sort before the others; Node's comparator gives NaN for them, so their place depends on V8's sort algorithm.
+- iCal `lastUpdate` without a zone (`2026-11-04T08:15:00`, `Nov 4, 2026`) is read in Europe/Prague time; Node uses the process time zone. Prefetch always writes `toISOString()` (with `Z`).
+- A stored lesson read into `Lesson` and written again (change entries) has every text field: a missing `dayName`/`subject`/... becomes `""`, a missing `date`/`room`/`group`/`theme` becomes `null`; Node copies the object without them. Documents written by the prefetch always have them.

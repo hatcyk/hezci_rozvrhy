@@ -1,10 +1,14 @@
 //! Port of routes/ical.js: `GET /api/ical/:type/:id.ics` with the iCalendar export
 //! of one timetable. Public like the app itself (see the Node file header).
 //! Mounted under `/api` by the caller.
+use crate::bakalari_parser::{js_number_to_string, lenient};
 use crate::error::{AppError, AppResult};
 use crate::ical::{build_calendar, is_ical_enabled, parse_schedule_param, Schedule, ScheduleSource, TimetableRef, TimetableSnapshot};
+use crate::js_compat::js_trim;
+use crate::routes::csp_report::not_found;
 use crate::routes::validation::TIMETABLE_TYPES;
 use crate::state::AppState;
+use axum::body::{Body, Bytes};
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -14,7 +18,8 @@ use base64::Engine;
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
+use sha1::{Digest, Sha1};
+use std::convert::Infallible;
 use std::sync::LazyLock;
 
 const MAX_GROUPS: usize = 10;
@@ -34,6 +39,8 @@ pub fn router() -> Router<AppState> {
         .route("/ical/{kind}/{file}", get(get_ical))
         // Express (non-strict routing) also matches a trailing slash
         .route("/ical/{kind}/{file}/", get(get_ical))
+        // Express has no other method on these paths: "Cannot POST ..." (404), not 405
+        .method_not_allowed_fallback(not_found)
 }
 
 async fn get_ical(
@@ -94,7 +101,8 @@ async fn build_ics(state: &AppState, kind: &str, id: &str, schedules: &[Schedule
     let Some((_, first)) = found.first() else {
         return Ok(None);
     };
-    let name = first.get("name").and_then(Value::as_str);
+    // `first.name || id`, used in a template string: `String(name)` of a truthy name
+    let name = first.get("name").filter(|name| lenient::is_truthy(name)).map(js_string);
 
     let typed = found
         .iter()
@@ -106,7 +114,7 @@ async fn build_ics(state: &AppState, kind: &str, id: &str, schedules: &[Schedule
         .map(|((schedule, _), snapshot)| ScheduleSource { schedule: *schedule, snapshot })
         .collect();
 
-    let timetable = TimetableRef { kind, id, name };
+    let timetable = TimetableRef { kind, id, name: name.as_deref() };
     let ics = build_calendar(&timetable, &sources, groups, state.clock.now(), state.config.var("SEMESTER_END"));
     Ok(Some(ics))
 }
@@ -125,45 +133,95 @@ fn calendar_response(method: &Method, request_headers: &HeaderMap, kind: &str, i
     headers.insert(header::ETAG, etag_value);
 
     if is_fresh(method, request_headers, &etag) {
-        // Express drops the representation headers of a 304.
+        // Express drops Content-Type, Content-Length and Transfer-Encoding from a 304.
         headers.remove(header::CONTENT_TYPE);
-        return (StatusCode::NOT_MODIFIED, headers).into_response();
+        // axum adds `content-length: 0` to a body of exactly known (zero) size; a body
+        // of unknown size gets none, and hyper sends no body with a 304 anyway.
+        let no_body = Body::from_stream(futures::stream::empty::<Result<Bytes, Infallible>>());
+        return (StatusCode::NOT_MODIFIED, headers, no_body).into_response();
     }
     (StatusCode::OK, headers, ics).into_response()
 }
 
-/// Express's weak ETag of a string body: `W/"<length hex>-<27 chars of base64 digest>"`.
-/// The digest is SHA-256 here (Express uses SHA-1); clients treat the tag as opaque.
+/// Express's weak ETag of a string body (the `etag` package):
+/// `W/"<byte length in hex>-<first 27 chars of the base64 SHA-1>"`.
 fn etag_of(body: &str) -> String {
-    let digest = Sha256::digest(body.as_bytes());
+    let digest = Sha1::digest(body.as_bytes());
     let hash = base64::engine::general_purpose::STANDARD.encode(digest);
     format!("W/\"{:x}-{}\"", body.len(), &hash[..27])
 }
 
-/// Express `req.fresh` for GET/HEAD: `If-None-Match` matches the ETag (weak comparison)
-/// and the request does not say `Cache-Control: no-cache`.
+/// Express `req.fresh` (the `fresh` package) for GET/HEAD without Last-Modified:
+/// `If-None-Match` is `*` or lists the ETag (weak comparison), and the request does not
+/// say `Cache-Control: no-cache`.
 fn is_fresh(method: &Method, request_headers: &HeaderMap, etag: &str) -> bool {
     if *method != Method::GET && *method != Method::HEAD {
         return false;
     }
-    let no_cache = request_headers
-        .get(header::CACHE_CONTROL)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|cc| cc.split(',').any(|directive| directive.trim() == "no-cache"));
+    // no If-None-Match: unconditional, or If-Modified-Since alone, which is stale
+    // without a Last-Modified header
+    let Some(none_match) = joined_header(request_headers, header::IF_NONE_MATCH).filter(|value| !value.is_empty()) else {
+        return false;
+    };
+    let no_cache = joined_header(request_headers, header::CACHE_CONTROL)
+        .is_some_and(|cc| cc.split(',').any(|directive| js_trim(directive) == "no-cache"));
     if no_cache {
         return false;
     }
-    let Some(if_none_match) = request_headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) else {
-        return false;
-    };
-    if_none_match
-        .split(',')
-        .map(str::trim)
-        .any(|tag| tag == "*" || opaque_tag(tag) == opaque_tag(etag))
+    if none_match == "*" {
+        return true;
+    }
+    let weak = format!("W/{etag}");
+    token_list(&none_match)
+        .into_iter()
+        .any(|tag| tag == etag || tag == weak || format!("W/{tag}") == etag)
 }
 
-fn opaque_tag(tag: &str) -> &str {
-    tag.strip_prefix("W/").unwrap_or(tag)
+/// A request header as Node reads it: repeated fields joined with ", ".
+fn joined_header(headers: &HeaderMap, name: header::HeaderName) -> Option<String> {
+    let values: Vec<&str> = headers.get_all(name).iter().filter_map(|v| v.to_str().ok()).collect();
+    (!values.is_empty()).then(|| values.join(", "))
+}
+
+/// `parseTokenList` of `fresh`: split on commas, dropping spaces (only U+0020) around tokens.
+fn token_list(value: &str) -> Vec<&str> {
+    let mut list = Vec::new();
+    let (mut start, mut end) = (0, 0);
+    for (i, byte) in value.bytes().enumerate() {
+        match byte {
+            b' ' => {
+                if start == end {
+                    start = i + 1;
+                    end = i + 1;
+                }
+            }
+            b',' => {
+                list.push(&value[start..end]);
+                start = i + 1;
+                end = i + 1;
+            }
+            _ => end = i + 1,
+        }
+    }
+    list.push(&value[start..end]);
+    list
+}
+
+/// `String(value)` of a JSON value, as a template string writes it.
+fn js_string(value: &Value) -> String {
+    match value {
+        Value::Null => "null".to_string(),
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => n.as_f64().map_or_else(|| n.to_string(), js_number_to_string),
+        Value::String(text) => text.clone(),
+        // Array.prototype.join: null elements are empty
+        Value::Array(items) => items
+            .iter()
+            .map(|item| if item.is_null() { String::new() } else { js_string(item) })
+            .collect::<Vec<_>>()
+            .join(","),
+        Value::Object(_) => "[object Object]".to_string(),
+    }
 }
 
 /// Decoded query pairs, as `application/x-www-form-urlencoded` (what Express parses).
@@ -197,18 +255,6 @@ fn parse_group_param(params: &[(String, String)]) -> Vec<String> {
         .filter(|g| !g.is_empty())
         .map(str::to_string)
         .collect()
-}
-
-/// JavaScript `String.prototype.trim` (the whitespace set of routes/validation.rs).
-fn js_trim(value: &str) -> &str {
-    value.trim_matches(|c: char| {
-        matches!(
-            c,
-            '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}'
-                | '\u{2000}'..='\u{200A}'
-                | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}'
-        )
-    })
 }
 
 /// The message without the `Display` prefix, as Node logs `error.message`.
