@@ -598,6 +598,31 @@ mod tests {
         assert_eq!(get(&app, "/health", Some("Bearer wrong")).await.status, StatusCode::UNAUTHORIZED);
     }
 
+    #[tokio::test]
+    async fn a_table_full_of_locked_addresses_refuses_new_addresses() {
+        // room for two addresses, both locked: a third address cannot be counted, so its guesses
+        // are refused (429, Retry-After) instead of being compared uncounted; the locks stay
+        let t = setup(&[("ADMIN_SECRET", SECRET), ("TRUST_PROXY", "1")]);
+        let limiter = AttemptLimiter::new(AttemptLimiterOptions { max: 1, window_ms: 60_000, lock_ms: 60_000, max_entries: 2 });
+        let app = build_app(&t, limiter);
+        let from = |ip: &'static str, auth: &str| {
+            let (app, auth) = (app.clone(), auth.to_string());
+            async move { send(&app, "GET", "/health", &[("authorization", auth.as_str()), ("x-real-ip", ip)], "").await }
+        };
+        assert_eq!(from("203.0.113.1", "Bearer wrong").await.status, StatusCode::TOO_MANY_REQUESTS, "max 1: locked at once");
+        assert_eq!(from("203.0.113.2", "Bearer wrong").await.status, StatusCode::TOO_MANY_REQUESTS);
+        for _ in 0..5 {
+            let refused = from("203.0.113.3", "Bearer wrong").await;
+            assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
+            assert_eq!(refused.header("retry-after").as_deref(), Some("60"));
+        }
+        let right = format!("Bearer {SECRET}");
+        assert_eq!(from("203.0.113.4", &right).await.status, StatusCode::TOO_MANY_REQUESTS, "fail closed for every unknown address");
+        assert_eq!(from("203.0.113.1", &right).await.status, StatusCode::TOO_MANY_REQUESTS, "the locks were not lifted");
+        // the uncounted refusals wrote no audit record: only the two lock-outs
+        assert_eq!(actions(&audit_records(&t).await), ["auth_locked", "auth_locked"]);
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn parallel_guesses_get_no_more_tries_than_the_limit() {
         // max 3: of 16 parallel wrong guesses exactly 3 are compared (401), the others see the lock
