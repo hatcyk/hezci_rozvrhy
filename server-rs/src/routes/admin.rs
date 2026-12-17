@@ -20,7 +20,7 @@
 //! the extractor [`AdminAuth`], which every handler and both fallbacks take first. The response
 //! headers (`Cache-Control: no-store`, `X-Robots-Tag`) are a stateless layer on the outside.
 use crate::admin::{self, AttemptLimiter};
-use crate::auth_middleware::{bearer_token, error_response, is_production_env, safe_equal};
+use crate::auth_middleware::{bearer_token_js, error_response, is_production_env, safe_equal};
 use crate::error::{AppError, AppResult, app_error_message};
 use crate::rate_limit::socket_ip;
 pub use crate::rate_limit::{client_ip, rate_limit_key};
@@ -123,7 +123,7 @@ impl FromRequestParts<AppState> for AdminAuth {
         }
 
         // 3. The secret from the Authorization header only, compared in constant time.
-        if !safe_equal(bearer_token(&parts.headers).unwrap_or(""), secret) {
+        if !safe_equal(bearer_token_js(&parts.headers).as_deref().unwrap_or(""), secret) {
             let failure = limiter.fail(&key, now);
             // One record per burst (first failure, lock-out), not one per guess.
             if failure.first || failure.locked_now {
