@@ -27,13 +27,12 @@ Na přepisu serveru to nezávisí: průchod funguje s jakýmkoli serverem na nov
 adrese a patří před přepnutí serveru na vlastní databázi.
 
 1. Pushnutí této větve vytvoří na Vercelu **náhled**, staré adresy se
-   nedotkne. Na adrese náhledu ověř:
-   - `curl -s https://<náhled>/api/status` vrací stav serveru (JSON
-     s `isHealthy`), ne chybu Vercelu ani stránku Cloudflare (403
-     s hlavičkou `cf-mitigated`),
-   - stránka se načte, přihlásí a ukáže rozvrh,
-   - odpovědi mají `x-vercel-cache: MISS` nebo hlavička chybí, nikdy `HIT`
-     u `/api/*`.
+   nedotkne. Náhledy chrání přihlášení do Vercelu, proto ho otevři
+   v prohlížeči, kde jsi do Vercelu přihlášený (adresa náhledu je u větve
+   v Deployments):
+   - `https://<náhled>/api/status` ukáže stav serveru (JSON s `isHealthy`),
+     ne chybu Vercelu ani stránku Cloudflare,
+   - `https://<náhled>/` načte aplikaci, přihlásí se a ukáže rozvrh.
 2. Vercel → Settings → Git → **Production Branch** = `vercel-proxy`, potom
    Deployments → Redeploy poslední nasazení této větve do produkce.
 3. Na staré adrese ověř totéž co na náhledu, na telefonu navíc, že
