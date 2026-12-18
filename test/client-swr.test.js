@@ -2,9 +2,9 @@
  * Rychlost načítání (B2, B3; public/js/api.js):
  *  - stav serveru (/api/status) se pamatuje 60 s a souběžné dotazy sdílejí jeden požadavek;
  *    `fresh: true` paměť obejde;
- *  - rozvrh z paměti prohlížeče (localStorage) jde na obrazovku hned: platná kopie bez Firestore,
+ *  - rozvrh z paměti prohlížeče (localStorage) jde na obrazovku hned: platná kopie bez čtení ze serveru,
  *    prošlá kopie hned a na pozadí čerstvá (událost timetablefresh jen při změně).
- * Firebase, fetch a document jsou atrapy.
+ * Firebase a fetch (read API /api/data nad mapou dokumentů) jsou atrapy.
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -22,34 +22,33 @@ globalThis.localStorage = {
 globalThis.window = globalThis;
 Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, get: () => true });
 
-// ---- Firebase: jen čtení dokumentů rozvrhu ---------------------------------
+// ---- Firebase: jen přihlášení; data jdou z /api/data ------------------------
 const UID = 'anon-0b5f6c1e-7d3a-4c2b-9e8f-1a2b3c4d5e6f';
 const docs = {};
-const reads = [];
-const fakeDb = {
-    settings() {},
-    collection: (c) => ({
-        doc: (id) => ({
-            get: async () => {
-                const p = `${c}/${id}`;
-                reads.push(p);
-                return { exists: p in docs, data: () => JSON.parse(JSON.stringify(docs[p])) };
-            },
-        }),
-    }),
-};
+const reads = [];   // dokumenty čtené přes /api/data, jako "kolekce/id"
 const user = { uid: UID, getIdToken: async () => 'id-token' };
 globalThis.firebase = {
     initializeApp: () => ({}),
-    firestore: () => fakeDb,
     auth: () => ({ get currentUser() { return user; }, async signInWithCustomToken() { return { user }; } }),
     messaging: () => ({ getToken: async () => 'fcm', onMessage() {}, deleteToken: async () => true }),
 };
 
-// ---- fetch: /api/status počítá volání ---------------------------------------
+// ---- fetch: /api/data (dokumenty), /api/status počítá volání ---------------
+const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+/** Dokument z URL read API (server-rs/STORAGE.md): definitions, timetables/{type}/{id}/{schedule}. */
+function dataKey(url) {
+    if (url === '/api/data/definitions') return 'definitions/current';
+    const m = /^\/api\/data\/timetables\/(\w+)\/([^/]+)\/(\w+)$/.exec(url);
+    return m ? `timetables/${m[1]}_${decodeURIComponent(m[2])}_${m[3]}` : null;
+}
 let statusCalls = 0;
-let statusAnswer = () => new Response(JSON.stringify({ isHealthy: true, dataAgeMin: 3, lastSuccessAt: '2026-11-02T08:00:00Z', lastStatus: 'ok' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+let statusAnswer = () => json(200, { isHealthy: true, dataAgeMin: 3, lastSuccessAt: '2026-11-02T08:00:00Z', lastStatus: 'ok' });
 globalThis.fetch = async (url) => {
+    const key = dataKey(url);
+    if (key) {
+        reads.push(key);
+        return key in docs ? json(200, docs[key]) : json(404, { error: 'not available' });
+    }
     if (url === '/api/status') { statusCalls++; return statusAnswer(); }
     return new Response('{}', { status: 404 });
 };
@@ -158,7 +157,7 @@ test('souběžné dotazy před dokončením obnovy spustí jedno čtení', async
     assert.equal(reads.length, 1, 'jedno čtení, ne dvě');
 });
 
-test('kopie z jiného týdne se nepoužije: čte se Firestore', async () => {
+test('kopie z jiného týdne se nepoužije: čte se ze serveru', async () => {
     const api = await import('../public/js/api.js');
     localStorage.setItem(ttKey('X6'), entry(LESSONS('Minulý týden'), { age: 60e3, week: '2026-10-26' }));
     docs['timetables/Class_X6_Actual'] = { data: LESSONS('Tento týden') };
@@ -167,10 +166,10 @@ test('kopie z jiného týdne se nepoužije: čte se Firestore', async () => {
     assert.equal(JSON.parse(localStorage.getItem(ttKey('X6'))).week, WEEK);
 });
 
-test('bez uložené kopie se čte Firestore a výsledek se uloží s týdnem', async () => {
+test('bez uložené kopie se čte ze serveru a výsledek se uloží s týdnem', async () => {
     const api = await import('../public/js/api.js');
-    docs['timetables/Class_X7_Actual'] = { data: LESSONS('Z Firestore') };
-    assert.deepEqual(await api.fetchTimetable('Class', 'X7', 'actual', WEEK), LESSONS('Z Firestore'));
+    docs['timetables/Class_X7_Actual'] = { data: LESSONS('Ze serveru') };
+    assert.deepEqual(await api.fetchTimetable('Class', 'X7', 'actual', WEEK), LESSONS('Ze serveru'));
     assert.equal(JSON.parse(localStorage.getItem(ttKey('X7'))).week, WEEK);
 });
 
@@ -203,7 +202,7 @@ test('po clearSessionCache se kopie vrátí hned a obnova na pozadí proběhne z
     assert.equal(reads.length, 2);
 });
 
-test('ruční obnovení (network): čeká na Firestore, ne na uloženou kopii; při chybě kopie jako záloha', async () => {
+test('ruční obnovení (network): čeká na server, ne na uloženou kopii; při chybě kopie jako záloha', async () => {
     const api = await import('../public/js/api.js');
     localStorage.setItem(ttKey('X10'), entry(LESSONS('Uložená'), { age: 60e3 }));
     docs['timetables/Class_X10_Actual'] = { data: LESSONS('Ze serveru') };
@@ -227,7 +226,7 @@ test('kopie bez pole week (před jeho zavedením) z tohoto týdne: vrátí se hn
     assert.equal(events.length, 1);
 });
 
-test('kopie bez pole week z minulého týdne se nepoužije: čte se Firestore', async () => {
+test('kopie bez pole week z minulého týdne se nepoužije: čte se ze serveru', async () => {
     const api = await import('../public/js/api.js');
     const { weekKeyOf } = await import('../public/js/utils.js');
     const thisWeek = weekKeyOf(new Date());
@@ -238,7 +237,7 @@ test('kopie bez pole week z minulého týdne se nepoužije: čte se Firestore', 
     assert.equal(reads.length, 1, 'kopie z minulého týdne nesmí být vrácena bez čtení');
 });
 
-test('souběžné dotazy na rozvrh bez uložené kopie: jedno čtení Firestore, oba dostanou data', async () => {
+test('souběžné dotazy na rozvrh bez uložené kopie: jedno čtení ze serveru, oba dostanou data', async () => {
     const api = await import('../public/js/api.js');
     docs['timetables/Class_X9_Actual'] = { data: LESSONS('Sdílené') };
     const [a, b] = await Promise.all([

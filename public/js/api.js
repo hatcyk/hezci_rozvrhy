@@ -1,5 +1,5 @@
 /**
- * API Layer - reads from Firebase instead of Bakalari API directly
+ * API Layer - reads the data from the server's read API (/api/data), not from Bakaláři directly
  */
 
 import { fetchDefinitionsFromFirebase, fetchTimetableFromFirebase, fetchAggregateFromFirebase, watchAggregateFromFirebase, authenticateWithFirebase, getIdToken, getCurrentUserId, withTimeout, isTimeout, STEP_LIMITS } from './firebase-client.js';
@@ -51,7 +51,7 @@ const DEFINITIONS_KEY = 'definitions';
 const timetableKey = (type, id, scheduleType) => `timetable_${type}_${id}_${scheduleType}`;
 
 /*
- * Start: Firestore reads need the signed-in session (contract S1), but the
+ * Start: reads of the data API need the signed-in session (contract S1), but the
  * saved copy of the last timetable can be on screen before that. While
  * main.js signs in, reads wait here; callers that render the saved
  * timetable right away (`early`) take the saved copy instead and are
@@ -79,7 +79,7 @@ export function cachedTimetable(type, id, scheduleType) {
 }
 
 /**
- * Fetch definitions (classes, teachers, rooms) from Firebase
+ * Fetch definitions (classes, teachers, rooms) from the server
  * Falls back to localStorage cache when offline.
  */
 export async function fetchDefinitions() {
@@ -109,13 +109,13 @@ export async function fetchDefinitions() {
 
         if (isOffline() && navigator.onLine) setOfflineMode(false);
 
-        console.log(`Loaded definitions from Firebase: ${definitions.classes.length} classes, ${definitions.teachers.length} teachers, ${definitions.rooms.length} rooms`);
+        console.log(`Loaded definitions from the server: ${definitions.classes.length} classes, ${definitions.teachers.length} teachers, ${definitions.rooms.length} rooms`);
 
         return definitions;
     } catch (error) {
         console.error('Failed to fetch definitions:', error);
 
-        // Network/Firebase failure — fall back to any cached copy
+        // Network failure — fall back to any cached copy
         const cached = getCacheEvenExpired(DEFINITIONS_KEY);
         if (cached) {
             console.warn('⚠️ Using cached definitions (fetch failed)');
@@ -132,7 +132,7 @@ export async function fetchDefinitions() {
 
 /* Obnova rozvrhu na pozadí (B3): jedna běžící obnova na uložený klíč. */
 const timetableRefresh = new Map(); // persistKey -> Promise
-// Rozpracovaná čtení Firestore podle persistKey: souběžní volající (předčtení + Enter, obnova) čekají na jedno
+// Rozpracovaná čtení podle persistKey: souběžní volající (předčtení + Enter, obnova) čekají na jedno
 const networkReads = new Map();
 
 /**
@@ -150,7 +150,7 @@ function savedWeekOf(saved) {
     return weekKeyOf(new Date(saved.timestamp));
 }
 
-/** Čtení rozvrhu z Firestore; souběžný dotaz na stejný rozvrh dostane tentýž Promise (jedno čtení). */
+/** Čtení rozvrhu ze serveru; souběžný dotaz na stejný rozvrh dostane tentýž Promise (jedno čtení). */
 function readTimetableNetwork(type, id, scheduleType, persistKey) {
     let read = networkReads.get(persistKey);
     if (!read) {
@@ -168,7 +168,7 @@ function refreshTimetableInBackground({ type, id, scheduleType, week, sessionKey
     if (timetableRefresh.has(persistKey)) return;
     const job = (async () => {
         const data = await readTimetableNetwork(type, id, scheduleType, persistKey);
-        // Session cache se plní až z odpovědi Firestore (ne z uložené kopie): jinak by se obnova nespustila
+        // Session cache se plní až z odpovědi serveru (ne z uložené kopie): jinak by se obnova nespustila
         sessionCache.timetables.set(sessionKey, data);
         setCache(persistKey, data, TTL.TIMETABLE, week);
         if (isOffline() && navigator.onLine) setOfflineMode(false);
@@ -180,12 +180,12 @@ function refreshTimetableInBackground({ type, id, scheduleType, week, sessionKey
 }
 
 /**
- * Fetch timetable from Firebase (stale-while-revalidate, B3):
+ * Fetch timetable from the server (stale-while-revalidate, B3):
  *  - session cache → hned;
  *  - offline → uložená kopie v jakémkoli stáří;
  *  - uložená kopie téhož týdne (any age) → hned, a na pozadí se načte čerstvá
  *    (jednou za relaci; timetablefresh při změně);
- *  - jinak Firestore (po přihlášení).
+ *  - jinak server (po přihlášení).
  * @param {{ early?: boolean, noWait?: boolean, quiet?: boolean }} [opts]
  *   early/noWait: bez uložené kopie se nečeká na přihlášení (viz níže);
  *   quiet: předčtení – nemění stav offline režimu a nehlásí chyby (predictive prefetch)
@@ -209,8 +209,8 @@ export async function fetchTimetable(type, id, scheduleType, date = null, { earl
     }
 
     // Uložená kopie téhož týdne se ukáže hned, bez čekání na síť či přihlášení, a čerstvá
-    // se načte na pozadí. Session cache (plní se až z odpovědi Firestore) brání dalším čtením v relaci.
-    // network: ruční obnovení – čeká se na Firestore (uložená kopie jen jako záloha při chybě)
+    // se načte na pozadí. Session cache (plní se až z odpovědi serveru) brání dalším čtením v relaci.
+    // network: ruční obnovení – čeká se na server (uložená kopie jen jako záloha při chybě)
     // Kopie uložené před zavedením pole week nemá týden: odvodí se z jejího data uložení
     const saved = network ? null : getCacheEntry(persistKey);
     if (saved && saved.data && savedWeekOf(saved) === (week || weekKeyOf(new Date()))) {
@@ -238,7 +238,7 @@ export async function fetchTimetable(type, id, scheduleType, date = null, { earl
     } catch (error) {
         if (!quiet) console.error(`Failed to fetch timetable:`, error);
 
-        // Network/Firebase failure — fall back to any cached copy
+        // Network failure — fall back to any cached copy
         const cached = getCacheEvenExpired(persistKey);
         if (cached) {
             sessionCache.timetables.set(sessionKey, cached);
@@ -307,47 +307,28 @@ export async function fetchAggregate(id, { fresh = false, early = false } = {}) 
 }
 
 /**
- * Follow aggregates/{id} live (Firestore onSnapshot). Without Firestore
- * (SDK blocked, offline boot) it falls back to polling every 5 minutes.
- * A document that does not exist is an answer ({ data: null }); a read that
- * fails with no stored copy (Firestore rules, no SDK, offline) goes to
- * `onError`, so the caller can say so instead of loading forever.
+ * Follow aggregates/{id} live: the server is read at once and then every 30 s
+ * while the page is visible (watchAggregateFromFirebase, firebase-client.js).
+ * A document that does not exist is an answer ({ data: null }). A failed read
+ * goes to `onError` so the caller can say so instead of loading forever; when
+ * a stored copy exists, it is delivered too (offline kiosk, last good board).
  * @param {string} id
  * @param {(value: { data, fromCache, cacheAgeMs }) => void} onUpdate
  * @param {(error: Error) => void} [onError]
  * @returns {() => void} stop
  */
 export function watchAggregate(id, onUpdate, onError) {
-    let stopped = false;
-    let timer = null;
-    const poll = async () => {
-        if (stopped) return;
-        try {
-            onUpdate(await fetchAggregate(id, { fresh: true }));
-        } catch (err) {
-            if (onError && !stopped) onError(err); // keep the last board, but tell the caller
-        }
-        if (!stopped) timer = setTimeout(poll, 5 * 60 * 1000);
-    };
-    let unsubscribe = null;
-    try {
-        unsubscribe = watchAggregateFromFirebase(id, (data) => {
-            if (data) setCache(aggregateKey(id), data, TTL.TIMETABLE);
-            const value = { data, fromCache: false, cacheAgeMs: null };
-            aggregateSession.set(id, { value, at: Date.now() });
-            onUpdate(value);
-        }, (err) => {
-            console.warn(`Live aggregate ${id} failed, polling instead:`, err?.message || err);
-            if (!timer && !stopped) poll();
-        });
-    } catch {
-        poll();
-    }
-    return () => {
-        stopped = true;
-        if (unsubscribe) unsubscribe();
-        clearTimeout(timer);
-    };
+    return watchAggregateFromFirebase(id, (data) => {
+        if (data) setCache(aggregateKey(id), data, TTL.TIMETABLE);
+        const value = { data, fromCache: false, cacheAgeMs: null };
+        aggregateSession.set(id, { value, at: Date.now() });
+        onUpdate(value);
+    }, (err) => {
+        console.warn(`Live aggregate ${id} failed:`, err?.message || err);
+        const cached = storedAggregate(id);
+        if (cached) onUpdate(cached);
+        if (onError) onError(err);
+    });
 }
 
 /**

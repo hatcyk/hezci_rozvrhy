@@ -1,6 +1,6 @@
 /**
  * "Změny" (?view=changes): the school-wide substitution board for today /
- * tomorrow, read from aggregates/changes_Actual|Next (S3) - two Firestore
+ * tomorrow, read from aggregates/changes_Actual|Next (S3) - two
  * reads instead of every class timetable, no request to Bakaláři.
  *
  * Design G: one sentence on top like Apple Weather ("Dnes 12 změn v 6 třídách:

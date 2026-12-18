@@ -2,7 +2,7 @@
  * Kiosk (?kiosk=changes): the changes board on a hallway TV.
  * Big type and a clock; when the list does not fit it pages screen by screen
  * without animation (a page never starts in the middle of a row), new data
- * arrive live through Firestore onSnapshot, the screen is kept on with the
+ * arrive live (the server is read every 30 s), the screen is kept on with the
  * Screen Wake Lock API where it exists, and the page reloads at night to pick
  * up a new version. No notification prompts and no panels: nobody operates
  * the screen.
@@ -19,7 +19,7 @@ import { esc, setPressed } from './utils.js';
 
 const $ = (id) => document.getElementById(id);
 const aggs = { Actual: null, Next: null };
-/** Reading the aggregates failed / Firestore did not answer in time (the board says so instead of loading). */
+/** Reading the aggregates failed / the server did not answer in time (the board says so instead of loading). */
 const load = { failed: false, timedOut: false };
 let status = null;
 let shownDate = null;

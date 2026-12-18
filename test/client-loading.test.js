@@ -3,8 +3,9 @@
  * /api/auth, definitions, timetable) has a time limit, /api/auth gets one
  * retry, a read past its limit falls back to the saved copy, and the saved
  * timetable can be shown before the sign-in is over
- * (public/js/firebase-client.js, api.js, offline.js). Firebase and fetch are
- * fakes; time is mocked (node:test mock.timers), so nothing really waits.
+ * (public/js/firebase-client.js, api.js, offline.js). Firebase is a fake and
+ * the read API (/api/data) answers from a map of documents; time is mocked
+ * (node:test mock.timers), so nothing really waits.
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -24,36 +25,18 @@ globalThis.localStorage = {
 globalThis.window = globalThis;
 Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, get: () => true });
 
-// ---- fake Firebase compat SDK ---------------------------------------------
+// ---- fake Firebase compat SDK (sign-in only) -------------------------------
 const NEW_ID = 'anon-0b5f6c1e-7d3a-4c2b-9e8f-1a2b3c4d5e6f';
-const order = [];          // settings / collection calls, in order
-const reads = [];          // Firestore document paths read
-const hang = new Set();    // paths (or 'signIn') that never answer
+const reads = [];          // documents read through /api/data, as "collection/id"
+const hang = new Set();    // documents (or 'signIn') that never answer
 const docs = {
     'definitions/current': { classes: [{ id: 'C2A', name: '2.A' }], teachers: [], rooms: [] },
     'timetables/Class_C2A_Actual': { data: [{ day: 0, hour: 1, subject: 'Čerstvá' }] },
 };
 let currentUser = null;
 const never = () => new Promise(() => {});
-const fakeDb = {
-    settings: (s) => order.push(['settings', s]),
-    collection: (c) => {
-        order.push(['collection', c]);
-        return {
-            doc: (id) => ({
-                get: () => {
-                    const p = `${c}/${id}`;
-                    reads.push(p);
-                    if (hang.has(p)) return never();
-                    return Promise.resolve({ exists: p in docs, data: () => JSON.parse(JSON.stringify(docs[p])) });
-                },
-            }),
-        };
-    },
-};
 globalThis.firebase = {
     initializeApp: () => ({}),
-    firestore: () => fakeDb,
     auth: () => ({
         get currentUser() { return currentUser; },
         signInWithCustomToken(token) {
@@ -65,6 +48,13 @@ globalThis.firebase = {
     }),
 };
 
+/** The document behind a read API URL (server-rs/STORAGE.md), or null. */
+function dataDocument(url) {
+    if (url === '/api/data/definitions') return 'definitions/current';
+    const m = /^\/api\/data\/timetables\/(\w+)\/([^/]+)\/(\w+)$/.exec(url);
+    return m ? `timetables/${m[1]}_${decodeURIComponent(m[2])}_${m[3]}` : null;
+}
+
 // ---- fake fetch: a handler per call (queue), honours AbortSignal -----------
 const calls = [];
 let queue = [];
@@ -74,6 +64,13 @@ const hangReply = () => (init) => new Promise((_, reject) => {
 });
 globalThis.fetch = (url, init = {}) => {
     calls.push({ url, init });
+    const doc = dataDocument(url);
+    if (doc) {
+        reads.push(doc);
+        if (hang.has(doc)) return hangReply()(init);
+        if (!(doc in docs)) return Promise.resolve(new Response('{"error":"not available"}', { status: 404 }));
+        return Promise.resolve(new Response(JSON.stringify(docs[doc]), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    }
     const next = queue.shift();
     if (!next) return Promise.resolve(new Response('{}', { status: 404 }));
     return next(init);
@@ -104,11 +101,16 @@ test.beforeEach(() => {
 });
 test.afterEach(() => mock.timers.reset());
 
-test('Firestore: long-polling auto-detection is set before the first read', async () => {
-    const { initializeFirebase } = await import('../public/js/firebase-client.js');
+test('the read API is asked with the ID token and no Firestore is opened', async () => {
+    const { initializeFirebase, fetchDefinitionsFromFirebase } = await import('../public/js/firebase-client.js');
     await initializeFirebase({});
-    assert.deepEqual(order[0], ['settings', { experimentalAutoDetectLongPolling: true, merge: true }]);
-    assert.equal(order.filter(([k]) => k === 'collection').length, 0, 'no read before the settings');
+    signedInAs(NEW_ID);
+    calls.length = 0;
+    const definitions = await fetchDefinitionsFromFirebase();
+    assert.equal(definitions.classes[0].id, 'C2A');
+    assert.equal(calls[0].url, '/api/data/definitions');
+    assert.equal(calls[0].init.headers.Authorization, `Bearer id-${NEW_ID}`);
+    assert.equal(typeof firebase.firestore, 'undefined', 'the SDK firestore() is not called');
 });
 
 test('first visit: the /api/auth request that index.html already sent is used, no second one', async () => {
@@ -202,6 +204,9 @@ test('timetable / definitions read without an answer and nothing saved: Czech ti
         assert.equal(err.code, 'timeout');
         assert.equal(err.message, TIMEOUT_MESSAGE);
     }
+    const dataCalls = calls.filter((c) => c.url.startsWith('/api/data/'));
+    assert.deepEqual(dataCalls.map((c) => c.url), ['/api/data/timetables/Class/C2A/Actual', '/api/data/definitions']);
+    assert.ok(dataCalls.every((c) => c.init.signal.aborted), 'both requests are cancelled at the limit');
 });
 
 test('while signing in: a saved copy is shown at once; the refresh waits for the sign-in', async () => {
@@ -215,7 +220,7 @@ test('while signing in: a saved copy is shown at once; the refresh waits for the
     assert.deepEqual(await api.fetchTimetable('Class', 'C2A', 'actual', '2026-11-02', { early: true }), [{ day: 0, hour: 1, subject: 'Uložená' }]);
     assert.deepEqual(await api.fetchTimetable('Class', 'C2A', 'actual', '2026-11-02'), [{ day: 0, hour: 1, subject: 'Uložená' }]);
     await settle();
-    assert.deepEqual(reads, [], 'Firestore is not read before the sign-in');
+    assert.deepEqual(reads, [], 'the server is not read before the sign-in');
 
     signedIn();
     await gate;

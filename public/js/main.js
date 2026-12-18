@@ -68,7 +68,7 @@ function initViews() {
 
 /**
  * Hallway screen (?kiosk=changes): only what the board needs - sign-in for
- * Firestore and the service worker for offline start. No messaging, no
+ * the data API and the service worker for offline start. No messaging, no
  * notification prompts, no favourites, no panels.
  */
 async function initKiosk() {
@@ -146,7 +146,7 @@ async function cleanupOldServiceWorkers() {
 /**
  * Show or hide the "data are stale" banner from /api/status (contract S4:
  * isHealthy + dataAgeMin + lastSuccessAt, lastStatus). An older backend without those
- * fields falls back to the metadata/lastPrefetch timestamp in Firestore.
+ * fields falls back to the metadata/lastPrefetch timestamp of the server (/api/data/last-update).
  */
 async function applyBackendStatus(status) {
     if (!dom.outageBanner) return;
@@ -162,8 +162,9 @@ async function applyBackendStatus(status) {
     if (status.dataAgeMin === null && !status.lastSuccessAt) {
         try {
             const lastUpdate = await getLastUpdateTime();
-            if (lastUpdate && lastUpdate.seconds) {
-                info = { ...status, lastSuccessAt: new Date(lastUpdate.seconds * 1000).toISOString() };
+            // ISO 8601 text from /api/data/last-update
+            if (lastUpdate && !Number.isNaN(Date.parse(lastUpdate))) {
+                info = { ...status, lastSuccessAt: new Date(lastUpdate).toISOString() };
             }
         } catch (error) {
             console.error('Failed to get last update time:', error);
@@ -289,7 +290,7 @@ async function init() {
 
         // Initialize Firebase. Both SDK init and auth require network; if they
         // fail (e.g. offline, Firebase SDK script not in SW cache), the app
-        // still boots and falls back to localStorage cache. Firestore reads
+        // still boots and falls back to localStorage cache. Reads of the data API
         // wait for the sign-in (contract S1); meanwhile the saved timetable is
         // already on screen.
         console.log('Initializing Firebase...');

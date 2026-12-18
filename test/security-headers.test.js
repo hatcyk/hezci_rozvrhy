@@ -44,14 +44,15 @@ test('CSP aplikace pokrývá všechny inline skripty a skutečné zdroje index.h
     assert.ok(!/'unsafe-inline'[^;]*;/.test(csp.split('; ').find(d => d.startsWith('script-src'))), 'no unsafe-inline for scripts');
 });
 
-test('preconnect na Firestore a přihlášení: jen hostitelé z connect-src, bez cookies (crossorigin)', () => {
+test('preconnect na přihlášení: jen hostitel z connect-src, bez cookies (crossorigin)', () => {
     const csp = sec.buildAppCsp({ scriptHashes: sec.inlineScriptHashes(INDEX_HTML) });
     const connect = csp.split('; ').find(d => d.startsWith('connect-src ')).split(' ').slice(1);
     const links = [...INDEX_HTML.matchAll(/<link rel="preconnect"([^>]*)>/g)].map(m => m[1]);
     const hosts = links.map(attrs => (attrs.match(/href="([^"]+)"/) || [])[1]);
-    assert.deepEqual(hosts, ['https://firestore.googleapis.com', 'https://identitytoolkit.googleapis.com']);
+    // Firestore is not read from the browser any more (the data comes from /api/data): no preconnect to it
+    assert.deepEqual(hosts, ['https://identitytoolkit.googleapis.com']);
     for (const host of hosts) assert.ok(connect.includes(host), `${host} in connect-src`);
-    // Firestore (WebChannel XHR) and Auth (fetch) send no cookies: the connection must be the anonymous one
+    // Auth (fetch) sends no cookies: the connection must be the anonymous one
     for (const attrs of links) assert.match(attrs, /\scrossorigin(\s|$|=)/);
     // before the stylesheet: the connections start while the CSS downloads
     assert.ok(INDEX_HTML.indexOf('rel="preconnect"') < INDEX_HTML.indexOf('rel="stylesheet"'));
@@ -71,7 +72,7 @@ test('CSP: žádný celý CDN; gstatic jen pod cestou SDK Firebase, Analytics z 
     }
     assert.deepEqual(directives['script-src'].filter((v) => /^https?:/.test(v)), [sec.FIREBASE_SDK_BASE]);
     assert.ok(directives['connect-src'].includes(sec.FIREBASE_SDK_BASE), 'the service worker downloads the SDK with fetch()');
-    // the source expression covers the four scripts of index.html (a path ending in / is a prefix)
+    // the source expression covers the scripts of index.html (a path ending in / is a prefix)
     for (const m of INDEX_HTML.matchAll(/<script\b[^>]*\bsrc="(https:\/\/www\.gstatic\.com\/[^"]+)"/g)) {
         assert.ok(m[1].startsWith(sec.FIREBASE_SDK_BASE), m[1]);
     }

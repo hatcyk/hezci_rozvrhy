@@ -20,13 +20,13 @@ export function msUntilNightlyReload(now = new Date(), { hour = 3, jitterMs = 0 
     return target - now + Math.max(0, jitterMs);
 }
 
-/** How long the board waits for the first answer from Firestore before it says it cannot load. */
+/** How long the board waits for the first answer from the server before it says it cannot load. */
 export const KIOSK_LOAD_TIMEOUT_MS = 15000;
 
 /**
  * What the board shows when it has no day to list:
  *  - 'loading'     nothing answered yet (and no failure, still within the time limit),
- *  - 'unavailable' the aggregates cannot be read: Firestore rules, no SDK, offline without a copy,
+ *  - 'unavailable' the aggregates cannot be read: denied by the server, no SDK, offline without a copy,
  *                  or no answer within KIOSK_LOAD_TIMEOUT_MS,
  *  - 'missing'     the server answered, but there is no board yet (e.g. before the first
  *                  collection after a release, when aggregates/changes_* do not exist).

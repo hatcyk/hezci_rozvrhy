@@ -36,7 +36,6 @@ Object.defineProperty(globalThis, 'navigator', {
 });
 globalThis.firebase = {
     initializeApp: () => ({}),
-    firestore: () => ({}),
     auth: () => ({ currentUser: { uid: UID, getIdToken: async () => 'id-token' } }),
     messaging: () => ({ getToken: async () => 'fcm-token-of-this-browser', onMessage() {} }),
 };
