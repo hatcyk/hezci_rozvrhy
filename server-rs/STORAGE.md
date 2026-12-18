@@ -54,8 +54,11 @@ CREATE TABLE IF NOT EXISTS meta (
 | `DATABASE_PATH` | The SQLite file. Default `data/lepsi-rozvrh.db` in the working directory; the directory is created. |
 | `STORE` | `sqlite` (default) or `firestore` (the previous store, kept for the import and as a way back). |
 
-With `DEV_FAKE_BACKEND=1` the store is in memory unless `DATABASE_PATH` is set; then it is that
-SQLite file, with the fake sign-in and the fake messaging as before.
+With `DEV_FAKE_BACKEND=1` the store is in memory unless `DEV_DATABASE_PATH` is set; then it is that
+SQLite file, with the fake sign-in and the fake messaging as before. The fake backend accepts made-up
+tokens (`valid:<uid>`), so it never reads `DATABASE_PATH`, and the two kinds of database are kept
+apart by a mark (`system/devBackend`): the fake backend only opens an empty database, which it
+marks, or one it marked before; the real server refuses to start on a marked one.
 
 `FIREBASE_SERVICE_ACCOUNT` is still needed with `STORE=sqlite`: it signs the custom tokens of
 `/api/auth` and sends the FCM messages.

@@ -37,6 +37,12 @@ pub const DATABASE_PATH_VAR: &str = "DATABASE_PATH";
 pub const STORE_VAR: &str = "STORE";
 /// Relative to the working directory, when `DATABASE_PATH` is not set.
 pub const DEFAULT_DATABASE_PATH: &str = "data/lepsi-rozvrh.db";
+/// The SQLite file of the fake backend. A name of its own: the fake backend accepts made-up
+/// tokens, so it must never open the file the real server is configured with.
+pub const DEV_DATABASE_PATH_VAR: &str = "DEV_DATABASE_PATH";
+/// Written into a database the fake backend created. The fake backend opens no other
+/// database that holds documents, and the real server refuses one that has it.
+pub const DEV_MARKER_PATH: &str = "system/devBackend";
 
 /// The document store the environment asks for, see `store_kind`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,18 +52,18 @@ pub enum StoreKind {
     Memory,
 }
 
-/// Which store to build. With the fake backend: SQLite when `DATABASE_PATH` is set, else memory
-/// (`STORE` is ignored there). Otherwise `STORE` unset, empty or `sqlite` is SQLite at
-/// `DATABASE_PATH` (or the default file), `firestore` is Firestore, anything else is an error.
-/// Values are compared as given: no trimming, no case folding.
+/// Which store to build. With the fake backend: SQLite when `DEV_DATABASE_PATH` is set, else
+/// memory (`STORE` and `DATABASE_PATH` are ignored there). Otherwise `STORE` unset, empty or
+/// `sqlite` is SQLite at `DATABASE_PATH` (or the default file), `firestore` is Firestore,
+/// anything else is an error. Values are compared as given: no trimming, no case folding.
 pub fn store_kind(config: &Config) -> AppResult<StoreKind> {
-    let database_path = config.var(DATABASE_PATH_VAR).filter(|path| !path.is_empty());
     if is_dev_backend(config) {
-        return Ok(match database_path {
+        return Ok(match config.var(DEV_DATABASE_PATH_VAR).filter(|path| !path.is_empty()) {
             Some(path) => StoreKind::Sqlite(PathBuf::from(path)),
             None => StoreKind::Memory,
         });
     }
+    let database_path = config.var(DATABASE_PATH_VAR).filter(|path| !path.is_empty());
     match config.var(STORE_VAR) {
         None | Some("") | Some("sqlite") => {
             Ok(StoreKind::Sqlite(PathBuf::from(database_path.unwrap_or(DEFAULT_DATABASE_PATH))))
@@ -129,7 +135,42 @@ pub fn new_users_limiter(config: &Config) -> Arc<AttemptLimiter> {
 
 /// The state for this environment: the fake backend when `DEV_FAKE_BACKEND=1`, else the real one.
 pub async fn state_from_env(config: Config) -> AppResult<AppState> {
-    if is_dev_backend(&config) { development_state(config).await } else { production_state(config) }
+    if is_dev_backend(&config) {
+        return development_state(config).await;
+    }
+    let local = matches!(store_kind(&config)?, StoreKind::Sqlite(_));
+    let state = production_state(config)?;
+    if local {
+        refuse_dev_database(state.store.as_ref()).await?;
+    }
+    Ok(state)
+}
+
+/// The real server does not run on a database of the fake backend: its users and tokens are
+/// made up, and whoever knows a user id there can sign in as that user with `valid:<uid>`.
+pub async fn refuse_dev_database(store: &dyn Store) -> AppResult<()> {
+    if store.get(DEV_MARKER_PATH).await?.is_some() {
+        return Err(AppError::Config(format!(
+            "{DATABASE_PATH_VAR}: this database was created by the fake backend ({DEV_BACKEND_VAR}); use another file"
+        )));
+    }
+    Ok(())
+}
+
+/// The fake backend runs only on a database of its own: an empty one, which it marks, or one
+/// it marked before. A database with documents and no mark may be the real one.
+/// Returns whether the database was empty (and is now marked).
+async fn claim_dev_database(store: &dyn Store) -> AppResult<bool> {
+    if holds_no_documents(store).await? {
+        store.set(DEV_MARKER_PATH, json!({ "fake": true })).await?;
+        return Ok(true);
+    }
+    if store.get(DEV_MARKER_PATH).await?.is_none() {
+        return Err(AppError::Config(format!(
+            "{DEV_DATABASE_PATH_VAR}: this database holds documents and was not created by the fake backend"
+        )));
+    }
+    Ok(false)
 }
 
 /// The store from `STORE` / `DATABASE_PATH` (SQLite by default, Firestore with `STORE=firestore`),
@@ -224,7 +265,7 @@ async fn holds_no_documents(store: &dyn Store) -> AppResult<bool> {
 
 /// The fake backend's store (optionally seeded from `DEV_SEED_FILE`), tokens `valid:<uid>`,
 /// push messages and outgoing HTTP swallowed. Refused in production. The store is SQLite
-/// (`DATABASE_PATH` set) or memory; the seed is loaded into SQLite only when it holds no document.
+/// (`DEV_DATABASE_PATH` set) or memory; the seed is loaded into SQLite only when it held no document.
 pub async fn development_state(config: Config) -> AppResult<AppState> {
     if is_production(&config) {
         return Err(AppError::Config(format!("{DEV_BACKEND_VAR} is not allowed in production")));
@@ -233,8 +274,8 @@ pub async fn development_state(config: Config) -> AppResult<AppState> {
     let store: Arc<dyn Store> = match store_kind(&config)? {
         StoreKind::Sqlite(path) => {
             let store = open_sqlite(&path)?;
-            let seed_needed = seed.is_some() && holds_no_documents(store.as_ref()).await?;
-            if let (true, Some(seed)) = (seed_needed, seed) {
+            let fresh = claim_dev_database(store.as_ref()).await?;
+            if let (true, Some(seed)) = (fresh, seed) {
                 load_seed(store.as_ref(), seed).await?;
             }
             store
@@ -356,19 +397,73 @@ mod tests {
     }
 
     #[test]
-    fn store_kind_with_the_fake_backend_ignores_store() {
+    fn store_kind_with_the_fake_backend_ignores_store_and_the_real_database_path() {
         let fake = [(DEV_BACKEND_VAR, "1")];
         assert_eq!(store_kind(&config(&fake)).unwrap(), StoreKind::Memory);
-        assert_eq!(store_kind(&config(&[fake[0], (DATABASE_PATH_VAR, "")])).unwrap(), StoreKind::Memory);
+        assert_eq!(store_kind(&config(&[fake[0], (DEV_DATABASE_PATH_VAR, "")])).unwrap(), StoreKind::Memory);
         assert_eq!(
-            store_kind(&config(&[fake[0], (DATABASE_PATH_VAR, "/tmp/dev.db")])).unwrap(),
+            store_kind(&config(&[fake[0], (DEV_DATABASE_PATH_VAR, "/tmp/dev.db")])).unwrap(),
+            StoreKind::Sqlite("/tmp/dev.db".into())
+        );
+        // the file of the real server is never the fake backend's
+        assert_eq!(store_kind(&config(&[fake[0], (DATABASE_PATH_VAR, "/var/lib/real.db")])).unwrap(), StoreKind::Memory);
+        assert_eq!(
+            store_kind(&config(&[fake[0], (DATABASE_PATH_VAR, "/var/lib/real.db"), (DEV_DATABASE_PATH_VAR, "/tmp/dev.db")]))
+                .unwrap(),
             StoreKind::Sqlite("/tmp/dev.db".into())
         );
         assert_eq!(store_kind(&config(&[fake[0], (STORE_VAR, "firestore")])).unwrap(), StoreKind::Memory);
         assert_eq!(store_kind(&config(&[fake[0], (STORE_VAR, "garbage")])).unwrap(), StoreKind::Memory);
-        assert_eq!(
-            store_kind(&config(&[fake[0], (STORE_VAR, "firestore"), (DATABASE_PATH_VAR, "/tmp/dev.db")])).unwrap(),
-            StoreKind::Sqlite("/tmp/dev.db".into())
-        );
+        // and the real server never reads the fake backend's variable
+        assert_eq!(store_kind(&config(&[(DEV_DATABASE_PATH_VAR, "/tmp/dev.db")])).unwrap(), sqlite_default());
+    }
+
+    #[tokio::test]
+    async fn fake_backend_marks_and_seeds_a_new_database_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("sub").join("dev.db");
+        let seed = dir.path().join("seed.json");
+        std::fs::write(&seed, r#"{"users/u1":{"n":1}}"#).unwrap();
+        let env = [(DEV_BACKEND_VAR, "1"), (DEV_DATABASE_PATH_VAR, db.to_str().unwrap()), (DEV_SEED_VAR, seed.to_str().unwrap())];
+
+        let state = development_state(config(&env)).await.unwrap();
+        assert_eq!(state.store.get("users/u1").await.unwrap(), Some(json!({ "n": 1 })));
+        assert_eq!(state.store.get(DEV_MARKER_PATH).await.unwrap(), Some(json!({ "fake": true })));
+        state.store.set("users/u1", json!({ "n": 2 })).await.unwrap();
+        drop(state);
+
+        // a second start keeps the data: the seed is not loaded over it
+        let state = development_state(config(&env)).await.unwrap();
+        assert_eq!(state.store.get("users/u1").await.unwrap(), Some(json!({ "n": 2 })));
+    }
+
+    #[tokio::test]
+    async fn fake_backend_refuses_a_database_it_did_not_create() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("real.db");
+        let real = open_sqlite(&db).unwrap();
+        real.set("users/anon-1", json!({ "tokens": ["t"] })).await.unwrap();
+        drop(real);
+
+        let env = [(DEV_BACKEND_VAR, "1"), (DEV_DATABASE_PATH_VAR, db.to_str().unwrap())];
+        let error = match development_state(config(&env)).await {
+            Err(error) => error.to_string(),
+            Ok(_) => panic!("the fake backend opened a database with real documents"),
+        };
+        assert!(error.contains(DEV_DATABASE_PATH_VAR) && error.contains("not created by the fake backend"), "{error}");
+        // nothing was written to it
+        let real = open_sqlite(&db).unwrap();
+        assert_eq!(real.get(DEV_MARKER_PATH).await.unwrap(), None);
+        assert_eq!(real.get("users/anon-1").await.unwrap(), Some(json!({ "tokens": ["t"] })));
+    }
+
+    #[tokio::test]
+    async fn real_server_refuses_a_database_of_the_fake_backend() {
+        let store = MemoryStore::new();
+        store.set("users/anon-1", json!({})).await.unwrap();
+        assert!(refuse_dev_database(&store).await.is_ok());
+        store.set(DEV_MARKER_PATH, json!({ "fake": true })).await.unwrap();
+        let error = refuse_dev_database(&store).await.unwrap_err().to_string();
+        assert!(error.contains(DATABASE_PATH_VAR) && error.contains("fake backend"), "{error}");
     }
 }
