@@ -1574,11 +1574,23 @@ server, ale data drží v jednom souboru SQLite na serveru místo Firestore.
 Firebase zůstává jen pro přihlášení (vlastní tokeny) a doručování upozornění
 (FCM). Smlouva o datech a převod jsou v `server-rs/STORAGE.md`.
 
-**Stav 18. 12. 2026: připraveno, nepřepnuto.** Na Hestii běží Node server.
-Skripty jsou vyzkoušené na kopii rozložení hostingu s náhradami za pm2,
-Firebase a Bakaláře (`test/hestia-rust.test.js`, i na Ubuntu 24.04 v CI).
-Proti skutečnému Firebase, FCM a Bakalářům Rust server ještě neběžel, to
-ověří až zkouška nanečisto (krok 3).
+**Stav 18. 12. 2026: kroky 1–3 hotové, nepřepnuto.** Na Hestii běží Node
+server ve verzi `9a6cc6a`, sestavení téhož commitu je nainstalované vedle
+něj. Zkouška nanečisto prošla (11:31, 21 s, kód 0):
+
+| Co | Výsledek |
+|---|---|
+| export a import | 2 970 dokumentů (64 uživatelů, 441 rozvrhů, 2 273 záznamů běhů) |
+| porovnání s Firestore čteným Rustem | všech 2 970 shodných |
+| sběr z Bakalářů Rustem | `ok` za 13,4 s, 220 požadavků, 0 chyb |
+| rozvrhy proti těm, které uložil Node | všech 441 shodných, liší se jen čas v `definitions/current` |
+| přihlášení nového návštěvníka (port 3902) | Google přijal token serveru, server přijal token Googlu |
+| upozornění přes FCM (`validate_only`) | přijato 11 z 11 uložených zařízení |
+
+Větev `vercel-proxy` je na GitHubu a Vercel z ní postavil náhled, průchod
+samotný ale ověřený není (krok 4). Skripty jsou navíc vyzkoušené na kopii
+rozložení hostingu s náhradami za pm2, Firebase a Bakaláře
+(`test/hestia-rust.test.js`, i na Ubuntu 24.04 v CI).
 
 Proč: Node server zabírá na Hestii 181 MB ve dvou procesech (`npm start`
 68 MB, `node index.js` 113 MB; změřeno 18. 12.). Rust server se školními daty
@@ -1657,10 +1669,12 @@ patří k sobě, dělej je hned po sobě mimo výuku.
    **Udělej to před přepnutím.** Na Rustu to nezávisí, funguje to už s Node
    serverem na Hestii, a co by uživatelé staré adresy zapsali přes Vercel
    mezi exportem a zavedením průchodu, v SQLite by chybělo.
-   - Pushnutí větve vytvoří na Vercelu jen náhled. Na jeho adrese ověř:
-     `curl -s <náhled>/api/status` vrací stav z Hestie, stránka se načte a
-     přihlásí, Cloudflare požadavky z Vercelu nezastavil (žádné 403
-     s `cf-mitigated`).
+   - Pushnutí větve vytvoří na Vercelu jen náhled. Náhledy chrání přihlášení
+     do Vercelu, `curl` dostane jen přesměrování na přihlášení. Otevři proto
+     `https://bakalari-git-vercel-proxy-hatcyks-projects.vercel.app/api/status`
+     v prohlížeči, kde jsi do Vercelu přihlášený: má ukázat stav z Hestie
+     (JSON s `isHealthy`), ne chybu Vercelu ani stránku Cloudflare. Pak
+     otevři tutéž adresu bez `/api/status`: aplikace se načte a ukáže rozvrh.
    - Teprve potom Vercel → Settings → Git → **Production Branch** =
      `vercel-proxy` a Redeploy. Návrat: Production Branch zpět na `main`.
    - Hestia vidí u těchto požadavků adresu uzlu Vercelu, ne návštěvníka.
