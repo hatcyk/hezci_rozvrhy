@@ -152,6 +152,61 @@ fn opening_one_new_file_from_many_threads_at_once_works() {
     }
 }
 
+/// Set in the child processes of the test below: `<database>|<start, ms since the epoch>|<n>`.
+const CHILD: &str = "SQLITE_STORE_TEST_CHILD";
+
+fn epoch_ms() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()
+}
+
+/// Does nothing in a normal run. In a child process of
+/// `opening_one_new_file_from_several_processes_at_once_works` it waits for the common start,
+/// opens the database and writes one document; a failure fails the child.
+#[tokio::test]
+async fn child_process_opens_the_database() {
+    let Ok(spec) = std::env::var(CHILD) else { return };
+    let mut parts = spec.split('|');
+    let (path, start, n) = (parts.next().unwrap(), parts.next().unwrap().parse::<u128>().unwrap(), parts.next().unwrap());
+    while epoch_ms() < start {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let s = SqliteStore::open(std::path::Path::new(path)).unwrap_or_else(|e| panic!("open in process {n}: {e:?}"));
+    s.set(&format!("c/p{n}"), json!({ "n": n })).await.unwrap_or_else(|e| panic!("set in process {n}: {e:?}"));
+}
+
+/// The server and the job binaries may start at the same moment on one new file.
+#[test]
+fn opening_one_new_file_from_several_processes_at_once_works() {
+    let exe = std::env::current_exe().unwrap();
+    for round in 0..3 {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db.sqlite");
+        let start = epoch_ms() + 700;
+        let children: Vec<_> = (0..8)
+            .map(|n| {
+                std::process::Command::new(&exe)
+                    .args(["--exact", "concurrency::child_process_opens_the_database", "--test-threads", "1"])
+                    .env(CHILD, format!("{}|{start}|{n}", path.display()))
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .unwrap()
+            })
+            .collect();
+        for child in children {
+            let out = child.wait_with_output().unwrap();
+            let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success() && text.contains("1 passed"), "round {round}: a child failed:\n{text}");
+        }
+        assert!(epoch_ms() > start, "round {round}: the children started late");
+        let s = SqliteStore::open(&path).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        assert_eq!(rt.block_on(s.count("c", Query::new())).unwrap(), 8, "round {round}");
+        let versions: std::collections::BTreeSet<String> = rt.block_on(s.list("c", Query::new())).unwrap().into_iter().map(|d| d.version).collect();
+        assert_eq!(versions.len(), 8, "round {round}: versions are unique across processes");
+    }
+}
+
 // ------------------------------------------------------------------ atomic commits seen by readers
 
 /// Writer commits `a = v`, `b = 100 - v` in one commit. Returns (list reads, list torn, get_many reads, get_many torn).

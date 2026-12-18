@@ -490,6 +490,136 @@ async fn database_with_a_missing_meta_version_row_continues_above_existing_versi
     assert!(version(&new) > version(&old), "a new commit got version {} but an existing document has {}", new.version, old.version);
 }
 
+/// A database left by a future build in rollback-journal mode: its bytes, and the absence of
+/// `-wal`, show that a refused `open` wrote nothing, not even the journal mode.
+fn future_database(path: &Path, meta: &str) {
+    let raw = Connection::open(path).unwrap();
+    raw.execute_batch(&format!(
+        "PRAGMA journal_mode = DELETE;
+         CREATE TABLE docs (path TEXT PRIMARY KEY, collection TEXT NOT NULL, data TEXT NOT NULL, version INTEGER NOT NULL) WITHOUT ROWID;
+         INSERT INTO docs VALUES ('users/a', 'users', '{{}}', 1);
+         {meta}"
+    ))
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_newer_schema_is_refused_at_once_and_nothing_is_written() {
+    for (label, meta) in [
+        ("schema 2", "CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID; INSERT INTO meta VALUES ('schema', 2), ('version', 1);"),
+        ("other meta layout", "CREATE TABLE meta (name TEXT, info TEXT); INSERT INTO meta VALUES ('schema', 'v3');"),
+        ("schema not a number", "CREATE TABLE meta (key TEXT PRIMARY KEY, value) WITHOUT ROWID; INSERT INTO meta VALUES ('schema', '2.0');"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = db(&dir);
+        future_database(&path, meta);
+        let before = std::fs::read(&path).unwrap();
+        let t = std::time::Instant::now();
+        let r = SqliteStore::open(&path).map(|_| ());
+        assert!(is_store_err(&r), "{label}: {}", kind(&r));
+        assert!(t.elapsed() < std::time::Duration::from_secs(1), "{label}: a refusal is not retried ({:?})", t.elapsed());
+        if label == "schema 2" {
+            let Err(AppError::Store(m)) = &r else { unreachable!() };
+            assert!(m.contains("schema 2"), "{m}");
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), before, "{label}: the file was changed");
+        assert!(!dir.path().join("db.sqlite-wal").exists(), "{label}: switched to WAL");
+    }
+}
+
+#[tokio::test]
+async fn an_older_or_missing_schema_number_opens() {
+    for (label, change) in [("schema 0", "UPDATE meta SET value = 0 WHERE key = 'schema'"), ("no schema row", "DELETE FROM meta WHERE key = 'schema'")] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = db(&dir);
+        {
+            let s = SqliteStore::open(&path).unwrap();
+            s.set("users/a", json!({ "n": 1 })).await.unwrap();
+        }
+        Connection::open(&path).unwrap().execute(change, []).unwrap();
+        let s = SqliteStore::open(&path).unwrap_or_else(|e| panic!("{label}: {e:?}"));
+        assert_eq!(s.get("users/a").await.unwrap().unwrap(), json!({ "n": 1 }), "{label}");
+        s.set("users/b", json!({})).await.unwrap();
+        let schema: i64 = Connection::open(&path).unwrap().query_row("SELECT value FROM meta WHERE key = 'schema'", [], |r| r.get(0)).unwrap();
+        assert_eq!(schema, if label == "schema 0" { 0 } else { 1 }, "{label}: an existing number is kept, a missing one written");
+    }
+}
+
+#[tokio::test]
+async fn the_counter_is_repaired_at_open_and_never_lowered() {
+    // (counter as left by an operator, version of the next commit)
+    for (label, counter, next) in [
+        ("lower than a document", "2", 6),
+        ("not a number", "'abc'", 6),
+        ("higher (deleted documents)", "50", 51),
+        ("as it should be", "5", 6),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = db(&dir);
+        {
+            let s = SqliteStore::open(&path).unwrap();
+            for i in 0..5 {
+                s.set(&format!("c/{i}"), json!({})).await.unwrap();
+            }
+        }
+        Connection::open(&path).unwrap().execute(&format!("UPDATE meta SET value = {counter} WHERE key = 'version'"), []).unwrap();
+        let s = SqliteStore::open(&path).unwrap();
+        s.set("c/new", json!({})).await.unwrap();
+        assert_eq!(version(&s.get_doc("c/new").await.unwrap().unwrap()), next, "{label}");
+    }
+    // a row with a version that is not a number is left out of the repair
+    let dir = tempfile::tempdir().unwrap();
+    let path = db(&dir);
+    drop(SqliteStore::open(&path).unwrap());
+    Connection::open(&path).unwrap().execute_batch("INSERT INTO docs VALUES ('c/x', 'c', '{}', 'zzz'); INSERT INTO docs VALUES ('c/y', 'c', '{}', 7); DELETE FROM meta WHERE key = 'version';").unwrap();
+    let s = SqliteStore::open(&path).unwrap();
+    s.set("c/new", json!({})).await.unwrap();
+    assert_eq!(version(&s.get_doc("c/new").await.unwrap().unwrap()), 8);
+}
+
+#[tokio::test]
+async fn opening_a_healthy_database_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = db(&dir);
+    {
+        let s = SqliteStore::open(&path).unwrap();
+        s.set("c/a", json!({})).await.unwrap();
+    }
+    // the last connection checkpointed and removed the WAL
+    assert!(!dir.path().join("db.sqlite-wal").exists());
+    let before = std::fs::read(&path).unwrap();
+    let s = SqliteStore::open(&path).unwrap();
+    s.get_doc("c/a").await.unwrap();
+    let wal = std::fs::metadata(dir.path().join("db.sqlite-wal")).map(|m| m.len()).unwrap_or(0);
+    assert_eq!(wal, 0, "open wrote to the WAL");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_symlink_is_followed_and_a_missing_target_is_created_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("disk")).unwrap();
+    let target = dir.path().join("disk/real.sqlite");
+    let link = dir.path().join("db.sqlite");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let via_link = SqliteStore::open(&link).unwrap();
+    via_link.set("users/a", json!({ "token": "t" })).await.unwrap();
+    assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link stays a link");
+    assert_eq!(std::fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o600);
+    // SQLite resolves the link: -wal and -shm sit next to the real file, where every
+    // connection (through the link or not) looks for them
+    assert!(dir.path().join("disk/real.sqlite-wal").exists());
+    assert!(!dir.path().join("db.sqlite-wal").exists());
+    let direct = SqliteStore::open(&target).unwrap();
+    assert_eq!(direct.get("users/a").await.unwrap().unwrap(), json!({ "token": "t" }));
+    direct.set("users/b", json!({})).await.unwrap();
+    via_link.set("users/c", json!({})).await.unwrap();
+    let versions: Vec<i64> = via_link.list("users", Query::new()).await.unwrap().iter().map(version).collect();
+    assert_eq!(versions, vec![1, 2, 3]);
+}
+
 #[tokio::test]
 async fn the_error_is_a_store_error_with_a_message() {
     let dir = tempfile::tempdir().unwrap();
