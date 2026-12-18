@@ -721,6 +721,120 @@ async fn get_many_keeps_order_and_gaps() {
     assert_eq!(got[2].as_ref().unwrap().data["x"], 1);
 }
 
+// ------------------------------------------------------------------ depth limit
+
+/// `levels` maps nested in each other, the innermost holding `leaf`: `{"k": {"k": leaf}}` for 2.
+fn maps(levels: usize, leaf: Value) -> Value {
+    (0..levels).fold(leaf, |v, _| json!({ "k": v }))
+}
+
+/// `levels` arrays nested in each other around `leaf`.
+fn arrays(levels: usize, leaf: Value) -> Value {
+    (0..levels).fold(leaf, |v, _| json!([v]))
+}
+
+fn is_too_deep<T: std::fmt::Debug>(r: &Result<T, AppError>) -> bool {
+    matches!(r, Err(AppError::BadRequest(m)) if m.contains(&MAX_DEPTH.to_string()))
+}
+
+#[tokio::test]
+async fn a_document_nested_up_to_the_limit_is_stored_and_one_level_more_is_refused() {
+    let s = fresh();
+    // (name, a document nesting exactly `MAX_DEPTH` deep below its own map, one nesting a level more)
+    let cases = [
+        ("maps", maps(MAX_DEPTH + 1, json!(1)), maps(MAX_DEPTH + 2, json!(1))),
+        ("arrays", json!({ "d": arrays(MAX_DEPTH, json!("x")) }), json!({ "d": arrays(MAX_DEPTH + 1, json!("x")) })),
+        ("mixed", json!({ "d": maps(50, arrays(MAX_DEPTH - 50, json!(null))) }), json!({ "d": maps(50, arrays(MAX_DEPTH - 49, json!(null))) })),
+        ("empty innermost", json!({ "d": maps(MAX_DEPTH - 1, json!({})) }), json!({ "d": maps(MAX_DEPTH - 1, json!({ "e": [] })) })),
+    ];
+    for (name, fits, deeper) in cases {
+        let path = format!("deep/{name}");
+        s.set(&path, fits.clone()).await.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(s.get(&path).await.unwrap().unwrap(), fits, "{name}");
+        let r = s.set(&format!("{path} 2"), deeper).await;
+        assert!(is_too_deep(&r), "{name}: {r:?}");
+        assert!(s.get(&format!("{path} 2")).await.unwrap().is_none(), "{name}");
+    }
+    assert_eq!(s.list("deep", Query::new()).await.unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn a_refused_deep_write_leaves_the_whole_commit_unwritten_and_names_only_the_path() {
+    let s = fresh();
+    // `{"d": maps(MAX_DEPTH + 1, ..)}` nests one level more than allowed
+    s.set("c/keep", json!({ "v": 1 })).await.unwrap();
+    let before = s.get_doc("c/keep").await.unwrap().unwrap();
+    let r = s
+        .commit(
+            vec![
+                Write::Set { path: "c/new".into(), data: json!({ "v": 1 }), merge: false },
+                Write::Update { path: "c/keep".into(), fields: json!({ "v": 2 }) },
+                Write::Set { path: "c/deep".into(), data: json!({ "token": "secret-push-token", "d": maps(MAX_DEPTH + 1, json!(1)) }), merge: false },
+            ],
+            vec![],
+        )
+        .await;
+    assert!(is_too_deep(&r), "{r:?}");
+    let Err(AppError::BadRequest(message)) = r else { unreachable!() };
+    assert!(message.contains("c/deep") && !message.contains("secret") && !message.contains("token"), "{message}");
+    assert!(s.get("c/new").await.unwrap().is_none());
+    assert_eq!(s.get_doc("c/keep").await.unwrap().unwrap(), before);
+    // the same write deleted later in the commit is still refused: every write is checked
+    let r = s
+        .commit(
+            vec![
+                Write::Set { path: "c/deep".into(), data: json!({ "d": maps(MAX_DEPTH + 1, json!(1)) }), merge: false },
+                Write::Delete { path: "c/deep".into() },
+            ],
+            vec![],
+        )
+        .await;
+    assert!(is_too_deep(&r), "{r:?}");
+    let r = s.create("c/deep", json!({ "d": maps(MAX_DEPTH + 1, json!(1)) })).await;
+    assert!(is_too_deep(&r), "{r:?}");
+    let r = s.add("c", json!({ "d": arrays(MAX_DEPTH + 1, json!(1)) })).await;
+    assert!(is_too_deep(&r), "{r:?}");
+    assert_eq!(s.count("c", Query::new()).await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn the_depth_limit_holds_for_the_result_of_update_merge_and_sentinels() {
+    let s = fresh();
+    // `MAX_DEPTH - 1` maps below the document's map; `last` is the field inside the innermost
+    // one: a map or an array there is the last level that fits
+    let base = maps(MAX_DEPTH, json!(1));
+    let last = vec!["k"; MAX_DEPTH].join(".");
+    s.set("c/a", base.clone()).await.unwrap();
+    // update: a dotted path adds its levels to those of the value
+    s.update("c/a", json!({ last.clone(): [] })).await.unwrap();
+    assert!(is_too_deep(&s.update("c/a", json!({ last.clone(): [[]] })).await));
+    s.update("c/a", json!({ format!("{last}.x"): 1 })).await.unwrap();
+    assert!(is_too_deep(&s.update("c/a", json!({ format!("{last}.x.y"): 1 })).await));
+    assert_eq!(s.get("c/a").await.unwrap().unwrap(), maps(MAX_DEPTH, json!({ "x": 1 })));
+    s.set("c/b", json!({})).await.unwrap();
+    s.update("c/b", json!({ vec!["p"; MAX_DEPTH + 1].join("."): 1 })).await.unwrap();
+    assert!(is_too_deep(&s.update("c/b", json!({ vec!["q"; MAX_DEPTH + 2].join("."): 1 })).await));
+    // merge into the stored maps
+    s.set("c/m", base.clone()).await.unwrap();
+    s.set_merge("c/m", maps(MAX_DEPTH, json!({ "x": 1 }))).await.unwrap();
+    let r = s.set_merge("c/m", maps(MAX_DEPTH, json!({ "x": { "y": 1 } }))).await;
+    assert!(is_too_deep(&r), "{r:?}");
+    assert_eq!(s.get("c/m").await.unwrap().unwrap(), maps(MAX_DEPTH, json!({ "x": 1 })));
+    // sentinels are resolved first: what counts is the value they leave
+    s.set("c/s", base.clone()).await.unwrap();
+    s.update("c/s", json!({ last.clone(): array_union(vec![json!(1)]) })).await.unwrap();
+    assert!(is_too_deep(&s.update("c/s", json!({ last.clone(): array_union(vec![json!([1])]) })).await));
+    s.update("c/s", json!({ last.clone(): server_timestamp() })).await.unwrap();
+    assert!(is_too_deep(&s.update("c/s", json!({ format!("{last}.t"): server_timestamp() })).await));
+    // (the innermost of the `MAX_DEPTH` maps holds the sentinel)
+    assert!(is_too_deep(&s.set("c/t", maps(MAX_DEPTH + 1, server_timestamp())).await));
+    s.set("c/t", maps(MAX_DEPTH + 1, increment(1))).await.unwrap();
+    assert_eq!(s.get("c/t").await.unwrap().unwrap(), maps(MAX_DEPTH + 1, json!(1)));
+    // a stored timestamp counts as the map it is
+    assert!(is_too_deep(&s.set("c/u", maps(MAX_DEPTH + 1, json!({ "$timestamp": "2026-01-01T00:00:00Z" }))).await));
+    s.set("c/u", maps(MAX_DEPTH, json!({ "$timestamp": "2026-01-01T00:00:00Z" }))).await.unwrap();
+}
+
 // ------------------------------------------------------------------ collections
 
 #[tokio::test]

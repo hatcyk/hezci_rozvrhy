@@ -199,15 +199,16 @@ async fn nesting_of_100_levels_roundtrips() {
 }
 
 /// serde_json refuses to parse deeper than 128 levels, so a document the store accepted can come
-/// back as an error. `MemoryStore` holds any depth. Either the write must be refused, or the
-/// document must read back.
+/// back as an error. Either the write must be refused, or the document must read back.
+/// `MemoryStore` refuses it as well (STORAGE.md: both stores apply `MAX_DEPTH` in `stage_writes`).
 #[tokio::test]
 async fn nesting_of_200_levels_is_refused_or_reads_back() {
     for (label, fx) in stores() {
         let data = nested(200);
         let mem = MemoryStore::new();
-        mem.set("deep/a", data.clone()).await.unwrap();
-        assert_eq!(mem.get("deep/a").await.unwrap().unwrap(), data);
+        let refused = mem.set("deep/a", data.clone()).await;
+        assert!(matches!(refused, Err(lepsi_rozvrh_server::error::AppError::BadRequest(_))), "{refused:?}");
+        assert_eq!(mem.get("deep/a").await.unwrap(), None);
         match fx.set("deep/a", data.clone()).await {
             Err(e) => eprintln!("INFO {label}: a 200 level document is refused on write: {e:?}"),
             Ok(()) => {

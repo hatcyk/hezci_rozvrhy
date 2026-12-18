@@ -54,7 +54,18 @@ fn sentinel(r: &mut Rng) -> Value {
     }
 }
 
+/// A chain of maps and arrays `MAX_DEPTH - 3` to `MAX_DEPTH + 1` deep around a scalar or a
+/// sentinel: written as a field, or below a dotted path, it lands on either side of the depth limit.
+fn deep(r: &mut Rng) -> Value {
+    let levels = MAX_DEPTH - 3 + r.below(5);
+    let leaf = if r.chance(30) { sentinel(r) } else { simple(r) };
+    (0..levels).fold(leaf, |v, _| if r.chance(50) { json!([v]) } else { json!({ *r.pick(&["k", "j"]): v }) })
+}
+
 fn value(r: &mut Rng, depth: usize) -> Value {
+    if depth == 0 && r.chance(6) {
+        return deep(r);
+    }
     if r.chance(22) {
         return sentinel(r);
     }
@@ -180,8 +191,17 @@ fn check_versions(label: &str, before: &Snapshot, after: &Snapshot, written: &BT
     Ok(())
 }
 
-static STATS: [std::sync::atomic::AtomicUsize; 6] = [const { std::sync::atomic::AtomicUsize::new(0) }; 6];
-const STAT_NAMES: [&str; 6] = ["ok true", "ok false", "Conflict", "NotFound", "non-empty list", "ordered/limited non-empty list"];
+static STATS: [std::sync::atomic::AtomicUsize; 8] = [const { std::sync::atomic::AtomicUsize::new(0) }; 8];
+const STAT_NAMES: [&str; 8] = [
+    "ok true",
+    "ok false",
+    "Conflict",
+    "NotFound",
+    "non-empty list",
+    "ordered/limited non-empty list",
+    "BadRequest (too deep)",
+    "commit leaving a document near the depth limit",
+];
 
 fn stat(i: usize) {
     STATS[i].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -250,12 +270,16 @@ async fn run_seed(seed: u64, ops: usize, on_file: bool) -> Result<(), String> {
                         "ok false" => stat(1),
                         "Conflict" => stat(2),
                         "NotFound" => stat(3),
+                        "BadRequest" => stat(6),
                         _ => {}
                     }
                     if ka != kb {
                         return Err(format!("outcome: memory {ka}, sqlite {kb}"));
                     }
                     let (ma, sa) = (snapshot(&mem).await, snapshot(&sql).await);
+                    if ka == "ok true" && written.iter().any(|p| ma.get(p).is_some_and(|(d, _)| nests_deeper_than(d, MAX_DEPTH - 3))) {
+                        stat(7);
+                    }
                     check_versions("memory", &mb, &ma, &written, &ka, !writes.is_empty())?;
                     check_versions("sqlite", &sb, &sa, &written, &kb, !writes.is_empty())?;
                 }

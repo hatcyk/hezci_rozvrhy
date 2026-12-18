@@ -623,11 +623,29 @@ impl<'q> QueryRun<'q> {
     }
 }
 
+/// How deep maps and arrays may nest in a stored document, the document's own map not counted:
+/// `{"a": {"b": [1]}}` nests 2 deep. Every store that writes through `stage_writes` refuses a
+/// deeper document, so the stores stay alike and `SqliteStore` can read back everything it
+/// stored (serde_json parses at most 127 nested maps and arrays). Firestore allows 20.
+pub const MAX_DEPTH: usize = 100;
+
+/// Whether maps and arrays nest more than `limit` deep in `value`, `value` itself counted when
+/// it is one (`[[1]]` nests 2 deep, `1` nests 0 deep). Descends at most `limit + 1` levels.
+pub fn nests_deeper_than(value: &Value, limit: usize) -> bool {
+    match value {
+        Value::Array(items) => limit == 0 || items.iter().any(|v| nests_deeper_than(v, limit - 1)),
+        Value::Object(map) => limit == 0 || map.values().any(|v| nests_deeper_than(v, limit - 1)),
+        _ => false,
+    }
+}
+
 /// The outcome of the writes of one commit, applied in order: path -> new data, or `None` for
 /// a deleted document. Like Firestore, each write sees the result of the earlier writes of
 /// the commit; `read` gives the stored data of a path no earlier write touched. An error
-/// (`Conflict` for a `Create` of an existing document, `NotFound` for an `Update` of a missing
-/// one, or an error of `read`) means nothing may be stored.
+/// means nothing may be stored: `Conflict` for a `Create` of an existing
+/// document, `NotFound` for an `Update` of a missing one, `BadRequest` for a write whose
+/// document would nest deeper than `MAX_DEPTH` (after its sentinels are resolved), or an
+/// error of `read`.
 pub(crate) fn stage_writes(
     writes: Vec<Write>,
     now: DateTime<Utc>,
@@ -656,6 +674,10 @@ pub(crate) fn stage_writes(
             }
             Write::Delete { .. } => None,
         };
+        if next.as_ref().is_some_and(|doc| nests_deeper_than(doc, MAX_DEPTH + 1)) {
+            // the path only: the data may hold anything (push tokens)
+            return Err(AppError::BadRequest(format!("document {path} nests deeper than {MAX_DEPTH} levels")));
+        }
         pending.insert(path, next);
     }
     Ok(pending)
@@ -909,6 +931,42 @@ mod tests {
         s.set("c/c", json!({})).await.unwrap();
         assert_eq!(ids(&s.list("c", Query::new().filter("x", Op::Ne, Value::Null)).await.unwrap()), vec!["b"]);
         assert_eq!(ids(&s.list("c", Query::new().filter("x", Op::Eq, Value::Null)).await.unwrap()), vec!["a"]);
+    }
+
+    #[test]
+    fn nesting_counts_maps_and_arrays_alike() {
+        assert!(!nests_deeper_than(&json!(1), 0));
+        assert!(nests_deeper_than(&json!({}), 0));
+        assert!(nests_deeper_than(&json!([]), 0));
+        assert!(!nests_deeper_than(&json!({ "a": [1] }), 2));
+        assert!(nests_deeper_than(&json!({ "a": [1] }), 1));
+        assert!(!nests_deeper_than(&json!([{ "a": [] }]), 3));
+        assert!(nests_deeper_than(&json!([{ "a": [] }]), 2));
+        // the deepest branch counts, wherever it is
+        assert!(nests_deeper_than(&json!({ "a": 1, "b": [[], [[{}]]] }), 4));
+        assert!(!nests_deeper_than(&json!({ "a": 1, "b": [[], [[{}]]] }), 5));
+    }
+
+    fn stage(writes: Vec<Write>, read: impl FnMut(&str) -> AppResult<Option<Value>>) -> AppResult<BTreeMap<String, Option<Value>>> {
+        stage_writes(writes, Utc::now(), read)
+    }
+
+    fn nested(levels: usize) -> Value {
+        (0..levels).fold(json!(1), |v, _| json!({ "k": v }))
+    }
+
+    #[test]
+    fn a_document_deeper_than_the_limit_is_a_bad_request_naming_the_path_only() {
+        let none = |_: &str| -> AppResult<Option<Value>> { Ok(None) };
+        let fits = Write::Set { path: "c/a".into(), data: nested(MAX_DEPTH + 1), merge: false };
+        assert!(stage(vec![fits], none).is_ok(), "the document's map and {MAX_DEPTH} nested maps");
+        let deep = Write::Set { path: "c/a".into(), data: json!({ "secret": "token-xyz", "d": nested(MAX_DEPTH + 1) }), merge: false };
+        match stage(vec![deep], none) {
+            Err(AppError::BadRequest(message)) => {
+                assert!(message.contains("c/a") && !message.contains("token-xyz") && !message.contains("secret"), "{message}")
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[tokio::test]

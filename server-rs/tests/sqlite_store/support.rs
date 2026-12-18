@@ -82,6 +82,7 @@ pub fn kind<T: std::fmt::Debug>(r: &AppResult<T>) -> String {
         Err(AppError::Conflict(_)) => "Conflict".into(),
         Err(AppError::NotFound(_)) => "NotFound".into(),
         Err(AppError::Store(_)) => "Store".into(),
+        Err(AppError::BadRequest(_)) => "BadRequest".into(),
         Err(e) => format!("other: {e}"),
     }
 }
