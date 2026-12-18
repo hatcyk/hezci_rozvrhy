@@ -223,23 +223,52 @@ between does not explain is a decoding difference.
 ## Read API
 
 Both servers, mounted at `/api/data`. Every route needs `Authorization: Bearer <Firebase ID token>`
-of any signed-in user (the Firestore rules allowed these reads to `signedIn()` and to nobody else).
-Without a valid token the answer is the 401 of the other authenticated routes
-(`{"error":"Missing Authorization: Bearer <Firebase ID token>"}` / `{"error":"Invalid or expired ID token"}`).
+of any signed-in user (the Firestore rules allowed these reads to `signedIn()` and to nobody else);
+whether that user has a user document does not matter. Without a valid token the answer is the 401 of
+the other authenticated routes (`{"error":"Missing Authorization: Bearer <Firebase ID token>"}` /
+`{"error":"Invalid or expired ID token"}`). The token is read from the first `Authorization` field as
+`^Bearer\s+(\S+)\s*$` (scheme in any case); a repeated field is ignored.
 
-Every 200 answer carries `Cache-Control: private, no-cache` and the weak `ETag` of `res.json`, so a
-repeated read costs a 304.
+Every 200 answer, and the 304 that replaces it, carries `Cache-Control: private, no-cache`; no other
+answer has a `Cache-Control`. Every JSON answer carries the weak `ETag` of `res.json`. A GET or HEAD
+whose `If-None-Match` names the ETag of a 200 (or is `*`) gets a 304 without a body, so a repeated
+read costs a 304 (Express' `fresh`: `If-None-Match` decides over `If-Modified-Since`, a request
+`Cache-Control: no-cache` asks for the 200); only a 200 becomes a 304. HEAD answers like GET without
+the body. `Range` is ignored and no answer is compressed. Security and CORS headers are those of the
+other API routes.
 
 | Route | 200 | Other answers |
 | --- | --- | --- |
 | `GET /api/data/definitions` | `{"classes":[…],"teachers":[…],"rooms":[…]}` from `definitions/current`; a field that is missing or not an array is `[]` | 404 `{"error":"Definitions not available"}` when the document does not exist |
-| `GET /api/data/timetables/{type}/{id}/{schedule}` | `{"data":[…]}`: the `data` field of `timetables/{type}_{id}_{schedule}`; missing or not an array is `[]` | 400 `{"error":"Invalid timetable"}`: `type` not `Class`/`Teacher`/`Room`, `schedule` not `Actual`/`Next`/`Permanent` (exact case), or an `id` that is empty, longer than 64 characters, or holds `/` or a control character (after percent-decoding). 404 `{"error":"Timetable not available"}` when the document does not exist |
-| `GET /api/data/aggregates/{id}` | the stored document of `aggregates/{id}` as a JSON object | 400 `{"error":"Invalid aggregate"}` unless `id` is `changes_Actual`, `changes_Next`, `freeRooms_Actual` or `freeRooms_Next`. 404 `{"error":"Aggregate not available"}` when the document does not exist |
+| `GET /api/data/timetables/{type}/{id}/{schedule}` | `{"data":[…]}`: the `data` field of `timetables/{type}_{id}_{schedule}`; missing or not an array is `[]` | 400 `{"error":"Invalid timetable"}`: `type` not `Class`/`Teacher`/`Room`, `schedule` not `Actual`/`Next`/`Permanent` (exact case), or an `id` longer than 64 characters (Unicode code points: an emoji is one, 64 pass, 65 do not), or one that holds `/` or a control character (C0 U+0000–U+001F, DEL U+007F, C1 U+0080–U+009F); all after percent-decoding. 404 `{"error":"Timetable not available"}` when the document does not exist |
+| `GET /api/data/aggregates/{id}` | the stored document of `aggregates/{id}` as a JSON object | 400 `{"error":"Invalid aggregate"}` unless `id` (after percent-decoding) is `changes_Actual`, `changes_Next`, `freeRooms_Actual` or `freeRooms_Next`. 404 `{"error":"Aggregate not available"}` when the document does not exist |
 | `GET /api/data/last-update` | `{"timestamp": …}`: the `timestamp` field of `metadata/lastPrefetch`, `null` when the document or the field is missing | never 404 |
+
+The checks, in this order (the first that applies answers):
+
+1. App-wide, as for every path: a CORS preflight (`OPTIONS`) is 204; a body the app-wide JSON
+   parser refuses is its 400 / 413 / 415 page.
+2. No route: an unknown path below `/api/data`, a path of another shape, or an empty segment where
+   a parameter stands (`/timetables/Class//Actual`, `/timetables//1A/Actual`, `/aggregates//`;
+   Express matches no empty `:param`). Express' 404 page `Cannot <METHOD> <path>`, with the headers of
+   any unknown path, whatever the token says. A trailing slash matches the route.
+3. A parameter of a route path that does not percent-decode to UTF-8 (`%ZZ`, `%E0%A4%A`, `%C0%AF`,
+   `%FF`): Express' 400 page (`Bad Request`), for any method, whatever the token says.
+4. Another method than GET or HEAD: Express' 404 page.
+5. The token: 401.
+6. The path parameters: 400 `Invalid timetable` / `Invalid aggregate`.
+7. The read: 200, the 404 of a missing document, or 500.
 
 - A stored timestamp (`{"$timestamp": …}` in the Rust stores, a Firestore `Timestamp` in Node) is
   written as an ISO 8601 string with milliseconds and `Z`, at any depth.
-- Other methods, unknown paths below `/api/data` and a trailing slash behave like in the other
-  routers (Express' 404 page; the trailing slash matches).
+- The stored document is answered as it is: every key stays, also one named like a member of a JS
+  prototype (`__proto__`, `constructor`, `toString`, …) at any depth, and only fields of the document
+  itself are read. Numbers keep the digits of the stored double (its shortest round-trip form).
 - A store error is a 500 with `{"error":"Failed to read data"}`; the cause goes to the log only.
-- No route takes a body, writes anything, or creates a user document.
+- No route takes a body: one sent along is parsed by the app-wide JSON parser (step 1) and otherwise
+  ignored, also a `userId` in it (the user routes check that against the token, these do not). No
+  route writes anything or creates a user document.
+- A request that is not valid HTTP (raw bytes outside ASCII, a raw space or control character in the
+  request target, a request head over 16 kB, more than 100 header fields, HTTP/1.1 without `Host`) is
+  answered by the HTTP parser of each server before this API; see PORTING.md, "Known differences
+  from the Node server".

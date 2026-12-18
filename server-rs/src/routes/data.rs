@@ -2,16 +2,18 @@
 //! aggregates, the time of the last prefetch), served from the store. Mounted at `/api/data`
 //! by the caller. The contract is in STORAGE.md ("Read API"); routes/data.js is the Node side.
 //!
-//! Every route needs the ID token of any signed-in user (no user id, no user document).
-//! The token is checked first, then the path parameters, then the read.
+//! Every route needs the ID token of any signed-in user (no user id, no user document); a
+//! request body is never looked at. The order of the checks: a path with an empty segment is no
+//! route (the 404 page), a parameter that does not decode is the 400 page, then the token (401),
+//! then the path parameters (400), then the read.
 use crate::auth_middleware::{authenticate, error_response};
 use crate::error::AppResult;
 use crate::routes::express::{decode_params, not_found};
 use crate::routes::validation::{MAX_ID_LENGTH, SCHEDULE_TYPES, TIMETABLE_TYPES};
 use crate::state::AppState;
-use crate::js_compat::js_length;
-use axum::extract::{Path, State};
+use axum::extract::{MatchedPath, OriginalUri, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::middleware::Next;
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Router, middleware};
@@ -39,6 +41,28 @@ pub fn router() -> Router<AppState> {
         .method_not_allowed_fallback(not_found)
         // a parameter that does not decode is Express' 400 page, before the token check
         .route_layer(middleware::from_fn(decode_params))
+        // outermost, so first: an empty segment where a parameter stands is no route at all
+        .route_layer(middleware::from_fn(empty_param_is_no_route))
+}
+
+/// Express matches no `:param` to an empty segment (`/timetables/Class//Actual`, `/aggregates//`), so
+/// such a path is not a route of this API: it gets exactly what any unknown path gets, the 404 page of
+/// the app's fallback (`express::not_found`, same method and path), before the parameters are decoded
+/// and whatever the token says. axum does match an empty segment, hence this check.
+async fn empty_param_is_no_route(request: Request, next: Next) -> Response {
+    let template = request.extensions().get::<MatchedPath>().map(|m| m.as_str().to_string());
+    let uri = request.extensions().get::<OriginalUri>().map_or_else(|| request.uri().clone(), |original| original.0.clone());
+    if let Some(template) = template
+        && has_empty_param(&template, uri.path())
+    {
+        return not_found(request.method().clone(), OriginalUri(uri)).await;
+    }
+    next.run(request).await
+}
+
+/// Whether a `{param}` segment of `template` is empty in `path`.
+fn has_empty_param(template: &str, path: &str) -> bool {
+    template.split('/').zip(path.split('/')).any(|(segment, raw)| segment.starts_with('{') && raw.is_empty())
 }
 
 async fn get_definitions(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -120,10 +144,11 @@ async fn read_last_update(state: &AppState) -> AppResult<Value> {
     Ok(timestamp)
 }
 
-/// A timetable id: non-empty, at most `MAX_ID_LENGTH` UTF-16 units, no `/`, no control character
-/// (checked after the percent-decoding).
+/// A timetable id: non-empty, at most `MAX_ID_LENGTH` characters (Unicode code points, as Node's
+/// `Array.from(id).length`: an emoji is one), no `/`, no control character (`char::is_control`: C0,
+/// DEL and C1, U+0000-U+001F and U+007F-U+009F), checked after the percent-decoding.
 fn valid_id(id: &str) -> bool {
-    !id.is_empty() && js_length(id) <= MAX_ID_LENGTH && !id.contains('/') && !id.chars().any(char::is_control)
+    !id.is_empty() && id.chars().count() <= MAX_ID_LENGTH && !id.contains('/') && !id.chars().any(char::is_control)
 }
 
 /// `doc[key]` when it is an array, `[]` otherwise (missing or another type).
@@ -353,6 +378,10 @@ mod tests {
             "/timetables/Class/a%00b/Actual".to_string(),
             "/timetables/Class/a%0Ab/Actual".to_string(),
             "/timetables/Class/a%7Fb/Actual".to_string(),
+            // C1 controls are control characters as well (U+0080, U+0085 NEL, U+009F)
+            "/timetables/Class/a%C2%80b/Actual".to_string(),
+            "/timetables/Class/%C2%85/Actual".to_string(),
+            "/timetables/Class/a%C2%9F/Actual".to_string(),
         ];
         for uri in cases {
             let (status, _, body) = call(&app, get(&uri)).await;
@@ -362,27 +391,67 @@ mod tests {
         // 64 characters is accepted (the document does not exist: 404, not 400)
         let (status, _, _) = call(&app, get(&format!("/timetables/Class/{long_64}/Actual"))).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+        // the C1 block ends at U+009F: U+00A0 is an ordinary character
+        let (status, _, _) = call(&app, get("/timetables/Class/a%C2%A0b/Actual")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
-    async fn timetable_id_length_counts_utf16_units() {
+    async fn timetable_id_length_counts_code_points() {
         let (_t, app) = app();
-        // 32 emoji are 64 UTF-16 units: accepted; 33 are 66 units: refused
-        let ok = "😀".repeat(32);
-        let (status, _, _) = call(&app, get(&format!("/timetables/Class/{ok}/Actual"))).await;
-        assert_eq!(status, StatusCode::NOT_FOUND);
-        let too_long = "😀".repeat(33);
-        let (status, _, body) = call(&app, get(&format!("/timetables/Class/{too_long}/Actual"))).await;
+        // an emoji is one character (two UTF-16 units): 64 emoji are accepted, 65 are refused
+        let pct = |text: &str| text.bytes().map(|b| format!("%{b:02X}")).collect::<String>();
+        for n in [33usize, 64] {
+            let (status, _, body) = call(&app, get(&format!("/timetables/Class/{}/Actual", pct(&"😀".repeat(n))))).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{n} emoji: {body}");
+        }
+        let (status, _, body) = call(&app, get(&format!("/timetables/Class/{}/Actual", pct(&"😀".repeat(65))))).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(body, r#"{"error":"Invalid timetable"}"#);
     }
 
+    #[test]
+    fn empty_params_are_found_in_their_segments_only() {
+        let template = "/timetables/{type}/{id}/{schedule}";
+        assert!(has_empty_param(template, "/timetables/Class//Actual"));
+        assert!(has_empty_param(template, "/timetables//1A/Actual"));
+        assert!(has_empty_param("/timetables/{type}/{id}/{schedule}/", "/timetables/Class//Actual/"));
+        assert!(has_empty_param("/aggregates/{id}/", "/aggregates//"));
+        assert!(!has_empty_param(template, "/timetables/Class/1A/Actual"));
+        assert!(!has_empty_param("/definitions/", "/definitions/"), "a segment that is no parameter");
+    }
+
     #[tokio::test]
-    async fn timetable_empty_id_is_400() {
+    async fn an_empty_segment_is_the_404_page_of_an_unknown_path_before_the_token() {
         let (_t, app) = app();
-        let (status, _, body) = call(&app, get("/timetables/Class//Actual")).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-        assert_eq!(body, r#"{"error":"Invalid timetable"}"#);
+        for uri in [
+            "/timetables/Class//Actual",
+            "/timetables/Class//Actual/",
+            "/timetables//1A/Actual",
+            "/timetables///Actual",
+            "/timetables/%ZZ//Actual",
+            "/timetables/Class//%ZZ",
+            "/timetables/Nope//Never",
+            "/aggregates//",
+        ] {
+            let page = not_found(Method::GET, OriginalUri(uri.parse().expect("uri"))).await;
+            let page_headers = page.headers().clone();
+            let page_body = page.into_body().collect().await.expect("body").to_bytes();
+            for token in [None, Some("forged"), Some(TOKEN)] {
+                let (status, mut headers, body) = call(&app, request(Method::GET, uri, token)).await;
+                assert_eq!(status, StatusCode::NOT_FOUND, "{uri} {token:?}: {body}");
+                // the router adds the length of the body
+                assert_eq!(headers.remove(header::CONTENT_LENGTH), Some(HeaderValue::from(page_body.len())), "{uri}");
+                assert_eq!(headers, page_headers, "{uri} {token:?}: the headers of the fallback's page");
+                assert_eq!(body.as_bytes(), page_body.as_ref(), "{uri} {token:?}: the body of the fallback's page");
+                // encodeurl: a % that starts no escape is written %25
+                assert!(body.contains(&format!("Cannot GET {}", crate::routes::express::encode_url(uri))), "{body}");
+            }
+        }
+        // other methods: the same page with their name
+        let (status, _, body) = call(&app, request(Method::POST, "/timetables/Class//Actual", Some(TOKEN))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(body.contains("Cannot POST /timetables/Class//Actual"), "{body}");
     }
 
     #[tokio::test]

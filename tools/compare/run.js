@@ -99,8 +99,9 @@ function send(port, spec, resolvedHeaders) {
         headers.connection = 'close';
         if (body && !spec.chunked) headers['content-length'] = String(body.length);
         if (body && spec.chunked) headers['transfer-encoding'] = 'chunked';
-        const lines = [`${spec.method} ${spec.path} HTTP/1.1`];
-        for (const [k, v] of Object.entries(headers)) if (v !== undefined) lines.push(`${k}: ${v}`);
+        const lines = [`${spec.method} ${spec.path} HTTP/${spec.httpVersion || '1.1'}`];
+        // an array is the same header field several times, in order; undefined leaves the field out (also Host)
+        for (const [k, v] of Object.entries(headers)) for (const one of Array.isArray(v) ? v : [v]) if (one !== undefined) lines.push(`${k}: ${one}`);
         let payload = Buffer.concat([Buffer.from(lines.join('\r\n') + '\r\n\r\n', 'latin1')]);
         if (body && spec.chunked) {
             const parts = [];
@@ -291,9 +292,18 @@ function normText(text, ct, st, ctx) {
     return t;
 }
 
+/** null when every answer of a parallel burst has the same status, ETag and body bytes, else the groups of answers. */
+function burstDifference(answers) {
+    const key = (a) => (a.error ? `ERROR ${a.error}` : `${a.status} ${a.headers.etag || '-'} ${a.body.length} bytes sha1 ${crypto.createHash('sha1').update(a.body).digest('hex').slice(0, 12)}`);
+    const groups = new Map();
+    for (const a of answers) groups.set(key(a), (groups.get(key(a)) || 0) + 1);
+    return groups.size === 1 ? null : [...groups.entries()].map(([k, n]) => `${n}x ${k}`).join('; ');
+}
+
 function compareResponses(spec, node, rust, ctxs, now) {
     const diffs = [];
     const add = (kind, detail) => diffs.push({ kind, ...detail });
+    if (spec.parallel && (node.burst || rust.burst)) add('parallel', { node: node.burst || `all ${spec.parallel} equal`, rust: rust.burst || `all ${spec.parallel} equal` });
     if (node.error || rust.error) {
         if (node.error && rust.error) return diffs;
         add('transport', { node: node.error ? `ERROR ${node.error}` : `HTTP ${node.status}`, rust: rust.error ? `ERROR ${rust.error}` : `HTTP ${rust.status}` });
@@ -435,11 +445,15 @@ async function main() {
                         if (value && spec.cond.map) value = spec.cond.map(value);   // e.g. several validators, a quoted list
                         if (value) headers[spec.cond.header] = value;
                     }
-                    res[side] = await send(port, spec, headers);
+                    if (spec.parallel) {
+                        // a burst of identical requests at once: every answer must be the same (status, ETag, body bytes)
+                        const burst = await Promise.all(Array.from({ length: spec.parallel }, () => send(port, spec, headers)));
+                        res[side] = { ...burst[0], burst: burstDifference(burst) };
+                    } else res[side] = await send(port, spec, headers);
                     if (!answers[side].has(spec.name)) answers[side].set(spec.name, res[side]);
                 }
                 const diffs = compareResponses({ ...spec, n }, res.node, res.rust, ctxs, Date.now());
-                const record = { id, scenario: scenario.name, seq: spec.seq || null, route: spec.route, name: spec.name, method: spec.method, path: spec.path,
+                const record = { id, scenario: scenario.name, seq: spec.seq || null, route: spec.route, name: spec.name, method: spec.method, path: spec.path, httpVersion: spec.httpVersion, parallel: spec.parallel,
                     requestHeaders: spec.headers || {}, requestBody: spec.json !== undefined ? spec.json : (spec.body === undefined ? undefined : truncate(Buffer.isBuffer(spec.body) ? `<${spec.body.length} bytes>` : String(spec.body), 200)),
                     node: summarize(res.node), rust: summarize(res.rust), diffs };
                 record.nodeStatus = res.node.status ?? 'ERR'; record.rustStatus = res.rust.status ?? 'ERR';
@@ -515,7 +529,7 @@ function writeReport({ all, perScenario, ms }) {
     const section = (title, list) => {
         out.push(`## ${title} (${list.length})`, '');
         for (const r of list) {
-            out.push(`### ${r.id} [${r.route}] ${r.name}`, '', `\`${r.method} ${r.path.length > 140 ? r.path.slice(0, 140) + '…' : r.path}\`${r.seq ? ` (sequence ${r.seq})` : ''}${r.known ? `  ->  known ${r.known.map(k => `${k.id} (${k.cls})`).join(', ')}` : ''}`, '');
+            out.push(`### ${r.id} [${r.route}] ${r.name}`, '', `\`${r.method} ${r.path.length > 140 ? r.path.slice(0, 140) + '…' : r.path}${r.httpVersion ? ` HTTP/${r.httpVersion}` : ''}\`${r.parallel ? ` (${r.parallel} at once)` : ''}${r.seq ? ` (sequence ${r.seq})` : ''}${r.known ? `  ->  known ${r.known.map(k => `${k.id} (${k.cls})`).join(', ')}` : ''}`, '');
             if (Object.keys(r.requestHeaders || {}).length) out.push(`Request headers: \`${JSON.stringify(r.requestHeaders).slice(0, 300)}\``, '');
             if (r.requestBody !== undefined) out.push(`Request body: \`${JSON.stringify(r.requestBody).slice(0, 300)}\``, '');
             out.push('| | Node | Rust |', '| --- | --- | --- |');

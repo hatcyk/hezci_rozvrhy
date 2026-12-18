@@ -383,18 +383,47 @@ async fn timetable_with_a_wrong_shape_is_the_404_page() {
 }
 
 #[tokio::test]
-async fn an_empty_id_is_400_as_the_contract_says() {
-    // STORAGE.md: "an `id` that is empty" is 400 "Invalid timetable", and an aggregate id that is not
-    // one of the four is 400 "Invalid aggregate". Express does not match an empty `:param`, so Node
-    // answers its 404 page here (recorded as A3 in tools/compare/known.js): Rust follows the contract.
+async fn an_empty_path_segment_is_no_route_but_the_404_page_of_an_unknown_path() {
+    // STORAGE.md: a path with an empty segment where a parameter stands is not a route (Express matches no
+    // empty `:param`): the answer is the one of any unknown path below /api/data, the 404 page of the app's
+    // fallback with the same headers, whatever the token says and before a parameter is decoded.
     let w = World::new(&[]);
     seed_all(&w);
-    for path in [format!("{D}/timetables/Class//Actual"), format!("{D}/timetables/Class//Actual/"), format!("{D}/timetables//1A/Actual")] {
-        let reply = read(&w, &path).await;
-        assert_eq!((reply.code(), reply.text()), (400, INVALID_TIMETABLE.to_string()), "{path}");
+    seed_empty_id_documents(&w);
+    let token = w.login(A);
+    for origin in [None, Some(ORIGIN)] {
+        let with = |req: Req| match origin {
+            Some(o) => req.h("origin", o),
+            None => req,
+        };
+        let reference = w.send(with(Req::get(&format!("{D}/nope")))).await;
+        for path in [
+            format!("{D}/timetables/Class//Actual"),
+            format!("{D}/timetables/Class//Actual/"),
+            format!("{D}/timetables//1A/Actual"),
+            format!("{D}/timetables///Actual"),
+            format!("{D}/timetables/Nope//Never"),
+            format!("{D}/aggregates//"),
+        ] {
+            for req in [Req::get(&path), Req::get(&path).bearer("garbage"), Req::get(&path).auth(&token)] {
+                let reply = w.send(with(req)).await;
+                assert_page(&reply, 404, &path);
+                assert_eq!(header_set(&reply), header_set(&reference), "{path} {origin:?}: the headers of an unknown path");
+                assert_eq!(reply.text(), reference.text().replace(&format!("{D}/nope"), &path), "{path}: the page of an unknown path");
+            }
+        }
     }
-    let reply = read(&w, &format!("{D}/aggregates//")).await;
-    assert_eq!((reply.code(), reply.text()), (400, INVALID_AGGREGATE.to_string()));
+    // the same with an undecodable parameter next to the empty one: no route, so nothing is decoded
+    for path in [format!("{D}/timetables/%ZZ//Actual"), format!("{D}/timetables/Class//%ZZ")] {
+        let reply = w.send(Req::get(&path)).await;
+        assert_page(&reply, 404, &path);
+    }
+}
+
+/// Documents whose keys an empty id or type would form: an empty segment must never read them.
+fn seed_empty_id_documents(w: &World) {
+    w.seed("timetables/Class__Actual", json!({ "data": [{ "doc": "OUTSIDE empty id" }] }));
+    w.seed("timetables/_1A_Actual", json!({ "data": [{ "doc": "OUTSIDE empty type" }] }));
 }
 
 #[tokio::test]
@@ -422,9 +451,9 @@ async fn timetable_id_is_1_to_64_characters_without_slash_or_control_characters(
 }
 
 #[tokio::test]
-async fn timetable_id_length_of_astral_characters_is_counted_in_code_points_like_node() {
-    // contract silent ("longer than 64 characters"). Node counts code points (`Array.from(id).length`):
-    // 33..64 emoji are accepted (a document is looked up: 200 or 404), 65 are refused. Rust counts UTF-16 units.
+async fn timetable_id_length_of_astral_characters_is_counted_in_code_points() {
+    // STORAGE.md: at most 64 characters, counted as Unicode code points (Node `Array.from(id).length`, Rust
+    // `chars().count()`): 33..64 emoji are accepted (a document is looked up: 200 or 404), 65 are refused.
     let w = World::new(&[]);
     let emoji = "😀";
     for (n, status) in [(31usize, 404u16), (32, 404), (33, 404), (40, 404), (64, 404), (65, 400), (200, 400)] {
@@ -456,16 +485,19 @@ async fn timetable_id_with_slash_nul_c0_and_del_is_400() {
 }
 
 #[tokio::test]
-async fn timetable_id_with_c1_controls_is_accepted_like_node() {
-    // contract silent ("a control character"). Node's check is [\u0000-\u001f\u007f]: the C1 characters
-    // U+0080-U+009F are ordinary characters there (recorded as A1 in tools/compare/known.js).
+async fn timetable_id_with_c1_controls_is_400() {
+    // STORAGE.md: a control character is C0 (U+0000-U+001F), DEL (U+007F) or C1 (U+0080-U+009F): refused
+    // before the store is read, also when a document with that id exists.
     let w = World::new(&[]);
     w.seed("timetables/Class_\u{85}_Actual", json!({ "data": [{ "which": "NEL" }] }));
     for c in 0x80u32..=0x9f {
-        let id = pct(&char::from_u32(c).unwrap().to_string());
-        let reply = read(&w, &tt("Class", &id, "Actual")).await;
-        assert_eq!(reply.code(), if c == 0x85 { 200 } else { 404 }, "U+{c:04X}: {}", reply.text());
+        let ch = char::from_u32(c).unwrap().to_string();
+        for id in [pct(&ch), pct(&format!("a{ch}b")), pct(&format!("{}{ch}", "a".repeat(63)))] {
+            let reply = read(&w, &tt("Class", &id, "Actual")).await;
+            assert_eq!((reply.code(), reply.text()), (400, INVALID_TIMETABLE.to_string()), "U+{c:04X} in {id}");
+        }
     }
+    // the characters after the block are ordinary ones
     for c in [0xa0u32, 0x2028, 0x200b, 0xfeff, 0xfffe, 0xfffd, 0xe000, 0x202e] {
         let id = pct(&char::from_u32(c).unwrap().to_string());
         assert_eq!(read(&w, &tt("Class", &id, "Actual")).await.code(), 404, "U+{c:04X} is an ordinary character");
@@ -740,9 +772,9 @@ async fn a_large_timetable_is_served_byte_for_byte_as_stored() {
 
 #[tokio::test]
 async fn json_text_with_floats_is_answered_with_the_same_digits_as_node_prints() {
-    // The stores hold JSON text (SQLite, the dev seed file). serde_json without `float_roundtrip` reads a
-    // decimal up to 1 ulp off, so a number such as 0.14285714285714285 comes back with other digits
-    // (recorded as A4 in tools/compare/known.js). What Node prints for these doubles is the text itself.
+    // The stores hold JSON text (SQLite, the dev seed file). serde_json reads it with `float_roundtrip`, so a
+    // number such as 0.14285714285714285 comes back as the same double and is printed with the same digits
+    // Node prints for it, which is the text itself.
     let w = World::new(&[]);
     let numbers = ["0.14285714285714285", "123456789.12345679", "0.1", "0.30000000000000004", "1.5", "1e+21", "1e-7", "5e-324", "1.7976931348623157e+308", "9007199254740991", "0.7142857142857143", "100.14285714285714", "2.2250738585072014e-308"];
     let text = format!("{{\"data\":[{}]}}", numbers.join(","));
@@ -934,6 +966,27 @@ async fn a_body_on_a_get_is_parsed_by_the_app_wide_json_parser() {
     assert_page(&reply, 400, "broken JSON body");
     let reply = w.send(Req::get(&format!("{D}/definitions")).auth(&token).json_text(&format!("{{\"pad\":\"{}\"}}", "x".repeat(60_000)))).await;
     assert_page(&reply, 413, "body over 50 kB");
+}
+
+#[tokio::test]
+async fn a_user_id_in_a_body_changes_nothing() {
+    // STORAGE.md: no route takes a body. A `userId` in a JSON body (another user's, a malformed one, a
+    // number) is not checked against the token as on the user routes: the answer is the one without it.
+    let w = World::new(&[]);
+    seed_all(&w);
+    let token = w.login(A);
+    for route in all_routes() {
+        let plain = w.send(Req::get(&route).auth(&token)).await;
+        assert_eq!(plain.code(), 200, "{route}");
+        for body in [json!({ "userId": B }), json!({ "userId": "garbage" }), json!({ "userId": 5 }), json!({ "userId": A })] {
+            let reply = w.send(Req::get(&route).auth(&token).json(&body)).await;
+            assert_eq!((reply.code(), reply.text()), (200, plain.text()), "{route} {body}");
+            let reply = w.send(Req::new("HEAD", &route).auth(&token).json(&body)).await;
+            assert_eq!(reply.code(), 200, "HEAD {route} {body}");
+        }
+        let reply = w.send(Req::get(&route).json(&json!({ "userId": A }))).await;
+        assert_eq!((reply.code(), reply.text()), (401, NO_TOKEN.to_string()), "{route}: a body is no token");
+    }
 }
 
 #[tokio::test]
@@ -1343,7 +1396,7 @@ async fn the_routes_read_the_sqlite_store_like_the_memory_store() {
 #[tokio::test]
 async fn sqlite_floats_come_back_with_the_digits_node_prints() {
     // The doubles are exact (built by the compiler, not parsed by serde_json): the store writes their shortest
-    // text and reads it back with serde_json, which is where a double can move by 1 ulp (A4 in tools/compare/known.js).
+    // text and reads it back with serde_json, which is where a double would move by 1 ulp without `float_roundtrip`.
     let (w, store) = sqlite_world();
     let numbers = [0.14285714285714285_f64, 123456789.12345679, 0.30000000000000004, 100.14285714285714, 0.7142857142857143, 1e21, 5e-324, 1.7976931348623157e308];
     store.set("timetables/Class_F1_Actual", json!({ "data": numbers })).await.unwrap();

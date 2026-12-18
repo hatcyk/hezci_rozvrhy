@@ -6,8 +6,8 @@
  *
  * The Content-Security-Policy of the app is REPORT-ONLY for now: it lists the
  * sources the app really uses (Firebase SDK from gstatic - only its versioned
- * path, Firestore / Auth / FCM APIs, sunrisesunset.io; Vercel Analytics and
- * Speed Insights come from this origin, /_vercel/*) and the sha256 hashes of
+ * path, Auth / FCM APIs, sunrisesunset.io; the data comes from this origin's
+ * /api/data, Vercel Analytics and Speed Insights from its /_vercel/*) and the sha256 hashes of
  * the inline <script>s of index.html. Browsers only
  * report violations to /api/csp-report; once the reports stay empty for a
  * while it can be switched to the enforcing header. The admin page has no
@@ -70,10 +70,12 @@ function buildAppCsp({ scriptHashes = [] } = {}) {
         ["style-src", "'self'", "'unsafe-inline'"],
         ["font-src", "'self'"],
         ["img-src", "'self'", 'data:'],
+        // the data (definitions, timetables, aggregates) comes from /api/data ('self'), not from Firestore
         ["connect-src", "'self'",
-            'https://firestore.googleapis.com',
+            // Firebase Auth: sign-in with the custom token, refresh of the ID token
             'https://identitytoolkit.googleapis.com',
             'https://securetoken.googleapis.com',
+            // Firebase Messaging: the installation and the FCM registration of getToken()
             'https://fcmregistrations.googleapis.com',
             'https://firebaseinstallations.googleapis.com',
             // the service worker caches the Firebase SDK files with fetch()
