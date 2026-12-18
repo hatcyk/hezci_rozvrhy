@@ -5,11 +5,11 @@
   "buildCommand": "true",
   "outputDirectory": "public",
   "rewrites": [
-    { "source": "/:path*", "destination": "https://rozvrhy.baratslab.eu/:path*" }
+    { "source": "/(.*)", "destination": "https://rozvrhy.baratslab.eu/$1" }
   ],
   "headers": [
     {
-      "source": "/:path*",
+      "source": "/(.*)",
       "headers": [
         { "key": "x-vercel-enable-rewrite-caching", "value": "0" }
       ]
