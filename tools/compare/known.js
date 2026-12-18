@@ -73,6 +73,8 @@ module.exports = [
         matches: (r, d) => /[\u0000-\u0020\u007f]/.test(r.path) && nodeParserAnswer(r, 400) && rustParserAnswer(r, 400) && d.kind === 'header:content-length' },
     { id: 'B11', cls: 'b', reason: 'PORTING.md: a request head over 16 kB (Node\'s --max-http-header-size): Node\'s parser answers a bare 431; hyper reads heads up to its buffer of ~400 kB and the application answers, except a request target over 65534 bytes (the limit of http::Uri), which is hyper\'s bare 414. In production nginx refuses such heads first (8 kB buffers)',
         matches: (r) => headSize(r) > 16000 && nodeParserAnswer(r, 431) && (r.rust.status !== 431) },
+    { id: 'B13', cls: 'b', reason: 'PORTING.md: more than 100 header fields: hyper\'s limit, a bare 431 before the application; Node keeps up to 2000 fields and serves the request',
+        matches: (r) => Object.keys(r.requestHeaders || {}).length > 100 && rustParserAnswer(r, 431) && !nodeParserAnswer(r, r.node.status) },
     { id: 'B12', cls: 'b', reason: 'PORTING.md: HTTP/1.1 without a Host header: Node\'s HTTP server (requireHostHeader) answers a bare 400 before Express, hyper hands the request to the application (HTTP/1.0 without Host is served by both). In production nginx answers 400 first',
         matches: (r) => r.httpVersion !== '1.0' && r.requestHeaders && 'host' in r.requestHeaders && r.requestHeaders.host === undefined && nodeParserAnswer(r, 400) },
 ];

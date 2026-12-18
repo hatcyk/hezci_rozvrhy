@@ -1,9 +1,10 @@
 'use strict';
 // Requests that are not valid HTTP/1.1, or that go beyond the limits of an HTTP parser, on every kind of
 // route: raw bytes outside ASCII, a raw space or control character in the request target, a request head
-// over 16 kB, HTTP/1.1 without Host, HTTP/1.0. They show what Node's parser (llhttp) and hyper do below
-// both applications, so that a difference of the read API /api/data can be told apart from one of the parser
-// (known.js, B9-B11). Required by requests.js, which appends the scenario to its list.
+// over 16 kB, more than 100 header fields, HTTP/1.1 without Host, HTTP/1.0. They show what Node's parser
+// (llhttp) and hyper do below both applications, so that a difference of the read API /api/data can be
+// told apart from one of the parser (known.js, B9-B13). Required by requests.js, which appends the
+// scenario to its list.
 //
 // Request paths are written as they go on the wire: `wire()` gives the bytes of the UTF-8 form, one
 // character per byte, because the harness client writes the request line as latin1.
@@ -38,6 +39,9 @@ for (const [route, plain, prefix] of TARGETS) {
     add(route, `${plain}: path of 70000 characters`, 'GET', `${prefix}${'a'.repeat(70000)}${route === 'data' ? '/Actual' : ''}`, { headers });
     add(route, `${plain}: a header of 20000 characters`, 'GET', plain, { headers: { ...headers, 'x-pad': 'x'.repeat(20000) } });
     add(route, `${plain}: a header of 100000 characters`, 'GET', plain, { headers: { ...headers, 'x-pad': 'x'.repeat(100000) } });
+    const fields = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`x-field-${i}`, 'v']));
+    add(route, `${plain}: 90 more header fields`, 'GET', plain, { headers: { ...headers, ...fields(90) } });
+    add(route, `${plain}: 120 more header fields`, 'GET', plain, { headers: { ...headers, ...fields(120) } });
     add(route, `${plain}: HTTP/1.1 without Host`, 'GET', plain, { headers: { ...headers, host: undefined } });
     add(route, `${plain}: HTTP/1.0 without Host`, 'GET', plain, { headers: { ...headers, host: undefined }, httpVersion: '1.0' });
     add(route, `${plain}: HTTP/1.0 with Host`, 'GET', plain, { headers, httpVersion: '1.0' });

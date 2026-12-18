@@ -132,5 +132,6 @@ The checks, in this order (the first that applies answers):
   ignored, also a `userId` in it (the user routes check that against the token, these do not). No
   route writes anything or creates a user document.
 - A request that is not valid HTTP (raw bytes outside ASCII, a raw space or control character in the
-  request target, a request head over 16 kB, HTTP/1.1 without `Host`) is answered by the HTTP parser
-  of each server before this API; see PORTING.md, "Known differences from the Node server".
+  request target, a request head over 16 kB, more than 100 header fields, HTTP/1.1 without `Host`) is
+  answered by the HTTP parser of each server before this API; see PORTING.md, "Known differences
+  from the Node server".
