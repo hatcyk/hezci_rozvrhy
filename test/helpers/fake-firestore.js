@@ -8,7 +8,25 @@
 
 const path = require('node:path');
 
-const clone = (v) => (v === undefined ? undefined : structuredClone(v));
+// Values of these firebase-admin types (and Buffers, Firestore bytes) are immutable and kept
+// as they are: structuredClone would turn them into plain objects. Everything else is
+// structuredClone'd as before.
+const FIRESTORE_TYPES = new Set(['Timestamp', 'GeoPoint', 'DocumentReference', 'VectorValue']);
+
+function clone(v) {
+    if (v === undefined) return undefined;
+    if (v === null || typeof v !== 'object') return structuredClone(v);
+    if (Array.isArray(v)) return v.map(clone);
+    const proto = Object.getPrototypeOf(v);
+    if (proto === Object.prototype || proto === null) {
+        return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clone(x)]));
+    }
+    if (Buffer.isBuffer(v) || FIRESTORE_TYPES.has(proto.constructor && proto.constructor.name)) return v;
+    return structuredClone(v);
+}
+
+/** `orderBy(FieldPath.documentId())` (its string form is `__name__`). */
+const isDocumentId = (field) => String(field) === '__name__';
 
 function alreadyExists(docPath) {
     const err = new Error(`6 ALREADY_EXISTS: Document already exists: ${docPath}`);
@@ -106,10 +124,11 @@ function createFakeFirestore(initial = {}) {
     }
 
     // Query state: filters, orderBy list, limit. Supports what the backend
-    // uses: where / orderBy / limit / select / get / count() / aggregate().
+    // uses: where / orderBy / limit / select / get / count() / aggregate(),
+    // and paging by document id (orderBy(FieldPath.documentId()) + startAfter).
     // `db._failQuery(state)` may return an Error to simulate e.g. a missing
     // composite index (FAILED_PRECONDITION) for a given query shape.
-    function query(collection, state = { filters: [], orders: [], limit: null }) {
+    function query(collection, state = { filters: [], orders: [], limit: null, startAfter: null }) {
         const next = (patch) => query(collection, { ...state, ...patch });
         const run = () => {
             const hookError = typeof db._failQuery === 'function' ? db._failQuery({ collection, ...state }) : null;
@@ -121,18 +140,28 @@ function createFakeFirestore(initial = {}) {
                 if (state.filters.every(f => matches(data, f))) rows.push({ id, data });
             }
             // Firestore leaves out documents without the orderBy field.
-            for (const { field } of state.orders) rows = rows.filter(r => getPath(r.data, field) !== undefined);
+            for (const { field } of state.orders) {
+                if (!isDocumentId(field)) rows = rows.filter(r => getPath(r.data, field) !== undefined);
+            }
             if (state.orders.length) {
                 rows.sort((a, b) => {
                     for (const { field, dir } of state.orders) {
-                        const x = getPath(a.data, field);
-                        const y = getPath(b.data, field);
+                        const x = isDocumentId(field) ? a.id : getPath(a.data, field);
+                        const y = isDocumentId(field) ? b.id : getPath(b.data, field);
                         if (x === y) continue;
                         const cmp = x < y ? -1 : 1;
                         return dir === 'desc' ? -cmp : cmp;
                     }
                     return 0;
                 });
+            }
+            if (state.startAfter != null) {
+                // only after an ascending order by document id: a snapshot or an id
+                if (state.orders.length !== 1 || !isDocumentId(state.orders[0].field) || state.orders[0].dir !== 'asc') {
+                    throw new Error('fake-firestore: startAfter needs orderBy(FieldPath.documentId())');
+                }
+                const after = typeof state.startAfter === 'string' ? state.startAfter : state.startAfter.id;
+                rows = rows.filter(r => r.id > after);
             }
             if (state.limit != null) rows = rows.slice(0, state.limit);
             return rows;
@@ -141,6 +170,7 @@ function createFakeFirestore(initial = {}) {
             where(field, op, value) { return next({ filters: [...state.filters, { field, op, value }] }); },
             orderBy(field, dir = 'asc') { return next({ orders: [...state.orders, { field, dir }] }); },
             limit(n) { return next({ limit: n }); },
+            startAfter(cursor) { return next({ startAfter: cursor }); },
             select() { return next({}); },
             async get() {
                 log.push({ op: 'query', path: collection });
@@ -192,6 +222,11 @@ function createFakeFirestore(initial = {}) {
             };
         },
         async getAll(...refs) { return Promise.all(refs.map(r => r.get())); },
+        /** The root collections that hold a document, as objects with `id`. */
+        async listCollections() {
+            log.push({ op: 'listCollections', path: '' });
+            return [...new Set([...store.keys()].map(p => p.split('/')[0]))].map(id => ({ id }));
+        },
         batch() {
             const ops = [];
             return {

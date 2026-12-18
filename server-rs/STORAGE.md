@@ -65,23 +65,121 @@ marks, or one it marked before; the real server refuses to start on a marked one
 
 ## Moving the data
 
-`import_firestore` (`src/bin/import_firestore.rs`, logic in `src/store_copy.rs`) copies the
-collections from Firestore into the SQLite file. It only reads from Firestore. It is run once, by the
-operator, on the server, with the server stopped.
+The documents move once from Firestore into the SQLite file: by the operator, on the server, with
+the old server stopped. Nothing here ever writes to Firestore. The recommended way splits the work:
+the Node server's own reader of Firestore (the Admin SDK, proven in production) writes every
+document to a file, `import_firestore --from-file` imports that file, and `import_firestore --check`
+then compares what the Rust reader of Firestore (`src/firestore_rest.rs`) sees with what was
+imported.
 
-How to run it, in this order (same `.env` as the server, so `FIREBASE_SERVICE_ACCOUNT` is set):
+Run everything in the directory of the deployment, so that both tools read its `.env`
+(`FIREBASE_SERVICE_ACCOUNT` or `FIREBASE_SERVICE_ACCOUNT_PATH`, and `DATABASE_PATH` of the new
+server). In this order:
 
-1. Stop the server.
-2. Dry run: `import_firestore --dry-run` reads every collection of Firestore and prints the counts
-   (`<collection>: read N, written M`); nothing is written and the SQLite file is not touched.
-3. Run: `import_firestore` copies every collection into `DATABASE_PATH`. It refuses when the database
-   already holds users (exit 2); `--force` overwrites the documents of the same paths, keeps the
-   others. `--only a,b,c` copies only the named collections.
-4. Start the server.
+1. **Stop the old server and its scheduled jobs** (the cron lines of prefetch, notifications,
+   reminders and cleanup, `deploy/hestia/crontab.hestia`), so that nothing on this machine writes to
+   Firestore during the move.
+2. **Export:** `node scripts/export-firestore.js ../firestore-export.jsonl`. The file must not exist
+   yet (it is never overwritten) and must be outside the repository (refused inside it: `public/`
+   is served to everyone); on Hestia `../` is `private/`, next to the application. It is created
+   with mode 0600 and removed again when the export fails. The script prints one line per
+   collection, the total, how many non-finite numbers (NaN, ±Infinity) it wrote as null, and the
+   root collections of Firestore that it does not export ("Not exported: …", names only). A name
+   there that the server uses means `COLLECTIONS` in `src/store_copy.rs` is incomplete: stop.
+3. **Import:** `import_firestore --from-file ../firestore-export.jsonl --dry-run` checks the whole
+   file and prints the documents per collection without opening the database; then the same
+   command without `--dry-run` checks the file again, then writes it into `DATABASE_PATH` (the file
+   and its directory are created). The counts must be those of step 2.
+4. **Check:** `import_firestore --check` reads every collection from Firestore through the Rust
+   reader and from the database (which must exist; it is not created), and compares them document
+   by document: numbers by value (the integer 2 equals the double 2.0, which the export cannot tell
+   apart), timestamps by their instant at the precision of the export (milliseconds), maps by keys,
+   arrays in order, everything else exactly. It writes nothing anywhere. It prints per collection
+   the documents only in Firestore, only in the database, different and equal, then up to 20 paths
+   per category, and for a different document the names of the fields that differ (never values).
+   Exit 0: everything is equal. Exit 3: differences, which are one of two things. Documents that
+   changed in Firestore after the export: another deployment still writes to it (a user who
+   subscribed meanwhile: `tokens`, `lastUpdated`; new `runs`, `audit`, `changes`); these are expected
+   and are what the old server would have had too. Or values the Rust reader decodes differently
+   from the Admin SDK: the database is still right, as it holds what the SDK read, but the field
+   names go to whoever maintains `src/firestore_rest.rs`, and the direct import below must not be
+   used.
+5. **Start the new server.**
+6. **Delete the export file** (`rm ../firestore-export.jsonl`): it holds every push token.
 
-Flags: `--dry-run`, `--only a,b,c` (comma-separated, spaces and empty items ignored), `--force`,
-`--help`. Firestore is only read, never written; the copy replaces documents of the same path and
-keeps the rest of the target.
+### The direct import, without Node
+
+`import_firestore [--dry-run] [--only a,b,c] [--force]` reads Firestore through the Rust reader
+itself and writes the database, collection by collection. It is the way when Node cannot run, and
+the less safe one: that reader has never read the real Firestore (below), and `--check` after it
+compares the reader with what the same reader wrote, so it shows only documents that changed in
+between, not a decoding mistake.
+
+### Flags and exit codes
+
+`--from-file <file>` imports the export file. `--dry-run` checks and counts, writes nothing, and
+does not open the database. `--only a,b,c` limits the run to these collections (comma-separated,
+spaces and empty items ignored; with `--from-file` each must be in the file). `--force` writes
+even when the database already holds users: documents of the same path are replaced, all others
+are kept. `--check` compares and takes `--only` only. `--help` prints the usage.
+
+| Exit | `import_firestore` | `scripts/export-firestore.js` |
+| --- | --- | --- |
+| 0 | done; `--check`: everything equal | done |
+| 1 | failed; the message says whether anything was written | failed; the partial file is removed |
+| 2 | usage error or refusal; nothing was written | usage error or refusal; nothing was written |
+| 3 | `--check`: differences | |
+
+### Refusals (exit 2)
+
+- *The database already has users.* An import ran before, or the new server already ran on this
+  file and users signed in. After a failed import (below) run the same command with `--force`.
+  When the new server has already been used, `--force` would put the older Firestore version of
+  every user back over theirs: think first.
+- *This database was created by the fake backend* (`DATABASE_PATH` holds `system/devBackend`, see
+  Configuration). Its users and tokens are made up and anybody can sign in as any of them: real
+  users are never imported into it, `--force` or not. Point `DATABASE_PATH` at another file.
+- *The source holds `system/devBackend`.* The file (or Firestore) carries the mark of a database
+  of the fake backend, so it is not the production data; nothing is written, `--force` or not.
+  The server never writes that document to Firestore: find out where it came from.
+- *`DEV_FAKE_BACKEND=1` is set*: this is the fake backend's environment, not the real server's.
+- Of the export: the file already exists, or its path is inside the repository or in a directory
+  that does not exist.
+
+### Failures (exit 1)
+
+- *Not a valid export*: the message names the line and the reason, never the content. No footer
+  (the export did not finish, or the copy of the file is incomplete), counts that do not match, a
+  path twice, a collection that is not in `COLLECTIONS` (the file was written by another version),
+  an object the store would read as a write operation (`{"$delete": true}` and the like) or a
+  `$timestamp` that is not a time. Nothing was written; the database was not even opened.
+- *A failure while writing* (a full disk, an I/O error). The file was checked whole before the
+  first write, but the store commits at most one batch atomically, so the import writes 200
+  documents per commit and a failure can leave the first part of the file in the database: one
+  commit for everything would hold the whole file in memory. The message says so; after fixing the
+  cause run the same command with `--force`, which writes every document again and gives the
+  result of a clean import.
+- Firestore or database errors of the direct import and of `--check`.
+
+### Going back
+
+Firestore is never written by the export, the import or the check. To go back, stop the new
+server and start the old one with its jobs: it finds Firestore as it was, plus whatever another
+deployment wrote. What users did on the new server meanwhile (subscriptions, settings) exists only
+in the SQLite file and does not come back with it. To start the move over, delete the SQLite file
+with its `-wal` and `-shm` files.
+
+### What is not verified
+
+The Rust reader of Firestore has never talked to the real service: its tests run against fakes
+written from the REST documentation (the `TODO(emulator)` notes in `src/firestore_rest.rs`), and
+nobody on the project but the operator may run anything against the production Firestore. The
+export goes through the Admin SDK, which the Node server has used in production, which is why the
+file is the recommended way; its paging (`orderBy(FieldPath.documentId())`, `startAfter`) and
+`listCollections()` are plain Admin SDK calls but were also tested only against the in-memory fake
+of `test/helpers/fake-firestore.js`, so compare its counts with what you expect. `--check`, run by
+the operator right after the import, is the test of the Rust reader: a difference that a change in
+between does not explain is a decoding difference.
 
 ## Read API
 
