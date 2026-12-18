@@ -99,7 +99,7 @@ fn create_private_file(path: &Path) -> AppResult<()> {
         // without O_EXCL, so the target of a dangling symlink is created; a file created by
         // another process in between is opened as it is
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            std::fs::OpenOptions::new().write(true).create(true).mode(0o600).open(path).map(|_| ()).map_err(cannot)
+            std::fs::OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).open(path).map(|_| ()).map_err(cannot)
         }
         Err(e) => Err(cannot(e)),
     }

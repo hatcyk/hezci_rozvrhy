@@ -57,7 +57,7 @@ async fn read_modify_write_on_several_handles_of_one_file_loses_no_update() {
     let seed = SqliteStore::open(&path).unwrap();
     seed.set("system/counter", json!({ "n": 0 })).await.unwrap();
     let tasks: Vec<_> = (0..8)
-        .map(|_| {
+        .flat_map(|_| {
             let h = Arc::new(SqliteStore::open(&path).unwrap());
             // two tasks per handle: contention inside a handle and between handles
             (0..2)
@@ -73,7 +73,6 @@ async fn read_modify_write_on_several_handles_of_one_file_loses_no_update() {
                 })
                 .collect::<Vec<_>>()
         })
-        .flatten()
         .collect();
     let mut lost = 0;
     for t in tasks {

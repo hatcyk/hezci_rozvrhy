@@ -71,7 +71,7 @@ async fn sql_fragments_in_paths_collections_and_values_are_stored_literally() {
         let as_collection = fx.list(evil, Query::new()).await.unwrap();
         assert_eq!(as_collection.len(), mem.list(evil, Query::new()).await.unwrap().len());
         assert!(as_collection.iter().all(|d| d.path.starts_with(&format!("{evil}/"))), "{evil}");
-        assert!(fx.get_doc(&format!("{evil}")).await.unwrap().is_none());
+        assert!(fx.get_doc(evil).await.unwrap().is_none());
     }
     fx.delete("users/'; DROP TABLE docs; --").await.unwrap();
     n -= 1;

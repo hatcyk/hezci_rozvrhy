@@ -261,7 +261,7 @@ async fn run_seed(seed: u64, ops: usize, on_file: bool) -> Result<(), String> {
                         }
                     }
                     desc = format!("commit {writes:?} pre {pre:?}");
-                    let written: BTreeSet<String> = writes.iter().map(|w| write_path_of(w)).collect();
+                    let written: BTreeSet<String> = writes.iter().map(write_path_of).collect();
                     let (mb, sb) = (snapshot(&mem).await, snapshot(&sql).await);
                     let (a, b) = (mem.commit(writes.clone(), pre.clone()).await, sql.commit(writes.clone(), pre).await);
                     let (ka, kb) = (kind(&a), kind(&b));
