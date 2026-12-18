@@ -584,6 +584,7 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for LogCapture {
 impl LogCapture {
     /// Installs the capture for the current thread (tokio::test runs on one thread).
     fn install(&self) -> tracing::subscriber::DefaultGuard {
+        lepsi_rozvrh_server::test_log::reliable_scoped_capture();
         tracing::subscriber::set_default(tracing_subscriber::registry().with(self.clone()))
     }
     fn lines(&self) -> Vec<String> {

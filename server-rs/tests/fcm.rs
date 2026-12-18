@@ -1118,6 +1118,7 @@ impl std::io::Write for SinkWriter {
 }
 
 fn capture_log() -> Capture {
+    lepsi_rozvrh_server::test_log::reliable_scoped_capture();
     Capture(Arc::new(Mutex::new(Vec::new())))
 }
 

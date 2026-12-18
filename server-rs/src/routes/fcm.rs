@@ -1745,6 +1745,7 @@ mod tests {
     }
     impl Logs {
         fn capture(&self) -> tracing::subscriber::DefaultGuard {
+            crate::test_log::reliable_scoped_capture();
             let sink = self.clone();
             let subscriber = tracing_subscriber::fmt().with_ansi(false).with_writer(move || sink.clone()).finish();
             tracing::subscriber::set_default(subscriber)

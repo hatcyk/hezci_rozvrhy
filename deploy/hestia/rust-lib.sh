@@ -58,10 +58,12 @@ finish_log() {
     if [ -n "$LOG_PID" ]; then wait "$LOG_PID" 2>/dev/null || true; else sleep 0.3; fi
 }
 
-# The value of a plain (unquoted) setting in .env, as written; empty when the key is absent.
+# The value of a simple setting in .env (a port, a word): the last line of the key, without
+# quotes around it, a trailing comment or a carriage return; empty when the key is absent.
+# Not for secrets or values with spaces: those are read by the servers themselves.
 env_value() {
     [ -f "$APP_DIR/.env" ] || return 0
-    sed -n "s/^$1=//p" "$APP_DIR/.env" | tail -n 1
+    sed -n "s/^$1=//p" "$APP_DIR/.env" | tail -n 1 | sed 's/[[:space:]]*#.*$//' | tr -d "\"'\r" | sed 's/[[:space:]]*$//'
 }
 env_has() { [ -f "$APP_DIR/.env" ] && grep -Eq "^$1=" "$APP_DIR/.env"; }
 
@@ -94,12 +96,22 @@ wait_for_port_closed() {
     return 1
 }
 
-# Node of the application: the hosting's process runs with its own PATH (ecosystem.config.js),
-# the system `node` may be too old for the dependencies.
+# Node of the application, for the export (the Node reader of Firestore). The system `node`
+# may be too old for the dependencies, so in this order: NODE, the directory the hosting's
+# process runs with (PATH in its ecosystem.config.js), the hosting's Node of the version
+# package.json asks for, and only then whatever `node` is on the PATH.
 node_cmd() {
     if [ -n "${NODE:-}" ]; then printf '%s' "$NODE"; return; fi
-    local dir=""
-    [ -f "$APP_DIR/ecosystem.config.js" ] && dir="$(sed -n 's#.*PATH: *["'"'"']\(/opt/nodejs/[0-9]*/bin\).*#\1#p' "$APP_DIR/ecosystem.config.js" | head -n 1)"
+    local dir="" file major
+    for file in "$APP_DIR/ecosystem.config.js" "$PRIVATE_DIR/ecosystem.config.js"; do
+        [ -f "$file" ] || continue
+        dir="$(sed -n 's#.*PATH: *["'"'"']\(/opt/nodejs/[0-9]*/bin\).*#\1#p' "$file" | head -n 1)"
+        [ -n "$dir" ] && break
+    done
+    if [ -z "$dir" ]; then
+        major="$(sed -n 's/.*"node": *"[^0-9]*\([0-9][0-9]*\).*/\1/p' "$APP_DIR/package.json" 2>/dev/null | head -n 1)"
+        [ -n "$major" ] && dir="/opt/nodejs/$major/bin"
+    fi
     if [ -n "$dir" ] && [ -x "$dir/node" ]; then printf '%s' "$dir/node"; else printf 'node'; fi
 }
 
