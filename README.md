@@ -19,7 +19,23 @@ tam platí, protože obě adresy používají stejný projekt Firebase.
 | Soubor | K čemu |
 |---|---|
 | `vercel.json` | předá všechny cesty na novou adresu; Vercel nic neinstaluje ani nesestavuje a odpovědi neukládá do mezipaměti |
-| `public/vercel-proxy.txt` | jediný soubor, který Vercel podává sám, aby nasazení nebylo prázdné |
+| `public/vercel-proxy.txt` | soubor, který Vercel podává sám, aby nasazení nebylo prázdné |
+| `public/moved.json` | říká aplikaci, že tahle adresa je stará a kam se přestěhovala; Vercel ho podává sám, ostatní cesty jdou průchodem |
+
+## Oznámení o nové adrese
+
+Aplikace si při spuštění přečte `/moved.json`. Na nové adrese v něm je
+`{ "movedTo": null }` a nic se neděje. Tady v něm je nová adresa, takže
+aplikace na staré adrese:
+
+- ukáže proužek a sama otevře panel „Lepší Rozvrh má novou adresu“ s odkazem,
+  který na novou adresu přenese nastavení, oblíbené a sledované rozvrhy,
+- k upozornění na změnu rozvrhu přidá nejvýš jednou týdně upozornění, že se
+  aplikace přestěhovala,
+- na nové adrese pak uživatele provede instalací a zapnutím upozornění.
+
+Podrobně `DEPLOYMENT.md`, kapitola 3.4. Vypnutí: do souboru dát
+`{ "movedTo": null }`.
 
 ## Nasazení
 
@@ -32,11 +48,14 @@ adrese a patří před přepnutí serveru na vlastní databázi.
    v Deployments):
    - `https://<náhled>/api/status` ukáže stav serveru (JSON s `isHealthy`),
      ne chybu Vercelu ani stránku Cloudflare,
-   - `https://<náhled>/` načte aplikaci, přihlásí se a ukáže rozvrh.
+   - `https://<náhled>/` načte aplikaci, přihlásí se a ukáže rozvrh,
+   - `https://<náhled>/moved.json` ukáže novou adresu a aplikace na náhledu
+     otevře panel o stěhování.
 2. Vercel → Settings → Git → **Production Branch** = `vercel-proxy`, potom
    Deployments → Redeploy poslední nasazení této větve do produkce.
 3. Na staré adrese ověř totéž co na náhledu, na telefonu navíc, že
-   nainstalovaná aplikace zůstala přihlášená a má své oblíbené.
+   nainstalovaná aplikace zůstala přihlášená, má své oblíbené a nabídne
+   přechod na novou adresu.
 
 Návrat: Production Branch zpět na `main` a Redeploy.
 
