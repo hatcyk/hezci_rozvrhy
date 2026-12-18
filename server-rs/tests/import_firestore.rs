@@ -1,21 +1,26 @@
 //! The import pipeline of STORAGE.md ("Moving the data"): `FirestoreRest` (against a fake
 //! Firestore that speaks the REST API, no network at all) -> `store_copy::copy_collections` ->
-//! `SqliteStore`; and the application running on what was imported.
+//! `SqliteStore`; the import of the export file of scripts/export-firestore.js (the committed
+//! sample, and the binary run end to end on temporary files); `--check`; and the application
+//! running on what was imported.
 #![recursion_limit = "512"]
 mod api_common;
 mod sqlite_common;
 
 use api_common::*;
 use async_trait::async_trait;
+use lepsi_rozvrh_server::bootstrap::{DEV_MARKER_PATH, refuse_dev_database};
 use lepsi_rozvrh_server::error::{AppError, AppResult};
+use lepsi_rozvrh_server::firestore_export::{import_file, validate_file};
 use lepsi_rozvrh_server::firestore_rest::{FirestoreRest, to_fields};
 use lepsi_rozvrh_server::ports::{FakeAccessTokens, HttpFetch, HttpRequest, HttpResponse};
 use lepsi_rozvrh_server::sqlite_store::SqliteStore;
-use lepsi_rozvrh_server::store::{MemoryStore, Query, Store};
-use lepsi_rozvrh_server::store_copy::{COLLECTIONS, copy_collections};
+use lepsi_rozvrh_server::store::{MemoryStore, Query, Store, as_ts};
+use lepsi_rozvrh_server::store_copy::{COLLECTIONS, CollectionCheck, check_collections, copy_collections};
 use serde_json::{Value, json};
 use sqlite_common::*;
 use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 const PROJECT: &str = "demo-project";
@@ -530,4 +535,376 @@ async fn the_application_works_on_imported_users_and_snapshots_and_detects_chang
     let chg: Vec<_> = od.iter().filter(|(p, _)| p.starts_with("changes/")).map(|(p, v)| (p.clone(), v["sent"].clone(), v["timetable"].clone(), v["changes"].to_string())).collect();
     assert!(!sent_origin.is_empty(), "pushes before {pushes_before}, now {}; changes {chg:#?}", origin.pushes().len());
     assert_eq!(imported.pushes(), sent_origin, "the same pushes to the same tokens");
+}
+
+// ------------------------------------------------------------------------------------------
+// the export file of scripts/export-firestore.js
+// ------------------------------------------------------------------------------------------
+
+/// Written by test/export-firestore.test.js from a fixed database (and checked byte for byte there).
+const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../test/fixtures/firestore-export-sample.jsonl");
+
+/// Every document of the sample export, as the import must store it.
+fn fixture_docs() -> BTreeMap<String, Value> {
+    let ts = |s: &str| json!({ "$timestamp": s });
+    BTreeMap::from([
+        (
+            "users/anon-1".to_string(),
+            json!({
+                "tokens": ["fcm-token-sample-1", "fcm-token-sample-2"],
+                "notificationsEnabled": true,
+                "preferences": { "changes": { "substitution": true, "cancellation": false }, "empty": {} },
+                "watchedTimetables": [{ "type": "Class", "id": "4A", "scheduleType": "Actual", "groupFilters": [] }],
+                "createdAt": ts("2025-09-01T07:00:00.123Z"),
+                "roundsUp": ts("2025-09-01T07:00:01.000Z"),
+                "history": [ts("2026-01-01T00:00:00.000Z"), { "at": ts("2026-02-03T04:05:06.007Z"), "list": [[ts("1970-01-01T00:00:00.000Z")]] }],
+                "score": 1.5,
+                "wholeDouble": 2,
+                "count": 42,
+                "negative": -7,
+                "largest": 9_007_199_254_740_991_i64,
+                "tiny": 1e-300,
+                "notANumber": null,
+                "infinite": null,
+                "nothing": null,
+                "emptyArray": [],
+                "key.with.dots": "dots",
+                "key with space": "space",
+                "$dollar": "dollar",
+                "notATimestamp": { "$timestamp": "2026-01-01T00:00:00Z", "other": 1 },
+                "numberStamp": { "$timestamp": 5 }
+            }),
+        ),
+        (
+            "users/anon 2 ž%\"'".to_string(),
+            json!({ "text": "Žluťoučký kůň úpěl ďábelské ódy 😀", "escapes": "quote \" backslash \\ newline \n tab \t control \u{1}", "tokens": [] }),
+        ),
+        ("users/empty".to_string(), json!({})),
+        ("userMigrations/anonymous-1700000000000".to_string(), json!({ "to": "anon-1", "at": ts("2026-11-20T18:00:00.000Z") })),
+        ("system/health".to_string(), json!({ "isHealthy": true, "at": ts("2026-12-01T10:00:00.123Z") })),
+        ("metadata/lastPrefetch".to_string(), json!({ "timestamp": "2026-12-17T08:30:00.000Z", "status": "ok" })),
+        ("definitions/current".to_string(), json!({ "classes": [{ "id": "4A", "name": "4.A" }], "teachers": [], "rooms": [] })),
+        ("timetables/Class_4A_Actual".to_string(), json!({ "data": [{ "day": 0, "hour": 1, "subject": "M", "room": "R1" }] })),
+        ("aggregates/changes_Actual".to_string(), json!({ "generatedAt": "2026-12-17T08:30:00.000Z", "items": [] })),
+        (
+            "changes/Class_4A_Actual_1".to_string(),
+            json!({ "sent": false, "createdAt": ts("2026-12-17T08:30:00.000Z"), "changes": [{ "type": "substitution" }] }),
+        ),
+        ("runs/prefetch-1".to_string(), json!({ "job": "prefetch", "ok": true, "durationMs": 1234 })),
+    ])
+}
+
+async fn import_fixture(dir: &Path) -> Arc<SqliteStore> {
+    let target = fresh_sqlite(dir);
+    let summary = validate_file(Path::new(FIXTURE), &all_collections()).expect("the sample export is valid");
+    assert_eq!((summary.documents, summary.exported_at.as_str(), summary.holds_dev_marker), (11, "2026-12-18T09:30:00.000Z", false));
+    let report = import_file(Path::new(FIXTURE), target.as_ref(), &all_collections()).await.expect("import");
+    let users = &report.collections[0];
+    assert_eq!((users.collection.as_str(), users.read, users.written), ("users", 3, 3));
+    target
+}
+
+#[tokio::test]
+async fn the_committed_sample_export_arrives_value_for_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = import_fixture(dir.path()).await;
+    assert_eq!(dump_store(target.as_ref()).await, fixture_docs());
+
+    let user = target.get("users/anon-1").await.unwrap().unwrap();
+    // the timestamp markers are timestamps to the store
+    for (field, instant) in [
+        ("/createdAt", "2025-09-01T07:00:00.123Z"),
+        ("/roundsUp", "2025-09-01T07:00:01Z"),
+        ("/history/0", "2026-01-01T00:00:00Z"),
+        ("/history/1/at", "2026-02-03T04:05:06.007Z"),
+        ("/history/1/list/0/0", "1970-01-01T00:00:00Z"),
+    ] {
+        assert_eq!(as_ts(user.pointer(field).unwrap()), Some(at(instant)), "{field}");
+    }
+    assert_eq!(as_ts(&user["notATimestamp"]), Some(at("2026-01-01T00:00:00Z")), "as_ts reads the key; the stores need the single key");
+    assert_eq!(as_ts(&user["numberStamp"]), None);
+    assert!(user["count"].is_i64() && user["wholeDouble"].is_i64() && user["score"].is_f64());
+    for path in ["system/health", "userMigrations/anonymous-1700000000000", "changes/Class_4A_Actual_1"] {
+        let data = target.get(path).await.unwrap().unwrap();
+        let stamp = data.get("at").or_else(|| data.get("createdAt")).unwrap();
+        assert!(as_ts(stamp).is_some(), "{path}");
+    }
+    // and the database is the real server's: no mark of the fake backend
+    assert_eq!(target.get(DEV_MARKER_PATH).await.unwrap(), None);
+    assert!(refuse_dev_database(target.as_ref()).await.is_ok());
+    // an import of the same file again changes nothing
+    import_file(Path::new(FIXTURE), target.as_ref(), &all_collections()).await.unwrap();
+    assert_eq!(dump_store(target.as_ref()).await, fixture_docs());
+}
+
+#[tokio::test]
+async fn only_the_named_collections_of_the_file_are_imported() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = fresh_sqlite(dir.path());
+    let report = import_file(Path::new(FIXTURE), target.as_ref(), &names(&["system", "users"])).await.unwrap();
+    assert_eq!(report.collections.iter().map(|c| (c.collection.as_str(), c.written)).collect::<Vec<_>>(), vec![("system", 1), ("users", 3)]);
+    let paths: Vec<String> = dump_store(target.as_ref()).await.into_keys().collect();
+    assert_eq!(paths.len(), 4);
+    assert!(paths.iter().all(|p| p.starts_with("users/") || p.starts_with("system/")), "{paths:?}");
+}
+
+// ---- the binary, end to end: temporary files, no environment, no network
+
+const BIN: &str = env!("CARGO_BIN_EXE_import_firestore");
+
+/// Runs `import_firestore` in `dir` (no `.env` there) with an empty environment besides
+/// `DATABASE_PATH` and `extra`: (exit code, stdout, stderr).
+fn run_bin(dir: &Path, db: &Path, args: &[&str], extra: &[(&str, &str)]) -> (i32, String, String) {
+    let output = std::process::Command::new(BIN)
+        .args(args)
+        .env_clear()
+        .env("DATABASE_PATH", db)
+        .envs(extra.iter().copied())
+        .current_dir(dir)
+        .output()
+        .expect("run import_firestore");
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    (output.status.code().expect("exit code"), text(&output.stdout), text(&output.stderr))
+}
+
+/// Nothing of the documents in what the binary printed.
+fn assert_no_content(out: &str) {
+    for secret in ["fcm-token", "Žluťoučký", "4.A", "substitution", "prefetch-1\"", "dots", "1e-300"] {
+        assert!(!out.contains(secret), "{secret} in: {out}");
+    }
+}
+
+#[tokio::test]
+async fn the_binary_imports_the_file_and_refuses_what_it_must() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("data").join("server.db");
+
+    // a dry run checks and counts, and does not create the database
+    let (code, out, err) = run_bin(dir.path(), &db, &["--from-file", FIXTURE, "--dry-run"], &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("Export of 2026-12-18T09:30:00.000Z: 11 documents") && out.contains("users: read 3, written 0"), "{out}");
+    assert!(out.contains("Total: read 11, written 0 (dry run, nothing written)"), "{out}");
+    assert!(!db.exists());
+
+    // the import
+    let (code, out, err) = run_bin(dir.path(), &db, &["--from-file", FIXTURE], &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("users: read 3, written 3") && out.contains("Total: read 11, written 11"), "{out}");
+    assert_no_content(&(out + &err));
+    #[cfg(unix)]
+    assert_eq!(mode_of(&db), 0o600);
+    let store = SqliteStore::open(&db).unwrap();
+    assert_eq!(dump_store(&store).await, fixture_docs());
+
+    // again: the database holds users -> 2, nothing written; with --force -> 0, the same content
+    let before = raw_dump(&db);
+    let (code, _, err) = run_bin(dir.path(), &db, &["--from-file", FIXTURE], &[]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("already has users"), "{err}");
+    assert_eq!(raw_dump(&db), before);
+    let (code, out, err) = run_bin(dir.path(), &db, &["--from-file", FIXTURE, "--force"], &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(dump_store(&store).await, fixture_docs());
+
+    // a database of the fake backend -> 2, also with --force, and it is left as it was
+    let marked = dir.path().join("dev.db");
+    let dev = SqliteStore::open(&marked).unwrap();
+    dev.set(DEV_MARKER_PATH, json!({ "fake": true })).await.unwrap();
+    let before = raw_dump(&marked);
+    for args in [&["--from-file", FIXTURE][..], &["--from-file", FIXTURE, "--force"]] {
+        let (code, out, err) = run_bin(dir.path(), &marked, args, &[]);
+        assert_eq!(code, 2, "{out}{err}");
+        assert!(err.contains("fake backend"), "{err}");
+        assert_eq!(raw_dump(&marked), before);
+    }
+
+    // DEV_FAKE_BACKEND=1 -> 2
+    let (code, _, err) = run_bin(dir.path(), &db, &["--from-file", FIXTURE, "--force"], &[("DEV_FAKE_BACKEND", "1")]);
+    assert_eq!(code, 2, "{err}");
+    // usage
+    assert_eq!(run_bin(dir.path(), &db, &["--from-file"], &[]).0, 2);
+    assert_eq!(run_bin(dir.path(), &db, &["--check", "--force"], &[]).0, 2);
+    let (code, out, _) = run_bin(dir.path(), &db, &["--help"], &[]);
+    assert_eq!(code, 0);
+    assert!(out.contains("--from-file") && out.contains("--check"));
+}
+
+#[test]
+fn the_binary_writes_nothing_of_a_bad_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("server.db");
+    let text = std::fs::read_to_string(FIXTURE).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+
+    let truncated = dir.path().join("truncated.jsonl");
+    std::fs::write(&truncated, lines[..lines.len() - 1].join("\n") + "\n").unwrap();
+    let marked = dir.path().join("marked.jsonl");
+    let with_mark = text
+        .replace(r#"{"path":"system/health""#, r#"{"path":"system/devBackend","data":{"fake":true}}
+{"path":"system/health""#)
+        .replace(r#""documents":11"#, r#""documents":12"#)
+        .replace(r#""system":1"#, r#""system":2"#);
+    std::fs::write(&marked, with_mark).unwrap();
+    let foreign = dir.path().join("foreign.jsonl");
+    std::fs::write(&foreign, text.replace(r#"{"path":"runs/prefetch-1""#, r#"{"path":"notes/prefetch-1""#)).unwrap();
+
+    for (file, code, said) in [
+        (&truncated, 1, "line 13: the file ends without its footer: it is truncated"),
+        (&marked, 2, "system/devBackend"),
+        (&foreign, 1, "line 12: collection notes is not one this server keeps"),
+    ] {
+        for extra in [&[][..], &["--dry-run"], &["--force"]] {
+            let mut args = vec!["--from-file", file.to_str().unwrap()];
+            args.extend_from_slice(extra);
+            let (got, out, err) = run_bin(dir.path(), &db, &args, &[]);
+            assert_eq!(got, code, "{file:?} {extra:?}: {out}{err}");
+            assert!(err.contains(said), "{err}");
+            assert_no_content(&(out + &err));
+            assert!(!db.exists(), "the database is not even created");
+        }
+    }
+}
+
+#[test]
+fn the_binary_check_needs_an_existing_database_and_creates_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("data").join("missing.db");
+    let (code, out, err) = run_bin(dir.path(), &db, &["--check"], &[]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(err.contains("does not create one"), "{err}");
+    assert!(!db.exists() && !db.parent().unwrap().exists());
+}
+
+/// The rows of the database file as SQLite holds them (documents with their versions, and `meta`).
+fn raw_dump(db: &Path) -> Vec<(String, String, String, i64)> {
+    let conn = rusqlite::Connection::open(db).unwrap();
+    let mut rows = Vec::new();
+    let mut stmt = conn.prepare("SELECT path, collection, data, version FROM docs ORDER BY path").unwrap();
+    rows.extend(stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap().map(Result::unwrap));
+    let mut stmt = conn.prepare("SELECT key, '', '', value FROM meta ORDER BY key").unwrap();
+    rows.extend(stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap().map(Result::unwrap));
+    rows
+}
+
+// ------------------------------------------------------------------------------------------
+// --check: the REST reader against the database of an import of the SDK's export
+// ------------------------------------------------------------------------------------------
+
+/// The sample database of the export as Firestore holds it, in the REST encoding: full
+/// nanosecond timestamps, whole doubles, NaN and infinities, int64 as strings.
+fn rest_sample(fake: &FakeFirestore) {
+    let rest_ts = |s: &str| json!({ "timestampValue": s });
+    let mut user = to_fields(&fixture_docs()["users/anon-1"]);
+    let fields = user.as_object_mut().unwrap();
+    fields.insert("createdAt".into(), rest_ts("2025-09-01T07:00:00.123456789Z"));
+    fields.insert("roundsUp".into(), rest_ts("2025-09-01T07:00:00.999600Z"));
+    fields.insert(
+        "history".into(),
+        json!({ "arrayValue": { "values": [
+            rest_ts("2026-01-01T00:00:00Z"),
+            { "mapValue": { "fields": {
+                "at": rest_ts("2026-02-03T04:05:06.007000001Z"),
+                "list": { "arrayValue": { "values": [{ "arrayValue": { "values": [rest_ts("1970-01-01T00:00:00Z")] } }] } }
+            } } }
+        ] } }),
+    );
+    fields.insert("score".into(), json!({ "doubleValue": 1.5 }));
+    fields.insert("wholeDouble".into(), json!({ "doubleValue": 2.0 }));
+    fields.insert("notANumber".into(), json!({ "doubleValue": "NaN" }));
+    fields.insert("infinite".into(), json!({ "doubleValue": "-Infinity" }));
+    fake.put_fields("users/anon-1", user);
+    for (path, data) in fixture_docs() {
+        if path != "users/anon-1" {
+            fake.put(&path, &data);
+        }
+    }
+    // a whole double where the SDK wrote an integer, and a timestamp with more precision
+    let mut health = to_fields(&fixture_docs()["system/health"]);
+    health["at"] = rest_ts("2026-12-01T10:00:00.123000999Z");
+    fake.collections.lock().unwrap().get_mut("system").unwrap()[0].1 = health;
+    let runs = &mut fake.collections.lock().unwrap();
+    runs.get_mut("runs").unwrap()[0].1["durationMs"] = json!({ "doubleValue": 1234.0 });
+}
+
+#[tokio::test]
+async fn check_finds_the_rest_reader_and_the_sdk_export_equal_and_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("imported.db");
+    drop(import_fixture(dir.path()).await);
+    let fake = FakeFirestore::new();
+    rest_sample(&fake);
+    let before = raw_dump(&db_path);
+
+    let target = SqliteStore::open(&db_path).unwrap();
+    let checks = check_collections(&fake.store(), &target, &all_collections()).await.unwrap();
+    assert_eq!(checks.iter().map(|c| c.collection.as_str()).collect::<Vec<_>>(), COLLECTIONS.to_vec());
+    for check in &checks {
+        assert!(check.is_equal(), "{check:?}");
+    }
+    assert_eq!(checks.iter().map(|c| c.equal).sum::<usize>(), 11);
+
+    // only reads were sent to Firestore, and the database holds exactly what it held
+    assert!(fake.writes().is_empty(), "{:?}", fake.writes());
+    assert!(fake.requests().iter().all(|(m, u)| m == "POST" && u.ends_with(":runQuery")), "{:?}", fake.requests());
+    assert_eq!(fake.queries().len(), COLLECTIONS.len());
+    drop(target);
+    assert_eq!(raw_dump(&db_path), before);
+}
+
+#[tokio::test]
+async fn check_names_the_documents_and_fields_that_differ() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("imported.db");
+    drop(import_fixture(dir.path()).await);
+    let fake = FakeFirestore::new();
+    rest_sample(&fake);
+    {
+        let mut collections = fake.collections.lock().unwrap();
+        let users = collections.get_mut("users").unwrap();
+        let anon1 = users.iter_mut().find(|(id, _)| id == "anon-1").unwrap();
+        // an int64 beyond 2^53 that the SDK rounds; a timestamp a millisecond later; a token
+        anon1.1["largest"] = json!({ "integerValue": "9007199254740993" });
+        anon1.1["createdAt"] = json!({ "timestampValue": "2025-09-01T07:00:00.124Z" });
+        anon1.1["tokens"]["arrayValue"]["values"][1] = json!({ "stringValue": "fcm-token-rotated" });
+        users.retain(|(id, _)| id != "empty");
+        users.push(("anon-new".into(), json!({ "tokens": { "arrayValue": { "values": [{ "stringValue": "fcm-token-new" }] } } })));
+    }
+    let before = raw_dump(&db_path);
+    let target = SqliteStore::open(&db_path).unwrap();
+    let checks = check_collections(&fake.store(), &target, &all_collections()).await.unwrap();
+    assert_eq!(
+        checks[0],
+        CollectionCheck {
+            collection: "users".into(),
+            only_in_source: vec!["users/anon-new".into()],
+            only_in_target: vec!["users/empty".into()],
+            different: vec![("users/anon-1".into(), vec!["createdAt".into(), "largest".into(), "tokens[1]".into()])],
+            equal: 1,
+        }
+    );
+    assert!(checks[1..].iter().all(CollectionCheck::is_equal));
+    assert!(!format!("{checks:?}").contains("fcm-token"), "names only");
+    // --only
+    let only = check_collections(&fake.store(), &target, &names(&["runs"])).await.unwrap();
+    assert!(only.len() == 1 && only[0].is_equal());
+    drop(target);
+    assert_eq!(raw_dump(&db_path), before);
+    assert!(fake.writes().is_empty());
+}
+
+#[tokio::test]
+async fn the_direct_import_never_copies_the_mark_of_the_fake_backend() {
+    let fake = seeded_source();
+    fake.put(DEV_MARKER_PATH, &json!({ "fake": true }));
+    let dir = tempfile::tempdir().unwrap();
+    let (target, error) = failing_import(&fake, dir.path()).await;
+    assert!(error.to_string().contains(DEV_MARKER_PATH), "{error}");
+    assert_eq!(target.get(DEV_MARKER_PATH).await.unwrap(), None);
+    assert!(refuse_dev_database(target.as_ref()).await.is_ok());
+}
+
+#[test]
+fn the_fixture_path_is_the_one_the_node_test_writes() {
+    assert!(PathBuf::from(FIXTURE).ends_with("test/fixtures/firestore-export-sample.jsonl"));
+    assert!(Path::new(FIXTURE).is_file());
 }
