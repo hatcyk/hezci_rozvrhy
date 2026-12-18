@@ -91,6 +91,7 @@ function createApp({ corsOrigins = parseCorsOrigins(), staticDir = path.join(__d
     const statusRoutes = require('./status');
     const cronRoutes = require('./cron');
     const favoritesRoutes = require('./favorites');
+    const dataRoutes = require('./data');
     const { createAdminRouter } = require('./admin');
     const { createIcalRouter } = require('./ical');
     const { createCspReportRouter } = require('./csp-report');
@@ -126,6 +127,7 @@ function createApp({ corsOrigins = parseCorsOrigins(), staticDir = path.join(__d
     app.use('/api/cron', cronRoutes);
     app.use('/api', favoritesRoutes);
     app.use('/api/admin', createAdminRouter(adminDeps));
+    app.use('/api/data', dataRoutes);
     app.use('/api', createIcalRouter());
     app.use('/api', createCspReportRouter());
 
