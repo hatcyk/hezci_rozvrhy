@@ -35,10 +35,14 @@ test('CSP aplikace pokrývá všechny inline skripty a skutečné zdroje index.h
     const hosts = new Set([...withoutPreconnect.matchAll(/(?:src|href)="(https:\/\/[^/"]+)|import\('(https:\/\/[^/']+)/g)].map(m => m[1] || m[2]));
     const allowed = ['https://www.gstatic.com', 'https://fonts.googleapis.com', 'https://fonts.gstatic.com', 'https://github.com', 'https://sunrisesunset.io'];
     for (const host of hosts) assert.ok(allowed.includes(host), `unexpected host in index.html: ${host}`);
-    for (const src of ['https://firestore.googleapis.com', 'https://identitytoolkit.googleapis.com', 'https://securetoken.googleapis.com',
-        'https://fcmregistrations.googleapis.com', 'https://api.sunrisesunset.io', 'https://vitals.vercel-insights.com']) {
+    // sign-in (custom token, token refresh), installations and FCM registration of push notifications
+    for (const src of ['https://identitytoolkit.googleapis.com', 'https://securetoken.googleapis.com',
+        'https://fcmregistrations.googleapis.com', 'https://firebaseinstallations.googleapis.com', 'https://api.sunrisesunset.io', 'https://vitals.vercel-insights.com']) {
         assert.match(csp, new RegExp(`connect-src[^;]*${src.replace(/\./g, '\\.')}`), src);
     }
+    // the data comes from /api/data on this origin: the browser talks to Firestore no more, and loads no Firestore SDK
+    assert.ok(!csp.includes('firestore.googleapis.com'), 'Firestore is not a source of the policy');
+    assert.ok(!/firebase-firestore/.test(INDEX_HTML), 'index.html loads no Firestore SDK');
     assert.match(csp, /object-src 'none'/);
     assert.match(csp, /frame-ancestors 'none'/);
     assert.ok(!/'unsafe-inline'[^;]*;/.test(csp.split('; ').find(d => d.startsWith('script-src'))), 'no unsafe-inline for scripts');

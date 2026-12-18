@@ -13,9 +13,9 @@ use std::collections::HashMap;
 use std::path::Path;
 use tower::ServiceExt;
 
-const CSP_NO_HASHES: &str = "default-src 'self'; script-src 'self' https://www.gstatic.com/firebasejs/9.22.0/; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://fcmregistrations.googleapis.com https://firebaseinstallations.googleapis.com https://www.gstatic.com/firebasejs/9.22.0/ https://api.sunrisesunset.io https://vitals.vercel-insights.com; frame-src https://barat-bakalari.firebaseapp.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; report-uri /api/csp-report";
+const CSP_NO_HASHES: &str = "default-src 'self'; script-src 'self' https://www.gstatic.com/firebasejs/9.22.0/; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://fcmregistrations.googleapis.com https://firebaseinstallations.googleapis.com https://www.gstatic.com/firebasejs/9.22.0/ https://api.sunrisesunset.io https://vitals.vercel-insights.com; frame-src https://barat-bakalari.firebaseapp.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; report-uri /api/csp-report";
 
-const CSP_TWO_HASHES: &str = "default-src 'self'; script-src 'self' 'sha256-AAA=' 'sha256-BBB=' https://www.gstatic.com/firebasejs/9.22.0/; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://fcmregistrations.googleapis.com https://firebaseinstallations.googleapis.com https://www.gstatic.com/firebasejs/9.22.0/ https://api.sunrisesunset.io https://vitals.vercel-insights.com; frame-src https://barat-bakalari.firebaseapp.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; report-uri /api/csp-report";
+const CSP_TWO_HASHES: &str = "default-src 'self'; script-src 'self' 'sha256-AAA=' 'sha256-BBB=' https://www.gstatic.com/firebasejs/9.22.0/; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://fcmregistrations.googleapis.com https://firebaseinstallations.googleapis.com https://www.gstatic.com/firebasejs/9.22.0/ https://api.sunrisesunset.io https://vitals.vercel-insights.com; frame-src https://barat-bakalari.firebaseapp.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; report-uri /api/csp-report";
 
 const INDEX_HASHES: [&str; 5] = [
     "'sha256-kD3cz6pNOhgrENGX9NF5FKbHe/6tGWmZNGVszMDPEKM='",
@@ -115,11 +115,13 @@ fn app_csp_covers_inline_scripts_and_real_sources_of_index_html() {
         csp.split("; ").find(|d| d.split(' ').next() == Some(name)).map(|d| d.split(' ').collect()).unwrap_or_default()
     };
     for src in [
-        "https://firestore.googleapis.com", "https://identitytoolkit.googleapis.com", "https://securetoken.googleapis.com",
-        "https://fcmregistrations.googleapis.com", "https://api.sunrisesunset.io", "https://vitals.vercel-insights.com",
+        "https://identitytoolkit.googleapis.com", "https://securetoken.googleapis.com", "https://fcmregistrations.googleapis.com",
+        "https://firebaseinstallations.googleapis.com", "https://api.sunrisesunset.io", "https://vitals.vercel-insights.com",
     ] {
         assert!(directive("connect-src").contains(&src), "{src}");
     }
+    // the data comes from /api/data on this origin: the browser talks to Firestore no more
+    assert!(!csp.contains("firestore.googleapis.com"), "{csp}");
     assert!(directive("object-src").contains(&"'none'"));
     assert!(directive("frame-ancestors").contains(&"'none'"));
     assert!(!directive("script-src").contains(&"'unsafe-inline'"));

@@ -118,13 +118,15 @@ pub fn build_app_csp(script_hashes: &[String]) -> String {
         directive("style-src", ["'self'", "'unsafe-inline'"]),
         directive("font-src", ["'self'"]),
         directive("img-src", ["'self'", "data:"]),
+        // the data (definitions, timetables, aggregates) comes from /api/data ('self'), not from Firestore
         directive(
             "connect-src",
             [
                 "'self'",
-                "https://firestore.googleapis.com",
+                // Firebase Auth: sign-in with the custom token, refresh of the ID token
                 "https://identitytoolkit.googleapis.com",
                 "https://securetoken.googleapis.com",
+                // Firebase Messaging: the installation and the FCM registration of getToken()
                 "https://fcmregistrations.googleapis.com",
                 "https://firebaseinstallations.googleapis.com",
                 // the service worker caches the Firebase SDK files with fetch()
@@ -322,15 +324,18 @@ mod tests {
             assert!(csp.contains(h.as_str()), "{h}");
         }
         for src in [
-            "https://firestore.googleapis.com",
             "https://identitytoolkit.googleapis.com",
             "https://securetoken.googleapis.com",
             "https://fcmregistrations.googleapis.com",
+            "https://firebaseinstallations.googleapis.com",
             "https://api.sunrisesunset.io",
             "https://vitals.vercel-insights.com",
         ] {
             assert!(directive_of(&csp, "connect-src").iter().any(|v| v == src), "{src}");
         }
+        // the data comes from /api/data on this origin: the browser talks to Firestore no more
+        assert!(!csp.contains("firestore.googleapis.com"), "{csp}");
+        assert!(!html.contains("firebase-firestore"), "index.html loads no Firestore SDK");
         assert!(directive_of(&csp, "object-src").iter().any(|v| v == "'none'"));
         assert!(directive_of(&csp, "frame-ancestors").iter().any(|v| v == "'none'"));
         assert!(!directive_of(&csp, "script-src").iter().any(|v| v == "'unsafe-inline'"));
