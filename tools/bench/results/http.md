@@ -1,75 +1,85 @@
 # HTTP benchmark: Node server against its Rust port
 
-Measured 2026-12-17 on Apple M3, 8 cores, 16 GB, Darwin 25.5.0. 3 runs per server, 5 s per measurement, median shown;
-both servers on 127.0.0.1 with in-memory stores and the same seed, load from ApacheBench (`ab -k`).
-The numbers describe the servers themselves (routing, guards, JSON, calendar building, static files);
-in production the round trips to Firestore are added to every API request on both sides.
+Measured 2026-12-18 on Apple M3, 8 cores, 16 GB, Darwin 25.5.0. 3 runs per server, 5 s per measurement, median shown;
+every server on 127.0.0.1 with the same seed, load from ApacheBench (`ab -k`).
+The first three keep the documents in memory, so their numbers describe the servers themselves (routing,
+guards, JSON, calendar building, static files). The last column is the Rust server with the documents in a
+SQLite file, as it runs in production. The Node server in production asks Firestore over the network instead,
+which is not measured here. Sign-in tokens are test tokens: checking the signature of a real token is not measured.
 
 ## Start-up and memory
 
-| | Node 22.16.0 (Express) | Rust, 1 worker thread | Rust, 8 worker threads | Node / Rust |
-| --- | --- | --- | --- | --- |
-| start to first answer, empty store | 420 (390–428) ms | 24 (15–27) ms | 26 (18–30) ms | 16× |
-| memory (RSS) after start, empty store | 147.1 MiB | 13.4 MiB | 13.6 MiB | 11× |
-| memory idle, school-sized store loaded | 176.4 MiB | 62.8 MiB | 63.0 MiB | 2.8× |
-| memory peak during the load | 624.8 MiB | 78.0 MiB | 88.1 MiB | 7.1× |
-| memory after the load | 624.8 MiB | 76.0 MiB | 88.1 MiB | 7.1× |
+| | Node 22.16.0 (Express) | Rust, 1 worker thread | Rust, 8 worker threads | Rust on a SQLite file, 8 worker threads | Node / Rust |
+| --- | --- | --- | --- | --- | --- |
+| start to first answer, empty store (SQLite: an existing database without documents) | 401 (392–430) ms | 26 (25–27) ms | 28 (23–32) ms | 30 (24–32) ms | 14× |
+| memory (RSS) after start, empty store | 147.2 MiB | 13.6 MiB | 13.8 MiB | 15.2 MiB | 11× |
+| memory idle, school-sized store (in memory: loaded from the seed; SQLite: the existing file) | 130.8 MiB | 58.6 MiB | 50.6 MiB | 15.6 MiB | 2.6× |
+| memory peak during the load | 655.8 MiB | 73.9 MiB | 75.9 MiB | 48.0 MiB | 8.6× |
+| memory after the load | 655.8 MiB | 73.9 MiB | 75.9 MiB | 48.0 MiB | 8.6× |
 
 ## Throughput, 1 connection (requests per second)
 
-| request | Node 22.16.0 (Express) | Rust, 1 worker thread | Rust, 8 worker threads | Rust 1 thread / Node | Rust / Node |
-| --- | --- | --- | --- | --- | --- |
-| `GET /api/status` | 7,537 | 26,906 | 26,921 | 3.6× | 3.6× |
-| `GET /api/groups/:class` | 6,509 | 18,660 | 18,518 | 2.9× | 2.8× |
-| `GET /api/fcm/preferences/:user` (signed in) | 9,654 | 24,368 | 24,167 | 2.5× | 2.5× |
-| `GET /api/favorites/:user` (signed in) | 9,709 | 26,034 | 25,952 | 2.7× | 2.7× |
-| `GET /api/ical/Class/:id.ics` (calendar built per request) | 1,448 | 2,668 | 2,672 | 1.8× | 1.8× |
-| `GET /` (index.html) | 7,188 | 13,841 | 13,746 | 1.9× | 1.9× |
-| `GET /js/app.js?v=…` (bundle) | 4,907 | 8,618 | 7,376 | 1.8× | 1.5× |
+| request | Node 22.16.0 (Express) | Rust, 1 worker thread | Rust, 8 worker threads | Rust on a SQLite file, 8 worker threads | Rust 1 thread / Node | Rust / Node | Rust on SQLite / Node |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `GET /api/status` | 7,505 | 27,183 | 27,207 | 14,141 | 3.6× | 3.6× | 1.9× |
+| `GET /api/groups/:class` | 3,977 | 18,351 | 18,363 | 10,885 | 4.6× | 4.6× | 2.7× |
+| `GET /api/fcm/preferences/:user` (signed in) | 9,419 | 24,574 | 24,326 | 17,514 | 2.6× | 2.6× | 1.9× |
+| `GET /api/favorites/:user` (signed in) | 9,496 | 26,318 | 26,204 | 18,521 | 2.8× | 2.8× | 2.0× |
+| `GET /api/data/definitions` (signed in) | 3,326 | 10,650 | 10,466 | 7,368 | 3.2× | 3.1× | 2.2× |
+| `GET /api/data/timetables/Class/:id/Actual` (signed in) | 3,806 | 11,395 | 11,510 | 7,847 | 3.0× | 3.0× | 2.1× |
+| `GET /api/ical/Class/:id.ics` (calendar built per request) | 1,191 | 2,667 | 2,662 | 2,295 | 2.2× | 2.2× | 1.9× |
+| `GET /` (index.html) | 7,223 | 13,919 | 13,632 | 12,271 | 1.9× | 1.9× | 1.7× |
+| `GET /js/app.js?v=…` (bundle) | 4,945 | 8,558 | 7,375 | 7,404 | 1.7× | 1.5× | 1.5× |
 
 ## Throughput, 64 connections (requests per second)
 
-| request | Node 22.16.0 (Express) | Rust, 1 worker thread | Rust, 8 worker threads | Rust 1 thread / Node | Rust / Node |
-| --- | --- | --- | --- | --- | --- |
-| `GET /api/status` | 9,297 | 65,095 ᵃ | 65,051 ᵃ | 7.0× | 7.0× |
-| `GET /api/groups/:class` | 7,575 | 30,620 | 54,749 ᵃ | 4.0× | 7.2× |
-| `GET /api/fcm/preferences/:user` (signed in) | 12,255 | 54,337 ᵃ | 70,383 ᵃ | 4.4× | 5.7× |
-| `GET /api/favorites/:user` (signed in) | 12,267 | 63,573 ᵃ | 69,398 ᵃ | 5.2× | 5.7× |
-| `GET /api/ical/Class/:id.ics` (calendar built per request) | 1,597 | 3,330 | 14,140 | 2.1× | 8.9× |
-| `GET /` (index.html) | 12,047 | 38,532 | 36,611 | 3.2× | 3.0× |
-| `GET /js/app.js?v=…` (bundle) | 8,186 | 18,402 | 16,991 | 2.2× | 2.1× |
+| request | Node 22.16.0 (Express) | Rust, 1 worker thread | Rust, 8 worker threads | Rust on a SQLite file, 8 worker threads | Rust 1 thread / Node | Rust / Node | Rust on SQLite / Node |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `GET /api/status` | 9,155 | 66,548 ᵃ | 66,218 ᵃ | 32,896 | 7.3× | 7.2× | 3.6× |
+| `GET /api/groups/:class` | 4,980 | 29,304 | 49,657 | 24,449 | 5.9× | 10.0× | 4.9× |
+| `GET /api/fcm/preferences/:user` (signed in) | 11,749 | 53,989 ᵃ | 74,435 ᵃ | 53,039 | 4.6× | 6.3× | 4.5× |
+| `GET /api/favorites/:user` (signed in) | 11,764 | 64,285 ᵃ | 71,001 ᵃ | 54,208 | 5.5× | 6.0× | 4.6× |
+| `GET /api/data/definitions` (signed in) | 4,081 | 13,229 | 32,025 | 21,892 | 3.2× | 7.8× | 5.4× |
+| `GET /api/data/timetables/Class/:id/Actual` (signed in) | 4,789 | 14,381 | 40,542 | 24,228 | 3.0× | 8.5× | 5.1× |
+| `GET /api/ical/Class/:id.ics` (calendar built per request) | 1,304 | 3,293 | 14,351 | 10,458 | 2.5× | 11× | 8.0× |
+| `GET /` (index.html) | 12,065 | 38,997 | 36,336 | 37,345 | 3.2× | 3.0× | 3.1× |
+| `GET /js/app.js?v=…` (bundle) | 8,238 | 18,561 | 16,857 | 17,073 | 2.3× | 2.0× | 2.1× |
 
 ## Latency
 
 One connection: mean time per request in µs. 64 connections: 99th percentile in ms (ab reports whole milliseconds).
 
-| request | node mean µs | rust1 mean µs | rust mean µs | node p99 ms | rust1 p99 ms | rust p99 ms |
-| --- | --- | --- | --- | --- | --- | --- |
-| `GET /api/status` | 133 | 37 | 37 | 8 | 2 | 2 |
-| `GET /api/groups/:class` | 154 | 54 | 54 | 10 | 2 | 2 |
-| `GET /api/fcm/preferences/:user` (signed in) | 104 | 41 | 41 | 7 | 1 | 2 |
-| `GET /api/favorites/:user` (signed in) | 103 | 38 | 39 | 7 | 1 | 2 |
-| `GET /api/ical/Class/:id.ics` (calendar built per request) | 690 | 375 | 374 | 57 | 20 | 9 |
-| `GET /` (index.html) | 139 | 72 | 73 | 7 | 2 | 4 |
-| `GET /js/app.js?v=…` (bundle) | 204 | 116 | 136 | 11 | 5 | 8 |
+| request | node mean µs | rust1 mean µs | rust mean µs | rustsql mean µs | node p99 ms | rust1 p99 ms | rust p99 ms | rustsql p99 ms |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `GET /api/status` | 133 | 37 | 37 | 71 | 9 | 2 | 2 | 6 |
+| `GET /api/groups/:class` | 251 | 54 | 54 | 92 | 17 | 2 | 3 | 5 |
+| `GET /api/fcm/preferences/:user` (signed in) | 106 | 41 | 41 | 57 | 7 | 1 | 2 | 5 |
+| `GET /api/favorites/:user` (signed in) | 105 | 38 | 38 | 54 | 8 | 1 | 2 | 5 |
+| `GET /api/data/definitions` (signed in) | 301 | 94 | 96 | 136 | 19 | 5 | 4 | 6 |
+| `GET /api/data/timetables/Class/:id/Actual` (signed in) | 263 | 88 | 87 | 127 | 15 | 5 | 3 | 8 |
+| `GET /api/ical/Class/:id.ics` (calendar built per request) | 840 | 375 | 376 | 436 | 72 | 20 | 9 | 17 |
+| `GET /` (index.html) | 138 | 72 | 73 | 81 | 8 | 2 | 4 | 4 |
+| `GET /js/app.js?v=…` (bundle) | 202 | 117 | 136 | 135 | 11 | 5 | 8 | 8 |
 
 ## Processor time of the server per 1000 requests (ms, 64 connections)
 
-| request | Node 22.16.0 (Express) | Rust, 1 worker thread | Rust, 8 worker threads | Node / Rust |
-| --- | --- | --- | --- | --- |
-| `GET /api/status` | 124.6 | 15.1 | 16.0 | 7.8× |
-| `GET /api/groups/:class` | 148.1 | 32.6 | 39.6 | 3.7× |
-| `GET /api/fcm/preferences/:user` (signed in) | 98.9 | 18.4 | 26.6 | 3.7× |
-| `GET /api/favorites/:user` (signed in) | 98.9 | 15.6 | 22.1 | 4.5× |
-| `GET /api/ical/Class/:id.ics` (calendar built per request) | 662.5 | 300.6 | 482.7 | 1.4× |
-| `GET /` (index.html) | 133.1 | 71.2 | 134.6 | 1.0× |
-| `GET /js/app.js?v=…` (bundle) | 210.7 | 118.6 | 282.9 | 0.7× |
+| request | Node 22.16.0 (Express) | Rust, 1 worker thread | Rust, 8 worker threads | Rust on a SQLite file, 8 worker threads | Node / Rust | Node / Rust on SQLite |
+| --- | --- | --- | --- | --- | --- | --- |
+| `GET /api/status` | 126.3 | 14.8 | 16.0 | 81.3 | 7.9× | 1.6× |
+| `GET /api/groups/:class` | 217.7 | 34.1 | 43.1 | 82.6 | 5.1× | 2.6× |
+| `GET /api/fcm/preferences/:user` (signed in) | 102.5 | 18.4 | 26.9 | 75.2 | 3.8× | 1.4× |
+| `GET /api/favorites/:user` (signed in) | 102.9 | 15.5 | 21.5 | 68.4 | 4.8× | 1.5× |
+| `GET /api/data/definitions` (signed in) | 260.6 | 75.6 | 115.3 | 137.2 | 2.3× | 1.9× |
+| `GET /api/data/timetables/Class/:id/Actual` (signed in) | 224.5 | 69.4 | 105.1 | 131.7 | 2.1× | 1.7× |
+| `GET /api/ical/Class/:id.ics` (calendar built per request) | 806.2 | 303.7 | 478.3 | 527.4 | 1.7× | 1.5× |
+| `GET /` (index.html) | 133.8 | 71.2 | 134.5 | 135.1 | 1.0× | 1.0× |
+| `GET /js/app.js?v=…` (bundle) | 210.1 | 117.3 | 282.7 | 281.2 | 0.7× | 0.7× |
 
 ## What has to be on the server
 
 | | size |
 | --- | --- |
-| Rust: one binary (`server`, release build) | 19.0 MiB |
+| Rust: one binary (`server`, release build) | 21.1 MiB |
 | Node: the `node` runtime binary | 105.4 MiB |
 | Node: production dependencies (276 packages in node_modules) | 119.5 MiB |
 | Node: node_modules of the checkout, development tools included | 203.5 MiB |
@@ -80,5 +90,5 @@ Every measurement completed with 2xx answers only.
 All connections were kept alive.
 ᵃ ab itself used more than 85 % of one core: the load generator, not the server, limits this number (the true throughput is higher).
 
-Response sizes (bytes per response including headers): status 1691/1669/1669, groups 1457/1434/1434, preferences 1708/1685/1685, favorites 1527/1504/1504, ical 17473/17450/17450, index 51662/51639/51639, appjs 259730/259707/259707 (node/rust1/rust).
+Response sizes (bytes per response including headers): status 1659/1636/1636/1636, groups 1424/1401/1401/1401, preferences 1675/1652/1652/1652, favorites 1494/1471/1471/1471, definitions 5243/5220/5220/5220, timetable 6532/6509/6509/6509, ical 17440/17417/17417/17417, index 51308/51285/51285/51285, appjs 261247/261224/261224/261224 (node/rust1/rust/rustsql).
 

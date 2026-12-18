@@ -28,7 +28,7 @@ const median = (values) => {
     return v.length % 2 ? v[(v.length - 1) / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2;
 };
 const of = (store, name) => ops.filter((r) => r.store === store && r.case === name).map((r) => r.per_op_us);
-const time = (us) => (us >= 10000 ? `${(us / 1000).toFixed(1)} ms` : us >= 100 ? `${Math.round(us)} µs` : `${us.toFixed(1)} µs`);
+const time = (us) => (us >= 10000 ? `${(us / 1000).toFixed(1)} ms` : us >= 1000 ? `${(us / 1000).toFixed(2)} ms` : us >= 100 ? `${Math.round(us)} µs` : `${us.toFixed(1)} µs`);
 const cell = (values) => `${time(median(values))} (${time(Math.min(...values))}–${time(Math.max(...values))})`;
 const mib = (bytes) => `${(bytes / 2 ** 20).toFixed(1)} MiB`;
 

@@ -49,12 +49,18 @@ const TARGETS = [
     { name: 'rust1', label: 'Rust, 1 worker thread', cmd: RUST_SERVER, args: [], env: (p, s) => ({ ...rustEnv(p, s), TOKIO_WORKER_THREADS: '1' }) },
     { name: 'rust', label: `Rust, ${os.cpus().length} worker threads`, cmd: RUST_SERVER, args: [], env: rustEnv },
     {
-        // one database per seed: the first start creates and fills it, the later ones open it
+        // One database per seed. An unmeasured start creates and fills it (`prepare`); the
+        // measured starts open the existing file without a seed, as the server in production does.
         name: 'rustsql',
         label: `Rust on a SQLite file, ${os.cpus().length} worker threads`,
         cmd: RUST_SERVER,
         args: [],
-        env: (p, s) => ({ ...rustEnv(p, s), DEV_DATABASE_PATH: `${s}.db` }),
+        prepare: true,
+        env: (p, s) => {
+            const env = { ...rustEnv(p, s), DEV_DATABASE_PATH: `${s}.db` };
+            if (fs.existsSync(`${s}.db`)) delete env.DEV_SEED_FILE;
+            return env;
+        },
     },
 ];
 
@@ -234,13 +240,13 @@ function report(rows, meta) {
         const rust = median(of('start', 'rust').map((r) => r[field]));
         push(`| ${label} | ${cells.join(' | ')} | ${ratio(node, rust)} |`);
     };
-    startRow('start to first answer, empty store (SQLite: an existing empty database)', 'startMs', 'ms', 0);
+    startRow('start to first answer, empty store (SQLite: an existing database without documents)', 'startMs', 'ms', 0);
     startRow('memory (RSS) after start, empty store', 'rssKb', 'mib');
     const memRow = (label, field) => {
         const values = names.map((n) => median(of('memory', n).map((r) => r[field])));
         push(`| ${label} | ${values.map(mib).join(' | ')} | ${ratio(values[0], values[names.indexOf('rust')])} |`);
     };
-    memRow('memory idle, school-sized store loaded', 'idleRssKb');
+    memRow('memory idle, school-sized store (in memory: loaded from the seed; SQLite: the existing file)', 'idleRssKb');
     memRow('memory peak during the load', 'peakRssKb');
     memRow('memory after the load', 'endRssKb');
     push('');
@@ -323,6 +329,14 @@ async function main() {
 
     try {
         rows.push({ kind: 'size', ...sizes() });
+
+        for (const target of TARGETS.filter((t) => t.prepare)) {
+            for (const file of [empty, seed]) {
+                current = await startServer(target, file);
+                await stopServer(current);
+                current = null;
+            }
+        }
 
         // i = -1 is an unrecorded warm-up: the first launch of a fresh binary pays for the
         // system's one-time checks and a cold file cache.

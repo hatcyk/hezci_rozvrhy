@@ -82,6 +82,7 @@ part of macOS): the Express app (`routes/index.js` `createApp`, launcher `http-n
 - All run with the same seed (`http-seed.js`: 130 timetables x 3 schedules, definitions, the health document,
   200 users): Node on the test suite's in-memory Firestore fake, Rust with `DEV_FAKE_BACKEND=1` in memory and,
   as a fourth target, with `DEV_DATABASE_PATH` in a SQLite file (the store of the Rust server in production).
+  That file is created and filled by one unmeasured start; the measured starts open it without reading a seed.
   ID tokens are the test tokens `valid:<uid>`. No Firebase, no `.env` (the servers run in an empty temporary
   directory with a minimal environment), no outgoing network.
 - So the in-memory numbers describe the servers themselves: routing, guards, JSON, building the calendar,
