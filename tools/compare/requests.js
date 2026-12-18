@@ -15,6 +15,7 @@
 //   chunked  send with Transfer-Encoding: chunked
 //   cond     { header, from: 'etag'|'last-modified', ref: <name of an earlier request> } conditional header taken
 //            from the answer of that request (per server)
+//            optional `map(value)` rewrites the validator (several values, other forms), `weak` toggles the W/ prefix first
 //   delay    ms to wait before the request
 //   seq      sequence label
 const zlib = require('node:zlib');
@@ -982,6 +983,9 @@ oddDefinitions('null', null);
 oddDefinitions('number', 5);
 oddDefinitions('values', { C1: 'x', C2: null, C3: { a: 1 }, 0: [1], x: [] });
 scenarios.push(scenario('defs-missing-field', {}, ({ get }) => { get('groups', 'definitions without classGroups', '/api/groups/C1'); }, { 'definitions/current': { classes: [] } }));
+
+// The read API /api/data/* has its own file.
+scenarios.push(...require('./requests-data').scenarios);
 
 // Scenarios whose answers list records ordered by a millisecond timestamp (audit, runs): a pause between the
 // requests keeps two records from getting the same timestamp, whose order the two stores break differently.
