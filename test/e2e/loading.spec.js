@@ -61,7 +61,8 @@ test.describe('Časové limity kroků startu', () => {
     await expect.poll(count).toBe(2);
     await page.clock.fastForward(LIMIT.authFetch);
     await expect(page.locator('#error')).toBeVisible();
-    await expect(page.locator('#error')).toHaveText(/^Nepodařilo se načíst rozvrhy/);
+    // čtení po nezdařeném přihlášení nezkouší přihlásit znovu: skončí jeho chybou, tedy vypršelým limitem
+    await expect(page.locator('#error')).toHaveText(/^Server rozvrhů neodpovídá\./);
     await expect(page.locator('#errorRetry')).toBeVisible();
     await expect(page.locator('#errorRetry')).toHaveText('Zkusit znovu');
     await expect(page.locator('#valueDropdownLabel')).not.toHaveText('Načítám…');

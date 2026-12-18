@@ -177,3 +177,50 @@ test('every read has the time limit: no answer → aborted, and the read ends wi
         mock.timers.reset();
     }
 });
+
+test('a refused read carries the code permission-denied (401 after the retry, 403)', async () => {
+    const { fetchAggregateFromFirebase } = await import('../public/js/firebase-client.js');
+    routes['/api/auth'] = () => json(200, { token: `custom-${UID}`, userId: UID });
+    for (const status of [401, 403]) {
+        routes['/api/data/aggregates/freeRooms_Actual'] = () => json(status, { error: 'refused' });
+        await assert.rejects(fetchAggregateFromFirebase('freeRooms_Actual'), (err) => {
+            assert.equal(err.status, status);
+            assert.equal(err.code, 'permission-denied');
+            return true;
+        });
+    }
+    routes['/api/data/aggregates/freeRooms_Actual'] = () => json(500, { error: 'Failed to read data' });
+    await assert.rejects(fetchAggregateFromFirebase('freeRooms_Actual'), (err) => err.status === 500 && err.code === undefined);
+});
+
+test('right after a failed sign-in a read ends with its error and starts no sign-in; later reads sign in again', async () => {
+    const client = await import('../public/js/firebase-client.js');
+    const authCalls = () => calls.filter((c) => c.url === '/api/auth').length;
+    mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+    try {
+        user = null; // no session: the sign-in needs /api/auth, which fails (a 5xx is tried twice)
+        routes['/api/auth'] = () => json(500, { error: 'down' });
+        routes['/api/data/definitions'] = () => json(200, { classes: [{ id: 'C2A' }] });
+        let failure = null;
+        await assert.rejects(client.authenticateWithFirebase({ force: true }), (err) => { failure = err; return true; });
+        assert.equal(authCalls(), 2);
+
+        // the server is back, but the page has just waited for the failed sign-in
+        routes['/api/auth'] = () => json(200, { token: `custom-${UID}`, userId: UID });
+        await assert.rejects(client.fetchDefinitionsFromFirebase(), (err) => err === failure);
+        mock.timers.tick(client.SIGN_IN_RETRY_MS - 1);
+        await assert.rejects(client.fetchTimetableFromFirebase('Class', 'ZL', 'actual'), (err) => err === failure);
+        assert.equal(authCalls(), 2, 'no sign-in was started by the reads');
+        assert.equal(dataCalls().length, 0, 'and nothing was read without a token');
+
+        mock.timers.tick(1);
+        assert.deepEqual(await client.fetchDefinitionsFromFirebase(), { classes: [{ id: 'C2A' }], teachers: [], rooms: [] });
+        assert.equal(authCalls(), 3, 'a later read signs in again');
+
+        // a session that exists is used whatever happened before
+        assert.deepEqual((await client.fetchDefinitionsFromFirebase()).classes, [{ id: 'C2A' }]);
+        assert.equal(authCalls(), 3);
+    } finally {
+        mock.timers.reset();
+    }
+});

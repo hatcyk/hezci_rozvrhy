@@ -13,6 +13,8 @@ import { apiError } from './api-error.js';
 let firebaseApp = null;
 let isAuthenticated = false;
 let authPromise = null;
+// The last failed sign-in ({ at, error }); null after a successful one.
+let signInFailure = null;
 
 /**
  * Shown instead of SDK internals ("Firestore not initialized...") when the
@@ -154,6 +156,7 @@ async function signIn(force = false) {
         // stored anon-<uuid> needs no new custom token.
         if (ownsStoredId && !force && USER_ID_RE.test(storedId)) {
             isAuthenticated = true;
+            signInFailure = null;
             return true;
         }
 
@@ -185,11 +188,13 @@ async function signIn(force = false) {
         if (migratedFrom) console.log(`🔁 User ID migrated from ${migratedFrom}`);
 
         isAuthenticated = true;
+        signInFailure = null;
         console.log('✅ Authenticated with Firebase');
 
         return true;
     } catch (error) {
         isAuthenticated = false;
+        signInFailure = { at: Date.now(), error };
         console.error('❌ Firebase authentication failed:', error);
         throw error;
     }
@@ -290,6 +295,24 @@ export async function getIdToken(forceRefresh = false) {
 const DATA_API = '/api/data';
 
 /**
+ * How long after a failed sign-in a read fails with that sign-in's error
+ * instead of starting a sign-in of its own. The page has just waited for the
+ * failed one: a second wait would only delay the error message (or the notice
+ * above the saved copy). Later reads (the next poll, another timetable, "Zkusit
+ * znovu") sign in again.
+ */
+export const SIGN_IN_RETRY_MS = 10000;
+
+/** The ID token for a read; see SIGN_IN_RETRY_MS. A sign-in in progress is awaited. */
+function getReadToken(forceRefresh) {
+    const signedIn = isFirebaseSdkLoaded() && !!firebase.auth().currentUser;
+    if (!signedIn && !authPromise && signInFailure && Date.now() - signInFailure.at < SIGN_IN_RETRY_MS) {
+        return Promise.reject(signInFailure.error);
+    }
+    return getIdToken(forceRefresh);
+}
+
+/**
  * One GET of the read API with `Authorization: Bearer <ID token>`. Same
  * mechanism as apiFetch in api.js (which cannot be imported here, api.js
  * imports this file): a 401 gets one re-sign-in and one retry with a fresh token.
@@ -297,7 +320,7 @@ const DATA_API = '/api/data';
  */
 async function sendDataRequest(path, signal) {
     const send = async (forceRefresh) => {
-        const token = await getIdToken(forceRefresh);
+        const token = await getReadToken(forceRefresh);
         try {
             return await fetch(`${DATA_API}${path}`, { headers: { Authorization: `Bearer ${token}` }, ...(signal ? { signal } : {}) });
         } catch (err) {

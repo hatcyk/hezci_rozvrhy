@@ -8,7 +8,7 @@
  *
  * @param {Response} response  a response with !response.ok
  * @param {string} fallback    Czech message for everything but 429
- * @returns {Promise<Error & { status: number, retryAfterSec?: number }>}
+ * @returns {Promise<Error & { status: number, code?: string, retryAfterSec?: number }>} `code` is `permission-denied` for 401 and 403
  */
 export async function apiError(response, fallback) {
     let message = fallback;
@@ -29,6 +29,8 @@ export async function apiError(response, fallback) {
     }
     const error = new Error(message);
     error.status = response.status;
+    // The server refused the caller (also after the one retry with a fresh token)
+    if (response.status === 401 || response.status === 403) error.code = 'permission-denied';
     if (retryAfterSec !== undefined) error.retryAfterSec = retryAfterSec;
     return error;
 }
