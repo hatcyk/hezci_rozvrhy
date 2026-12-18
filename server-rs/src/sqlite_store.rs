@@ -2,28 +2,52 @@
 //! (see STORAGE.md). It answers exactly like `MemoryStore`: both filter, order and apply
 //! writes with the shared code of `store.rs` (`QueryRun`, `stage_writes`).
 use crate::error::{AppError, AppResult};
-use crate::store::{Doc, Precondition, Query, Store, Write};
+use crate::store::{collection_of, id_of, stage_writes, Doc, Precondition, Query, QueryRun, Store, Write};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+/// Tables of STORAGE.md.
+const SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS docs (
+        path       TEXT PRIMARY KEY,
+        collection TEXT NOT NULL,
+        data       TEXT NOT NULL,
+        version    INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS docs_by_collection ON docs (collection);
+    CREATE TABLE IF NOT EXISTS meta (
+        key   TEXT PRIMARY KEY,
+        value INTEGER NOT NULL
+    ) WITHOUT ROWID;
+";
 
 /// A store kept in one SQLite database (file or memory). Cheap to share: `Arc<SqliteStore>`.
 pub struct SqliteStore {
+    conn: Arc<Mutex<Connection>>,
     path: Option<PathBuf>,
+    now: Arc<Mutex<Option<DateTime<Utc>>>>,
 }
 
 impl SqliteStore {
     /// Opens the database file, creating it (and its tables) when it does not exist.
     /// The parent directory must exist.
     pub fn open(path: &Path) -> AppResult<Self> {
-        let _ = path;
-        Err(AppError::Store("SqliteStore is not implemented yet".into()))
+        create_private_file(path)?;
+        let conn = Connection::open(path).map_err(store_err)?;
+        init(&conn, true)?;
+        Ok(Self { conn: Arc::new(Mutex::new(conn)), path: Some(path.to_path_buf()), now: Arc::new(Mutex::new(None)) })
     }
 
     /// A private database in memory, for tests.
     pub fn open_in_memory() -> AppResult<Self> {
-        Err(AppError::Store("SqliteStore is not implemented yet".into()))
+        let conn = Connection::open_in_memory().map_err(store_err)?;
+        init(&conn, false)?;
+        Ok(Self { conn: Arc::new(Mutex::new(conn)), path: None, now: Arc::new(Mutex::new(None)) })
     }
 
     /// The file this store was opened on (`None` for a database in memory).
@@ -33,29 +57,611 @@ impl SqliteStore {
 
     /// Time used for `server_timestamp()`; `None` = the real clock (as `MemoryStore::now`).
     pub fn set_now(&self, now: Option<DateTime<Utc>>) {
-        let _ = now;
+        *lock(&self.now) = now;
     }
+}
+
+/// Lock that survives a panic of another holder: every change is one transaction, so the
+/// database stays consistent.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn store_err(e: impl std::fmt::Display) -> AppError {
+    AppError::Store(e.to_string())
+}
+
+/// On Unix the file holds push tokens: it is created with mode 0600 before SQLite sees it.
+/// An existing file is left as it is.
+#[cfg(unix)]
+fn create_private_file(path: &Path) -> AppResult<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(store_err(e)),
+    }
+}
+
+#[cfg(not(unix))]
+fn create_private_file(_path: &Path) -> AppResult<()> {
+    Ok(())
+}
+
+/// Busy timeout, pragmas, tables and the first `meta` rows of a new database.
+fn init(conn: &Connection, wal: bool) -> AppResult<()> {
+    conn.busy_timeout(Duration::from_millis(5000)).map_err(store_err)?;
+    if wal {
+        // Returns the new mode as a row; WAL is not available in memory, so only file stores ask.
+        conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(())).map_err(store_err)?;
+    }
+    conn.execute_batch("PRAGMA synchronous = NORMAL;").map_err(store_err)?;
+    conn.execute_batch(SCHEMA).map_err(store_err)?;
+    conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', 1), ('version', 0)", []).map_err(store_err)?;
+    Ok(())
+}
+
+/// Runs database work on the blocking pool with the connection locked.
+async fn blocking<T, F>(conn: Arc<Mutex<Connection>>, f: F) -> AppResult<T>
+where
+    F: FnOnce(&mut Connection) -> AppResult<T> + Send + 'static,
+    T: Send + 'static,
+{
+    tokio::task::spawn_blocking(move || f(&mut lock(&conn))).await.map_err(store_err)?
+}
+
+fn parse_data(text: &str) -> AppResult<Value> {
+    serde_json::from_str(text).map_err(store_err)
+}
+
+/// Data and version of a row, `None` when the document is missing.
+fn read_row(conn: &Connection, path: &str) -> AppResult<Option<(Value, i64)>> {
+    let row: Option<(String, i64)> = conn
+        .query_row("SELECT data, version FROM docs WHERE path = ?1", params![path], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })
+        .optional()
+        .map_err(store_err)?;
+    match row {
+        Some((text, version)) => Ok(Some((parse_data(&text)?, version))),
+        None => Ok(None),
+    }
+}
+
+/// The commit: preconditions, staging, one new version for every row written.
+fn commit_blocking(
+    conn: &mut Connection,
+    now: &Mutex<Option<DateTime<Utc>>>,
+    writes: Vec<Write>,
+    preconditions: Vec<Precondition>,
+) -> AppResult<bool> {
+    // Dropped (rolled back) on every early return.
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(store_err)?;
+    for p in &preconditions {
+        let current: Option<i64> = tx
+            .query_row("SELECT version FROM docs WHERE path = ?1", params![p.path], |r| r.get::<_, i64>(0))
+            .optional()
+            .map_err(store_err)?;
+        if current.map(|v| v.to_string()) != p.version {
+            return Ok(false);
+        }
+    }
+    let at = (*lock(now)).unwrap_or_else(Utc::now);
+    let pending = stage_writes(writes, at, |path| read_row(&tx, path).map(|row| row.map(|(data, _)| data)))?;
+    if pending.is_empty() {
+        tx.commit().map_err(store_err)?;
+        return Ok(true);
+    }
+    tx.execute("UPDATE meta SET value = value + 1 WHERE key = 'version'", []).map_err(store_err)?;
+    let version: i64 = tx
+        .query_row("SELECT value FROM meta WHERE key = 'version'", [], |r| r.get::<_, i64>(0))
+        .map_err(store_err)?;
+    for (path, next) in pending {
+        match next {
+            Some(data) => {
+                let text = serde_json::to_string(&data).map_err(store_err)?;
+                let collection = collection_of(&path).to_string();
+                tx.execute(
+                    "INSERT INTO docs (path, collection, data, version) VALUES (?1, ?2, ?3, ?4) \
+                     ON CONFLICT(path) DO UPDATE SET data = excluded.data, version = excluded.version",
+                    params![path, collection, text, version],
+                )
+                .map_err(store_err)?;
+            }
+            None => {
+                tx.execute("DELETE FROM docs WHERE path = ?1", params![path]).map_err(store_err)?;
+            }
+        }
+    }
+    tx.commit().map_err(store_err)?;
+    Ok(true)
 }
 
 #[async_trait]
 impl Store for SqliteStore {
-    async fn get_doc(&self, _path: &str) -> AppResult<Option<Doc>> {
-        Err(AppError::Store("SqliteStore is not implemented yet".into()))
+    async fn get_doc(&self, path: &str) -> AppResult<Option<Doc>> {
+        let path = path.to_string();
+        blocking(Arc::clone(&self.conn), move |conn| {
+            let Some((data, version)) = read_row(conn, &path)? else {
+                return Ok(None);
+            };
+            let id = id_of(&path).to_string();
+            Ok(Some(Doc { path, id, data, version: version.to_string() }))
+        })
+        .await
     }
 
-    async fn list(&self, _collection: &str, _query: Query) -> AppResult<Vec<Doc>> {
-        Err(AppError::Store("SqliteStore is not implemented yet".into()))
+    async fn list(&self, collection: &str, query: Query) -> AppResult<Vec<Doc>> {
+        let collection = collection.to_string();
+        blocking(Arc::clone(&self.conn), move |conn| {
+            let run = QueryRun::new(&query);
+            let mut stmt = conn
+                .prepare("SELECT path, data, version FROM docs WHERE collection = ?1")
+                .map_err(store_err)?;
+            let rows = stmt
+                .query_map(params![collection], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+                })
+                .map_err(store_err)?;
+            let mut docs = Vec::new();
+            for row in rows {
+                let (path, text, version) = row.map_err(store_err)?;
+                let data = parse_data(&text)?;
+                if run.accepts(&data) {
+                    let id = id_of(&path).to_string();
+                    docs.push(Doc { path, id, data, version: version.to_string() });
+                }
+            }
+            Ok(run.finish(docs))
+        })
+        .await
     }
 
-    async fn count(&self, _collection: &str, _query: Query) -> AppResult<usize> {
-        Err(AppError::Store("SqliteStore is not implemented yet".into()))
+    async fn count(&self, collection: &str, query: Query) -> AppResult<usize> {
+        Ok(self.list(collection, query).await?.len())
     }
 
-    async fn commit(&self, _writes: Vec<Write>, _preconditions: Vec<Precondition>) -> AppResult<bool> {
-        Err(AppError::Store("SqliteStore is not implemented yet".into()))
+    async fn commit(&self, writes: Vec<Write>, preconditions: Vec<Precondition>) -> AppResult<bool> {
+        let now = Arc::clone(&self.now);
+        blocking(Arc::clone(&self.conn), move |conn| commit_blocking(conn, &now, writes, preconditions)).await
     }
 
-    async fn add(&self, _collection: &str, _data: Value) -> AppResult<String> {
-        Err(AppError::Store("SqliteStore is not implemented yet".into()))
+    async fn add(&self, collection: &str, data: Value) -> AppResult<String> {
+        let path = format!("{collection}/{}", uuid::Uuid::new_v4().simple());
+        self.commit(vec![Write::Create { path: path.clone(), data }], vec![]).await?;
+        Ok(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{array_remove, array_union, delete_field, increment, server_timestamp, ts, Dir, MemoryStore, Op};
+    use serde_json::json;
+
+    fn ids(docs: &[Doc]) -> Vec<&str> {
+        docs.iter().map(|d| d.id.as_str()).collect()
+    }
+
+    fn w_set(path: &str, data: Value) -> Write {
+        Write::Set { path: path.into(), data, merge: false }
+    }
+    fn w_merge(path: &str, data: Value) -> Write {
+        Write::Set { path: path.into(), data, merge: true }
+    }
+    fn w_update(path: &str, fields: Value) -> Write {
+        Write::Update { path: path.into(), fields }
+    }
+    fn w_create(path: &str, data: Value) -> Write {
+        Write::Create { path: path.into(), data }
+    }
+    fn w_delete(path: &str) -> Write {
+        Write::Delete { path: path.into() }
+    }
+
+    fn at(s: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    }
+
+    // ---- the unit tests of store.rs, against SQLite in memory
+
+    #[tokio::test]
+    async fn set_get_update_query() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        s.set("users/a", json!({ "n": 1, "tags": ["x"], "nested": { "k": 1 } })).await.unwrap();
+        s.set("users/b", json!({ "n": 5 })).await.unwrap();
+        s.update("users/a", json!({ "n": increment(2), "tags": array_union(vec![json!("y")]), "nested.k": delete_field() })).await.unwrap();
+        assert_eq!(s.get("users/a").await.unwrap().unwrap(), json!({ "n": 3, "tags": ["x", "y"], "nested": {} }));
+        let big = s.list("users", Query::new().filter("n", Op::Gt, json!(3)).order("n", Dir::Desc)).await.unwrap();
+        assert_eq!(ids(&big), vec!["b"]);
+        assert!(!s.create("users/a", json!({})).await.unwrap());
+        assert!(s.update("users/missing", json!({ "n": 1 })).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn commit_with_precondition() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        s.set("system/x", json!({ "v": 1 })).await.unwrap();
+        let doc = s.get_doc("system/x").await.unwrap().unwrap();
+        s.set("system/x", json!({ "v": 2 })).await.unwrap();
+        let stale = Precondition { path: "system/x".into(), version: Some(doc.version) };
+        let ok = s.commit(vec![w_set("system/x", json!({ "v": 3 }))], vec![stale]).await.unwrap();
+        assert!(!ok);
+        assert_eq!(s.get("system/x").await.unwrap().unwrap(), json!({ "v": 2 }));
+    }
+
+    #[tokio::test]
+    async fn update_with_map_value_holding_a_transform_replaces_the_map_first() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        s.set("c/a", json!({ "m": { "k": 5, "j": 1 } })).await.unwrap();
+        s.update("c/a", json!({ "m": { "k": increment(1) } })).await.unwrap();
+        assert_eq!(s.get("c/a").await.unwrap().unwrap(), json!({ "m": { "k": 1 } }));
+    }
+
+    #[tokio::test]
+    async fn increment_keeps_doubles_and_saturates_integers() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        s.set("c/a", json!({ "d": 1.5, "i": i64::MAX })).await.unwrap();
+        s.update("c/a", json!({ "d": increment(1), "i": increment(1), "new": { "$increment": 2.0 } })).await.unwrap();
+        let d = s.get("c/a").await.unwrap().unwrap();
+        assert_eq!(d["d"].as_f64(), Some(2.5));
+        assert_eq!(d["i"], json!(i64::MAX));
+        assert!(d["new"].is_f64(), "a double operand on a missing field stays a double: {d}");
+        s.set("c/b", json!({ "d": 1.5 })).await.unwrap();
+        s.update("c/b", json!({ "d": { "$increment": 0.5 } })).await.unwrap();
+        assert!(s.get("c/b").await.unwrap().unwrap()["d"].is_f64(), "2.0 stays a double");
+    }
+
+    #[tokio::test]
+    async fn array_transforms_compare_numbers_by_value() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        s.set("c/a", json!({ "t": [1, 2.5] })).await.unwrap();
+        s.update("c/a", json!({ "t": array_union(vec![json!(1.0), json!(3)]) })).await.unwrap();
+        assert_eq!(s.get("c/a").await.unwrap().unwrap()["t"], json!([1, 2.5, 3]));
+        s.update("c/a", json!({ "t": array_remove(vec![json!(3.0)]) })).await.unwrap();
+        assert_eq!(s.get("c/a").await.unwrap().unwrap()["t"], json!([1, 2.5]));
+    }
+
+    #[tokio::test]
+    async fn in_and_array_contains_compare_numbers_by_value() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        s.set("c/a", json!({ "n": 2, "t": [1.0] })).await.unwrap();
+        assert_eq!(ids(&s.list("c", Query::new().filter("n", Op::In, json!([2.0]))).await.unwrap()), vec!["a"]);
+        assert_eq!(ids(&s.list("c", Query::new().filter("t", Op::ArrayContains, json!(1))).await.unwrap()), vec!["a"]);
+    }
+
+    #[tokio::test]
+    async fn equality_compares_timestamps_by_instant() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        s.set("c/a", json!({ "t": { "$timestamp": "2026-01-01T00:00:00Z" } })).await.unwrap();
+        let q = Query::new().filter("t", Op::Eq, json!({ "$timestamp": "2026-01-01T00:00:00.000Z" }));
+        assert_eq!(ids(&s.list("c", q).await.unwrap()), vec!["a"]);
+    }
+
+    #[tokio::test]
+    async fn inequality_filter_orders_by_its_field_before_limit() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        s.set("c/a", json!({ "n": 9 })).await.unwrap();
+        s.set("c/b", json!({ "n": 1 })).await.unwrap();
+        s.set("c/c", json!({ "n": 5 })).await.unwrap();
+        let got = s.list("c", Query::new().filter("n", Op::Gt, json!(0)).limit(2)).await.unwrap();
+        assert_eq!(ids(&got), vec!["b", "c"]);
+        s.set("c/d", json!({ "g": 1, "n": 2 })).await.unwrap();
+        s.set("c/e", json!({ "g": 1, "n": 3 })).await.unwrap();
+        let got = s.list("c", Query::new().filter("n", Op::Ne, json!(0)).order("g", Dir::Desc)).await.unwrap();
+        assert_eq!(ids(&got), vec!["e", "d"]);
+    }
+
+    #[tokio::test]
+    async fn ne_null_means_exists_and_not_null() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        s.set("c/a", json!({ "x": null })).await.unwrap();
+        s.set("c/b", json!({ "x": 0 })).await.unwrap();
+        s.set("c/c", json!({})).await.unwrap();
+        assert_eq!(ids(&s.list("c", Query::new().filter("x", Op::Ne, Value::Null)).await.unwrap()), vec!["b"]);
+        assert_eq!(ids(&s.list("c", Query::new().filter("x", Op::Eq, Value::Null)).await.unwrap()), vec!["a"]);
+    }
+
+    #[tokio::test]
+    async fn writes_of_one_commit_share_a_version() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        s.batch(vec![w_set("c/a", json!({})), w_set("c/b", json!({}))]).await.unwrap();
+        let a = s.get_doc("c/a").await.unwrap().unwrap().version;
+        assert_eq!(a, s.get_doc("c/b").await.unwrap().unwrap().version);
+        s.set("c/a", json!({ "x": 1 })).await.unwrap();
+        assert_ne!(a, s.get_doc("c/a").await.unwrap().unwrap().version);
+    }
+
+    // ---- differential test against MemoryStore
+
+    #[derive(Clone, Copy)]
+    enum Pre {
+        /// Must still have the version it has now (read from the reference store).
+        Current(&'static str),
+        /// Must not exist.
+        Missing(&'static str),
+        /// Must have this version (usually a stale one).
+        Version(&'static str, &'static str),
+    }
+
+    #[derive(Clone)]
+    enum Step {
+        Now(DateTime<Utc>),
+        Commit(Vec<Write>, Vec<Pre>),
+    }
+
+    fn script() -> Vec<Step> {
+        use Step::{Commit, Now};
+        vec![
+            Now(at("2026-03-01T10:00:00.123Z")),
+            Commit(vec![w_set("users/a", json!({"n": 1, "tags": ["x"], "nested": {"k": 1}})), w_set("users/b", json!({"n": 5, "tags": []})), w_set("users/c", json!({"n": 3, "name": "c"}))], vec![]),
+            Commit(vec![w_create("users/d", json!({"n": 2}))], vec![]),
+            Commit(vec![w_create("users/a", json!({"n": 9}))], vec![]),
+            Commit(vec![w_create("users/e", json!({"n": 7})), w_create("users/a", json!({}))], vec![]),
+            Commit(vec![w_update("users/a", json!({"n": increment(4), "tags": array_union(vec![json!("y")]), "nested.k": delete_field()}))], vec![]),
+            Commit(vec![w_update("users/missing", json!({"n": 1}))], vec![]),
+            Commit(vec![w_merge("users/b", json!({"nested": {"deep": {"x": 1}}}))], vec![]),
+            Commit(vec![w_merge("users/b", json!({"nested": {"deep": {"y": 2, "z": null}}}))], vec![]),
+            Commit(vec![w_update("users/c", json!({"nested.deep.k": 1, "tags": array_remove(vec![json!("q")])}))], vec![]),
+            Commit(vec![w_merge("users/c", json!({"n": server_timestamp(), "at": server_timestamp()}))], vec![]),
+            Now(at("2026-03-02T11:30:00Z")),
+            Commit(vec![w_update("users/d", json!({"at": server_timestamp(), "n": increment(-1)}))], vec![]),
+            Commit(vec![w_delete("users/b")], vec![]),
+            Commit(vec![w_delete("users/nonexistent")], vec![]),
+            Commit(vec![w_set("users/a", json!({"n": 2, "tags": ["x", "y", "x"]}))], vec![Pre::Current("users/a")]),
+            Commit(vec![w_set("users/a", json!({"n": 100}))], vec![Pre::Version("users/a", "0")]),
+            Commit(vec![w_set("users/f", json!({"n": 1}))], vec![Pre::Missing("users/f")]),
+            Commit(vec![w_set("users/f", json!({"n": 2}))], vec![Pre::Missing("users/f")]),
+            Commit(vec![w_set("users/g", json!({"n": 1})), w_update("users/g", json!({"n": increment(1)})), w_merge("users/g", json!({"extra": {"a": 1}}))], vec![]),
+            Commit(vec![w_set("users/h", json!({"n": 3})), w_merge("users/h", json!({"tags": array_union(vec![json!("a")])}))], vec![]),
+            Commit(vec![w_set("system/x", json!({"v": 1})), w_set("users/a/tokens/t1", json!({"token": "abc", "n": 1}))], vec![]),
+            Commit(vec![w_set("users/a/tokens/t2", json!({"n": 2}))], vec![]),
+            Commit(vec![w_delete("users/a/tokens/t1")], vec![]),
+            Commit(vec![w_set("timetables/Class_1A", json!({"data": [{"a": 1}], "n": 1.5}))], vec![]),
+            Commit(vec![w_update("timetables/Class_1A", json!({"n": {"$increment": 0.5}}))], vec![]),
+            Commit(vec![w_update("users/c", json!({"n": increment(i64::MAX)}))], vec![]),
+            Commit(vec![], vec![]),
+            Commit(vec![w_set("users/e", json!({}))], vec![]),
+            Commit(vec![w_create("users/e", json!({"n": 1}))], vec![]),
+            Commit(vec![w_merge("users/c", json!({"tags": array_union(vec![json!(1), json!(2.0), json!("x")])}))], vec![]),
+            Commit(vec![w_set("aggregates/changes_Actual", json!({"items": [{"id": 1}], "n": 2}))], vec![]),
+            Commit(vec![w_update("aggregates/changes_Actual", json!({"items": array_remove(vec![json!({"id": 1})])}))], vec![]),
+            Commit(vec![w_delete("users/a")], vec![Pre::Current("users/a")]),
+            Commit(vec![w_set("users/a", json!({"n": 1}))], vec![Pre::Current("users/a")]),
+            Commit(vec![w_set("timetables/Class_1B", json!({"data": []}))], vec![Pre::Version("timetables/Class_1A", "1")]),
+            Now(at("2026-03-03T08:00:00Z")),
+            Commit(vec![w_set("users/k", json!({"at": server_timestamp(), "nested": {"at": server_timestamp()}}))], vec![]),
+            Commit(vec![w_update("users/k", json!({"at": server_timestamp()})), w_update("users/zzz", json!({"n": 1}))], vec![]),
+            Commit(vec![w_create("users/c", json!({}))], vec![]),
+            Commit(vec![w_set("users/c", json!({"n": 1}))], vec![Pre::Current("users/c"), Pre::Missing("users/q")]),
+            Commit(vec![w_set("users/q", json!({}))], vec![Pre::Current("users/c"), Pre::Version("users/c", "bogus")]),
+            Commit(vec![w_delete("users/c"), w_set("users/c", json!({"x": 1}))], vec![]),
+            Commit(vec![w_update("users/d", json!({"n": delete_field()}))], vec![]),
+            Commit(vec![w_set("users/d", json!({"arr": [{"b": 1, "a": 2}]}))], vec![]),
+            Commit(vec![w_update("users/d", json!({"arr": array_union(vec![json!({"a": 2, "b": 1})])}))], vec![]),
+            Commit(vec![w_update("users/d", json!({"arr": array_remove(vec![json!({"a": 2, "b": 1.0})])}))], vec![]),
+            Commit(vec![w_set("users/g", json!({})), w_delete("users/g")], vec![]),
+        ]
+    }
+
+    const PATHS: &[&str] = &[
+        "users/a", "users/b", "users/c", "users/d", "users/e", "users/f", "users/g", "users/h", "users/k", "users/q",
+        "users/zzz", "users/missing", "users/nonexistent", "users/a/tokens/t1", "users/a/tokens/t2", "system/x",
+        "timetables/Class_1A", "timetables/Class_1B", "aggregates/changes_Actual",
+    ];
+
+    fn queries() -> Vec<(&'static str, Query)> {
+        vec![
+            ("users", Query::new()),
+            ("users", Query::new().filter("n", Op::Eq, json!(3))),
+            ("users", Query::new().filter("n", Op::Ne, json!(3))),
+            ("users", Query::new().filter("n", Op::Lt, json!(5))),
+            ("users", Query::new().filter("n", Op::Le, json!(5))),
+            ("users", Query::new().filter("n", Op::Gt, json!(1))),
+            ("users", Query::new().filter("n", Op::Ge, json!(1))),
+            ("users", Query::new().filter("tags", Op::ArrayContains, json!("x"))),
+            ("users", Query::new().filter("n", Op::In, json!([1, 3, "s", 2.0]))),
+            ("users", Query::new().filter("nested.deep.y", Op::Eq, json!(2))),
+            ("users", Query::new().order("n", Dir::Asc)),
+            ("users", Query::new().order("n", Dir::Desc).limit(2)),
+            ("users", Query::new().order("n", Dir::Asc).start_after(vec![json!(2)])),
+            ("users", Query::new().order("n", Dir::Desc).start_after(vec![json!(3)]).limit(3)),
+            ("users", Query::new().filter("n", Op::Gt, json!(0)).limit(2)),
+            ("users", Query::new().select(&["n", "nested.deep"])),
+            ("users/a/tokens", Query::new()),
+            ("timetables", Query::new().order("n", Dir::Desc)),
+            ("aggregates", Query::new()),
+            ("system", Query::new()),
+            ("", Query::new()),
+        ]
+    }
+
+    fn outcome(r: &AppResult<bool>) -> String {
+        match r {
+            Ok(b) => format!("ok {b}"),
+            Err(AppError::Conflict(_)) => "conflict".into(),
+            Err(AppError::NotFound(_)) => "not found".into(),
+            Err(e) => format!("other: {e}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn same_answers_as_memory_store() {
+        let mem = MemoryStore::new();
+        let sql = SqliteStore::open_in_memory().unwrap();
+        let mut outcomes = Vec::new();
+        let steps = script();
+        assert!(steps.len() >= 40);
+        for (i, step) in steps.into_iter().enumerate() {
+            match step {
+                Step::Now(t) => {
+                    *mem.now.lock().unwrap() = Some(t);
+                    sql.set_now(Some(t));
+                }
+                Step::Commit(writes, pres) => {
+                    let mut preconditions = Vec::new();
+                    for p in pres {
+                        preconditions.push(match p {
+                            Pre::Current(path) => Precondition { path: path.into(), version: mem.get_doc(path).await.unwrap().map(|d| d.version) },
+                            Pre::Missing(path) => Precondition { path: path.into(), version: None },
+                            Pre::Version(path, v) => Precondition { path: path.into(), version: Some(v.into()) },
+                        });
+                    }
+                    let a = mem.commit(writes.clone(), preconditions.clone()).await;
+                    let b = sql.commit(writes, preconditions).await;
+                    assert_eq!(outcome(&a), outcome(&b), "step {i}");
+                    outcomes.push(outcome(&a));
+                }
+            }
+            for p in PATHS {
+                assert_eq!(mem.get_doc(p).await.unwrap(), sql.get_doc(p).await.unwrap(), "step {i}: {p}");
+            }
+        }
+        for kind in ["ok true", "ok false", "conflict", "not found"] {
+            assert!(outcomes.iter().any(|o| o == kind), "the script never gives {kind}");
+        }
+        for (collection, query) in queries() {
+            let a = mem.list(collection, query.clone()).await.unwrap();
+            let b = sql.list(collection, query.clone()).await.unwrap();
+            assert_eq!(a, b, "list of {collection:?} with {query:?}");
+            assert_eq!(mem.count(collection, query.clone()).await.unwrap(), sql.count(collection, query).await.unwrap());
+        }
+        assert!(!mem.dump().is_empty());
+    }
+
+    // ---- persistence, sharing, atomicity
+
+    #[tokio::test]
+    async fn documents_and_versions_survive_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db.sqlite");
+        let before = {
+            let s = SqliteStore::open(&path).unwrap();
+            assert_eq!(s.path(), Some(path.as_path()));
+            s.set("users/a", json!({ "n": 1 })).await.unwrap();
+            s.get_doc("users/a").await.unwrap().unwrap()
+        };
+        let s = SqliteStore::open(&path).unwrap();
+        assert_eq!(s.get_doc("users/a").await.unwrap(), Some(before.clone()));
+        s.set("users/b", json!({})).await.unwrap();
+        let b = s.get_doc("users/b").await.unwrap().unwrap();
+        assert!(b.version.parse::<i64>().unwrap() > before.version.parse::<i64>().unwrap());
+    }
+
+    #[tokio::test]
+    async fn two_stores_on_one_file_share_data_and_versions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db.sqlite");
+        let a = SqliteStore::open(&path).unwrap();
+        let b = SqliteStore::open(&path).unwrap();
+        a.set("system/x", json!({ "v": 1 })).await.unwrap();
+        let seen = b.get_doc("system/x").await.unwrap().unwrap();
+        assert_eq!(seen.data, json!({ "v": 1 }));
+        a.set("system/x", json!({ "v": 2 })).await.unwrap();
+        let stale = Precondition { path: "system/x".into(), version: Some(seen.version) };
+        assert!(!b.commit(vec![w_set("system/x", json!({ "v": 3 }))], vec![stale]).await.unwrap());
+        assert_eq!(b.get("system/x").await.unwrap().unwrap(), json!({ "v": 2 }));
+        let mut versions = Vec::new();
+        for i in 0..6 {
+            let s = if i % 2 == 0 { &a } else { &b };
+            s.set("system/y", json!({ "i": i })).await.unwrap();
+            versions.push(a.get_doc("system/y").await.unwrap().unwrap().version.parse::<i64>().unwrap());
+        }
+        assert!(versions.windows(2).all(|w| w[0] < w[1]), "{versions:?}");
+    }
+
+    #[tokio::test]
+    async fn failed_writes_leave_nothing_and_keep_the_counter() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        s.set("system/x", json!({ "v": 1 })).await.unwrap();
+        let failed = s.commit(vec![w_set("users/a", json!({})), w_create("system/x", json!({}))], vec![]).await;
+        assert!(matches!(failed, Err(AppError::Conflict(_))));
+        assert_eq!(s.get_doc("users/a").await.unwrap(), None);
+        let failed = s.commit(vec![w_set("users/b", json!({}))], vec![Precondition { path: "system/x".into(), version: Some("99".into()) }]).await;
+        assert!(!failed.unwrap());
+        assert_eq!(s.get_doc("users/b").await.unwrap(), None);
+        assert_eq!(s.get_doc("system/x").await.unwrap().unwrap().version, "1");
+        s.set("system/y", json!({})).await.unwrap();
+        assert_eq!(s.get_doc("system/y").await.unwrap().unwrap().version, "2");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_read_modify_write_loses_no_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db.sqlite");
+        let seed = SqliteStore::open(&path).unwrap();
+        seed.set("system/counter", json!({ "n": 0 })).await.unwrap();
+        let mut tasks = Vec::new();
+        for _ in 0..16 {
+            // one connection per task: the writers really contend on the file
+            let store = SqliteStore::open(&path).unwrap();
+            tasks.push(tokio::spawn(async move {
+                for _ in 0..25 {
+                    loop {
+                        let doc = store.get_doc("system/counter").await.unwrap().unwrap();
+                        let n = doc.data["n"].as_i64().unwrap();
+                        let precondition = Precondition { path: "system/counter".into(), version: Some(doc.version) };
+                        let written = store
+                            .commit(vec![w_set("system/counter", json!({ "n": n + 1 }))], vec![precondition])
+                            .await
+                            .unwrap();
+                        if written {
+                            break;
+                        }
+                    }
+                }
+            }));
+        }
+        for t in tasks {
+            t.await.unwrap();
+        }
+        assert_eq!(seed.get("system/counter").await.unwrap().unwrap(), json!({ "n": 400 }));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn new_file_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db.sqlite");
+        let s = SqliteStore::open(&path).unwrap();
+        s.set("users/a", json!({})).await.unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    #[tokio::test]
+    async fn invalid_json_row_is_a_store_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db.sqlite");
+        let s = SqliteStore::open(&path).unwrap();
+        s.set("users/ok", json!({})).await.unwrap();
+        {
+            let raw = Connection::open(&path).unwrap();
+            raw.execute("INSERT INTO docs (path, collection, data, version) VALUES ('users/bad', 'users', '{not json', 1)", []).unwrap();
+        }
+        assert!(matches!(s.get_doc("users/bad").await, Err(AppError::Store(_))));
+        assert!(matches!(s.list("users", Query::new()).await, Err(AppError::Store(_))));
+        assert!(s.get_doc("users/ok").await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn add_creates_a_document_with_a_generated_id() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        let path = s.add("tokens", json!({ "token": "t" })).await.unwrap();
+        assert!(path.starts_with("tokens/"));
+        let doc = s.get_doc(&path).await.unwrap().unwrap();
+        assert_eq!(doc.id, path.trim_start_matches("tokens/"));
+        assert_eq!(doc.data, json!({ "token": "t" }));
+        assert_eq!(s.count("tokens", Query::new()).await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn server_timestamp_uses_set_now() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        let t = at("2026-05-06T07:08:09.010Z");
+        s.set_now(Some(t));
+        s.set("c/a", json!({ "at": server_timestamp() })).await.unwrap();
+        assert_eq!(s.get("c/a").await.unwrap().unwrap()["at"], ts(t));
     }
 }
