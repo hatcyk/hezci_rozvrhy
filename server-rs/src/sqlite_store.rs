@@ -57,6 +57,15 @@ impl SqliteStore {
         Ok(Self { conn: Arc::new(Mutex::new(conn)), path: None, now: Arc::new(Mutex::new(None)) })
     }
 
+    /// True when the database holds no document at all, in any collection (a damaged row
+    /// counts as a document).
+    pub async fn is_empty(&self) -> AppResult<bool> {
+        blocking(Arc::clone(&self.conn), |conn| {
+            conn.query_row("SELECT NOT EXISTS (SELECT 1 FROM docs)", [], |r| r.get::<_, bool>(0)).map_err(store_err)
+        })
+        .await
+    }
+
     /// The file this store was opened on (`None` for a database in memory).
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
@@ -205,12 +214,27 @@ fn check_schema(conn: &Connection) -> Result<(), InitError> {
 }
 
 /// Runs database work on the blocking pool with the connection locked.
+///
+/// The work runs to its end even when the calling future is dropped (`spawn_blocking` cannot
+/// be cancelled): a commit is then applied or not, as a whole, and its answer is lost.
 async fn blocking<T, F>(conn: Arc<Mutex<Connection>>, f: F) -> AppResult<T>
 where
     F: FnOnce(&mut Connection) -> AppResult<T> + Send + 'static,
     T: Send + 'static,
 {
-    tokio::task::spawn_blocking(move || f(&mut lock(&conn))).await.map_err(store_err)?
+    tokio::task::spawn_blocking(move || {
+        let mut conn = lock(&conn);
+        // Every transaction is a rusqlite `Transaction`, rolled back when it is dropped, also
+        // while a panic unwinds. Should one still be open (its ROLLBACK failed), it is ended
+        // here, or every later commit would fail ("cannot start a transaction within a
+        // transaction").
+        if !conn.is_autocommit() {
+            let _ = conn.execute_batch("ROLLBACK");
+        }
+        f(&mut conn)
+    })
+    .await
+    .map_err(store_err)?
 }
 
 /// The stored JSON of a document. Every document is an object (`MemoryStore` can hold nothing
@@ -336,7 +360,32 @@ impl Store for SqliteStore {
     }
 
     async fn count(&self, collection: &str, query: Query) -> AppResult<usize> {
+        // Not `SELECT COUNT(*)`, also without filters: it would count a damaged row that makes
+        // `list` fail. (5000 user documents: `list` 11 ms, `COUNT(*)` 0.2 ms.)
         Ok(self.list(collection, query).await?.len())
+    }
+
+    /// One read transaction: the documents are one snapshot (never half of a commit of another
+    /// handle or process), read in one trip to the blocking pool. Order and `None`s as `get_doc`.
+    async fn get_many(&self, paths: &[String]) -> AppResult<Vec<Option<Doc>>> {
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let paths = paths.to_vec();
+        blocking(Arc::clone(&self.conn), move |conn| {
+            // deferred: the snapshot is taken by the first read and kept to the end
+            let tx = conn.transaction().map_err(store_err)?;
+            let mut out = Vec::with_capacity(paths.len());
+            for path in paths {
+                out.push(read_row(&tx, &path)?.map(|(data, version)| {
+                    let id = id_of(&path).to_string();
+                    Doc { path, id, data, version: version.to_string() }
+                }));
+            }
+            tx.commit().map_err(store_err)?;
+            Ok(out)
+        })
+        .await
     }
 
     async fn commit(&self, writes: Vec<Write>, preconditions: Vec<Precondition>) -> AppResult<bool> {
@@ -748,6 +797,77 @@ mod tests {
         assert_eq!(mode, 0o600);
     }
 
+    // ---- failures in production
+
+    #[tokio::test]
+    async fn is_empty_sees_every_collection() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        assert!(s.is_empty().await.unwrap());
+        s.set("whatever/x", json!({})).await.unwrap();
+        assert!(!s.is_empty().await.unwrap());
+        s.delete("whatever/x").await.unwrap();
+        assert!(s.is_empty().await.unwrap());
+        s.set("a/b/c/d", json!({ "n": 1 })).await.unwrap();
+        assert!(!s.is_empty().await.unwrap(), "a subcollection document counts");
+    }
+
+    #[tokio::test]
+    async fn a_full_disk_rolls_the_commit_back_and_the_store_stays_usable() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = SqliteStore::open(&dir.path().join("db.sqlite")).unwrap();
+        s.set("c/small", json!({ "n": 1 })).await.unwrap();
+        let pages: i64 = lock(&s.conn).query_row("PRAGMA page_count", [], |r| r.get(0)).unwrap();
+        // the file may not grow any more: SQLITE_FULL as on a full disk
+        lock(&s.conn).query_row(&format!("PRAGMA max_page_count = {pages}"), [], |_| Ok(())).unwrap();
+        let big = "x".repeat(200_000);
+        let r = s.commit(vec![w_set("c/first", json!({ "n": 2 })), w_set("c/big", json!({ "pad": big }))], vec![]).await;
+        match &r {
+            Err(AppError::Store(m)) => assert!(m.contains("full"), "{m}"),
+            other => panic!("expected a store error, got {other:?}"),
+        }
+        assert!(lock(&s.conn).is_autocommit(), "the transaction was left open");
+        assert_eq!(s.get_doc("c/first").await.unwrap(), None, "half of the failed commit is visible");
+        assert_eq!(s.get_doc("c/small").await.unwrap().unwrap().version, "1");
+        // small writes still fit, the counter continues without a gap
+        s.update("c/small", json!({ "n": 3 })).await.unwrap();
+        assert_eq!(s.get_doc("c/small").await.unwrap().unwrap().version, "2");
+        lock(&s.conn).query_row("PRAGMA max_page_count = 1073741823", [], |_| Ok(())).unwrap();
+        s.set("c/big", json!({ "pad": "x".repeat(200_000) })).await.unwrap();
+        assert_eq!(s.count("c", Query::new()).await.unwrap(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_panic_inside_a_transaction_rolls_it_back_and_the_store_stays_usable() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        s.set("c/a", json!({ "n": 1 })).await.unwrap();
+        let r: AppResult<()> = blocking(Arc::clone(&s.conn), |conn| {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(store_err)?;
+            tx.execute("UPDATE docs SET data = '{\"n\":99}' WHERE path = 'c/a'", []).map_err(store_err)?;
+            panic!("a bug in the middle of a commit");
+        })
+        .await;
+        assert!(matches!(r, Err(AppError::Store(_))), "{r:?}");
+        assert!(s.conn.is_poisoned(), "the panic happened while the connection was locked");
+        assert!(lock(&s.conn).is_autocommit());
+        assert_eq!(s.get("c/a").await.unwrap().unwrap(), json!({ "n": 1 }));
+        s.update("c/a", json!({ "n": increment(1) })).await.unwrap();
+        assert_eq!(s.get("c/a").await.unwrap().unwrap(), json!({ "n": 2 }));
+    }
+
+    #[tokio::test]
+    async fn a_transaction_left_open_is_rolled_back_by_the_next_call() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        blocking(Arc::clone(&s.conn), |conn| {
+            conn.execute_batch("BEGIN IMMEDIATE; INSERT INTO docs VALUES ('c/ghost', 'c', '{}', 1);").map_err(store_err)
+        })
+        .await
+        .unwrap();
+        assert!(!lock(&s.conn).is_autocommit());
+        assert_eq!(s.get_doc("c/ghost").await.unwrap(), None);
+        s.set("c/a", json!({})).await.unwrap();
+        assert_eq!(s.count("c", Query::new()).await.unwrap(), 1);
+    }
+
     #[tokio::test]
     async fn connection_does_not_trust_the_schema_of_the_file() {
         let s = SqliteStore::open_in_memory().unwrap();
@@ -759,6 +879,25 @@ mod tests {
             .query_row("SELECT * FROM pragma_trusted_schema, pragma_synchronous", [], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap();
         assert_eq!((trusted, sync), (0, 1), "trusted_schema off, synchronous NORMAL");
+    }
+
+    #[tokio::test]
+    async fn get_many_keeps_order_gaps_and_repeats_like_the_default() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        let m = MemoryStore::new();
+        for st in [&s as &dyn Store, &m as &dyn Store] {
+            st.set("c/a", json!({ "x": 1 })).await.unwrap();
+            st.set("c/b", json!({ "x": 2 })).await.unwrap();
+        }
+        let paths: Vec<String> = ["c/b", "c/none", "c/a", "c/b", "", "c"].iter().map(|p| p.to_string()).collect();
+        assert_eq!(s.get_many(&paths).await.unwrap(), m.get_many(&paths).await.unwrap());
+        assert!(s.get_many(&[]).await.unwrap().is_empty());
+        {
+            let raw = lock(&s.conn);
+            raw.execute("INSERT INTO docs VALUES ('c/bad', 'c', '[1]', 7)", []).unwrap();
+        }
+        let r = s.get_many(&["c/a".to_string(), "c/bad".to_string()]).await;
+        assert!(matches!(r, Err(AppError::Store(_))), "{r:?}");
     }
 
     #[tokio::test]

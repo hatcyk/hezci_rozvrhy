@@ -67,6 +67,10 @@ impl Store for Fx {
     async fn count(&self, collection: &str, query: Query) -> AppResult<usize> {
         self.store.count(collection, query).await
     }
+    // SqliteStore overrides it (one snapshot): the fixture must not fall back to the default
+    async fn get_many(&self, paths: &[String]) -> AppResult<Vec<Option<Doc>>> {
+        self.store.get_many(paths).await
+    }
     async fn commit(&self, writes: Vec<Write>, preconditions: Vec<Precondition>) -> AppResult<bool> {
         self.store.commit(writes, preconditions).await
     }
