@@ -102,7 +102,17 @@ marks, or one it marked before; the real server refuses to start on a marked one
 `FIREBASE_SERVICE_ACCOUNT` is still needed with `STORE=sqlite`: it signs the custom tokens of
 `/api/auth` and sends the FCM messages.
 
+The server and every tool read `.env` of the working directory with the rules of the Node
+server's `dotenv` (`src/dotenv.rs`, a port checked against the package on 2,397 cases,
+`tests/dotenv_cases.rs`): one file serves both servers, and a value the Node server reads as
+`pa$$ word` must not arrive here expanded, cut or not at all. A file the two would read
+differently (U+2028/U+2029 line separators) is refused. Variables of the process win over the file.
+
 ## Moving the data
+
+On the Hestia hosting the whole move is scripted, with a rehearsal on a copy and an undo:
+`deploy/hestia/rust-rehearsal.sh` and `rust-switch.sh`, described step by step in DEPLOYMENT.md
+4.13. They run the commands of this chapter; what follows is what each of them does.
 
 The documents move once from Firestore into the SQLite file: by the operator, on the server, with
 the old server stopped. Nothing here ever writes to Firestore. The recommended way splits the work:
@@ -207,6 +217,21 @@ server and start the old one with its jobs: it finds Firestore as it was, plus w
 deployment wrote. What users did on the new server meanwhile (subscriptions, settings) exists only
 in the SQLite file and does not come back with it. To start the move over, delete the SQLite file
 with its `-wal` and `-shm` files.
+
+### Checking the outside services before the move
+
+Two things can be tried against the real services without changing anything a visitor sees, and
+the rehearsal does both:
+
+- `run_prefetch` with `DATABASE_PATH` pointing at a scratch database logs in to Bakaláři and
+  reads every timetable; `import_firestore --check --only definitions,timetables` then shows
+  whether the Rust parser stored what the Node parser stored. The tool sends no notification.
+- `check_push [--limit N]` asks FCM to validate (never deliver) the change notification for the
+  first stored device token of up to N users, with the server's own message builder and
+  credentials. It prints counts and refusal codes only. Exit 0: at least one accepted and nothing
+  refused for a reason of ours; 3: no token FCM still knows; 1: refused.
+
+`server --version` prints the commit a build was made from.
 
 ### What is not verified
 

@@ -183,7 +183,7 @@ async function deployment(t) {
         /** tar + checksum of a build made of the stand-ins, as the workflow makes it. */
         archive({ commit = 'abc123def4567890', without = [] } = {}) {
             const build = fs.mkdtempSync(path.join(base, 'build', 'b-'));
-            const tools = { server: STUB_SERVER, import_firestore: STUB_IMPORT, check_push: STUB_PUSH, run_prefetch: STUB_PREFETCH };
+            const tools = { server: STUB_SERVER, import_firestore: STUB_IMPORT, check_push: STUB_PUSH, run_prefetch: STUB_PREFETCH, cleanup: stubTool('cleanup', 'exit "$code"') };
             for (const [name, source] of Object.entries(tools)) if (!without.includes(name)) fs.writeFileSync(path.join(build, name), source, { mode: 0o755 });
             fs.writeFileSync(path.join(build, 'BUILD'), `commit=${commit}\nbuilt=2026-12-18T10:00:00Z\n`);
             const file = path.join(build, 'server.tar.gz');
@@ -498,6 +498,57 @@ c.commit()
     const missing = run();
     assert.equal(missing.status, 1);
     assert.match(missing.stderr, /no database at/);
+});
+
+test('DEPLOYMENT.md 4.13 names what exists: scripts, tools of the build, workflows, the closed rules', () => {
+    const guide = fs.readFileSync(path.join(ROOT, 'DEPLOYMENT.md'), 'utf8');
+    const start = guide.indexOf('### 4.13 Rust server se SQLite');
+    assert.notEqual(start, -1);
+    const section = guide.slice(start);
+    assert.ok(section.length > 3000);
+
+    for (const script of new Set(section.match(/deploy\/hestia\/[\w-]+\.sh/g))) {
+        assert.ok(fs.existsSync(path.join(ROOT, script)), `${script} exists`);
+    }
+    for (const script of ['rust-install.sh', 'rust-rehearsal.sh', 'rust-switch.sh', 'rust-back.sh', 'rust-backup.sh']) {
+        assert.ok(section.includes(`deploy/hestia/${script}`), `${script} is described`);
+    }
+    // the flags the guide shows are the flags the switch takes
+    const switchSource = fs.readFileSync(path.join(HESTIA, 'rust-switch.sh'), 'utf8');
+    for (const flag of new Set(section.match(/--(?:confirm|accept-differences|allow-prefetch-failure)/g))) {
+        assert.ok(switchSource.includes(`${flag})`), flag);
+    }
+    // every tool run from ../rust/current is in the archive the workflow builds and the installer checks
+    const workflow = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'rust.yml'), 'utf8');
+    const built = workflow.match(/tools="([^"]+)"/)[1].split(' ');
+    const installer = fs.readFileSync(path.join(HESTIA, 'rust-install.sh'), 'utf8');
+    const required = installer.match(/for tool in ([^;]+); do\n\s+\[ -f "\$incoming/)[1].split(' ');
+    const used = [...new Set([...section.matchAll(/\.\.\/rust\/current\/(\w+)/g)].map((m) => m[1]))];
+    assert.deepEqual(used.sort(), ['cleanup', 'run_prefetch', 'server']);
+    for (const tool of used) {
+        assert.ok(built.includes(tool), `${tool} is built`);
+        assert.ok(required.includes(tool), `${tool} is required by the installer`);
+        assert.ok(fs.existsSync(path.join(ROOT, 'server-rs', 'src', 'bin', `${tool}.rs`)), `${tool} is a binary of the crate`);
+    }
+    // the two cron lines: one job each, with a lock and a log outside the checkout, no % (the panel)
+    const cron = section.split('\n').map((l) => l.trim()).filter((l) => /^\d+ \d+ \* \* \* cd /.test(l));
+    assert.equal(cron.length, 2);
+    for (const line of cron) {
+        assert.match(line, /^\d+ \d+ \* \* \* cd \/home\/UZIVATEL\/web\/[\w.-]+\/private\/nodeapp && (RUN_TRIGGER=cron )?\/usr\/bin\/flock -n \.\.\/cron-[\w]+\.lock \S+ >> \.\.\/logs\/[\w-]+\.log 2>&1$/);
+        assert.doesNotMatch(line, /[%`]/);
+    }
+    // the workflows the guide tells to disable exist and are the scheduled ones that write or send
+    for (const name of ['prefetch.yml', 'process-notifications.yml', 'cleanup.yml']) {
+        assert.ok(section.includes(`gh workflow disable ${name}`), name);
+        assert.match(fs.readFileSync(path.join(ROOT, '.github', 'workflows', name), 'utf8'), /^\s+schedule:/m, `${name} is scheduled`);
+    }
+    assert.ok(section.includes('firestore.rules.closed'));
+});
+
+test('firestore.rules.closed: one rule, nothing is allowed', () => {
+    const rules = fs.readFileSync(path.join(ROOT, 'firestore.rules.closed'), 'utf8').replace(/^\s*\/\/.*$/gm, '');
+    assert.deepEqual(rules.match(/allow [^;]+;/g), ['allow read, write: if false;']);
+    assert.deepEqual(rules.match(/match \S+/g), ['match /databases/{database}/documents', 'match /{document=**}']);
 });
 
 test('the scripts name no deployment and print no token', opts, () => {

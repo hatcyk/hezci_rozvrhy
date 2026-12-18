@@ -27,7 +27,7 @@ incoming="$RUST_DIR/releases/.incoming-$$"
 rm -rf "$incoming"; mkdir "$incoming"
 trap 'rm -rf "$incoming"' EXIT
 tar -xzf "$archive" -C "$incoming"
-for tool in server import_firestore check_push run_prefetch BUILD; do
+for tool in server import_firestore check_push run_prefetch cleanup BUILD; do
     [ -f "$incoming/$tool" ] || fail "the archive has no '$tool': not a build of the Rust server"
 done
 chmod 755 "$incoming"

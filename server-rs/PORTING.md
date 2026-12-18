@@ -28,7 +28,8 @@ so the existing frontend (`public/`) works against either server.
 - `ports::Messaging` instead of `admin.messaging().send`.
 - `ports::HttpFetch` instead of axios (Bakaláři, GitHub API).
 - `ports::Clock` instead of `new Date()` / `Date.now()`.
-- `config::Config` instead of `process.env`.
+- `config::Config` instead of `process.env`. `.env` is read by `dotenv.rs` with the rules of the
+  `dotenv` package and merged into the `Config`, never into the process environment.
 - `state::AppState` carries all of them; functions take what they need
   (`&dyn Store`, `&dyn Clock`, ...) or `&AppState`.
 

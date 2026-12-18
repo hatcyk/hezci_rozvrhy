@@ -1,0 +1,16 @@
+rules_version = '2';
+
+// Firestore rules for a deployment that moved to the Rust server with its SQLite file
+// (DEPLOYMENT.md 4.13, step 8). Nothing in a browser reads Firestore any more: the frontend
+// gets its data from /api/data. Deploy this file INSTEAD of firestore.rules once the switch
+// is done and no browser runs the old frontend. To go back, deploy firestore.rules again.
+//
+// The server (Admin SDK, service account) is not bound by rules: the export for a later
+// comparison and the return to the Node server keep working.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

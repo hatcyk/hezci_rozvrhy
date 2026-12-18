@@ -153,7 +153,8 @@ test('DEPLOYMENT.md kapitola 4 ukazuje přesně řádky z crontab.hestia', () =>
 
 test('deploy/hestia/env.example: jen proměnné, které kód čte, bez skutečných hodnot', () => {
     const src = fs.readFileSync(path.join(DIR, 'env.example'), 'utf8');
-    const code = ['index.js', 'backend', 'routes', 'scripts'].flatMap(function list(rel) {
+    // the Node server and, for the lines the switch writes (4.13), the settings of the Rust server
+    const code = ['index.js', 'backend', 'routes', 'scripts', 'server-rs/src/bootstrap.rs', 'server-rs/src/config.rs'].flatMap(function list(rel) {
         const abs = path.join(ROOT, rel);
         if (fs.statSync(abs).isFile()) return [fs.readFileSync(abs, 'utf8')];
         return fs.readdirSync(abs).flatMap((f) => list(path.join(rel, f)));

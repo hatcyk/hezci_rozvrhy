@@ -1566,3 +1566,187 @@ Navržený postup:
 Varianta B (jednorázový převod identity na nový původ, 3.3) by uživatelům
 nastavení i upozornění přenesla. Musela by být hotová a vyzkoušená na
 telefonech dřív, než se Vercel vypne, protože potřebuje oba původy zároveň.
+
+### 4.13 Rust server se SQLite: přepnutí
+
+Backend existuje i v Rustu (`server-rs/`). Chová se navenek stejně jako Node
+server, ale data drží v jednom souboru SQLite na serveru místo Firestore.
+Firebase zůstává jen pro přihlášení (vlastní tokeny) a doručování upozornění
+(FCM). Smlouva o datech a převod jsou v `server-rs/STORAGE.md`.
+
+**Stav 18. 12. 2026: připraveno, nepřepnuto.** Na Hestii běží Node server.
+Skripty jsou vyzkoušené na kopii rozložení hostingu s náhradami za pm2,
+Firebase a Bakaláře (`test/hestia-rust.test.js`, i na Ubuntu 24.04 v CI).
+Proti skutečnému Firebase, FCM a Bakalářům Rust server ještě neběžel, to
+ověří až zkouška nanečisto (krok 3).
+
+Proč: Node server zabírá na Hestii 181 MB ve dvou procesech (`npm start`
+68 MB, `node index.js` 113 MB; změřeno 18. 12.). Rust server se školními daty
+měl lokálně 16 MB a startuje za 30 ms místo 400 ms (`tools/bench/results/`).
+Čtení i zápisy jdou na místní disk, takže odpadá denní limit čtení Firestore.
+
+**Co kde je** (`APP` = `~/web/rozvrhy.baratslab.eu/private/nodeapp`):
+
+| Cesta | Co |
+|---|---|
+| `APP/.env` | nastavení obou serverů; řádek `SERVER_IMPL=rust` rozhoduje, který běží |
+| `APP/../rust/releases/<čas>-<commit>/` | nainstalovaná sestavení (tři poslední) |
+| `APP/../rust/current` | odkaz na sestavení, které se spouští |
+| `APP/../data/lepsi-rozvrh.db` | databáze (adresář `0700`, soubor `0600`); obsahuje tokeny zařízení |
+| `APP/../backups/` | zálohy databáze (`rust-backup.sh`) |
+| `APP/../logs/rust-*.log` | záznamy zkoušky, přepnutí a záloh |
+
+Všechno mimo `APP` je mimo git i mimo web.
+
+**Jak se vybírá server.** `npm start` spouští `deploy/hestia/start.sh`. Ten
+pustí Rust server, když poslední řádek `SERVER_IMPL=` v `.env` říká `rust`,
+jinak `node index.js`. Start skript hostingu, `ecosystem.config.js` ani pm2
+se nemění, takže po restartu serveru i po přeinstalaci aplikace nastartuje
+správný server. Na přepnutém nasazení se Node server ani jeho úlohy
+(`scripts/run-prefetch.js` a další) odmítnou spustit: Firestore už nikdo
+neaktualizuje, druhý server by ukazoval staré rozvrhy a posílal každé
+upozornění podruhé.
+
+**Postup.** Kroky 1–3 nic nemění pro uživatele a jdou kdykoli. Kroky 4–6
+patří k sobě, dělej je v jednom dni mimo výuku.
+
+1. **Nasadit verzi s Rustem, Node běží dál.** Sloučit `rust` do `dev`
+   (a `main`) a nasadit podle 4.4. Nový frontend už nečte Firestore
+   z prohlížeče, ale přes `/api/data`, zatím z Node serveru.
+   **Mezi tímto krokem a přepnutím nech pár dní.** Kdo má v prohlížeči ještě
+   starý frontend, čte Firestore přímo a po přepnutí by viděl zamrzlá data.
+   Zda už starý frontend nikdo nepoužívá, ukáže Firebase konzole →
+   Firestore → Usage: čtení klesnou na čtení serveru.
+2. **Nainstalovat sestavení.** Sestavuje ho GitHub (workflow *Rust server*,
+   Ubuntu 24.04 jako na Hestii, s testy), na serveru Rust není potřeba.
+   ```bash
+   # na počítači: sestavení commitu, který je nasazený
+   gh run download <číslo běhu> -n lepsi-rozvrh-server-linux-x86_64 -D /tmp/rust-build
+   scp /tmp/rust-build/lepsi-rozvrh-server-linux-x86_64.tar.gz* UZIVATEL@SERVER:
+   # na serveru
+   cd ~/web/rozvrhy.baratslab.eu/private/nodeapp
+   deploy/hestia/rust-install.sh ~/lepsi-rozvrh-server-linux-x86_64.tar.gz
+   ```
+   Instalace ověří kontrolní součet, vyzkouší, že se binárka na serveru
+   spustí, a přepne odkaz `current`. Běžícího serveru se nedotkne.
+3. **Zkouška nanečisto.** `deploy/hestia/rust-rehearsal.sh`
+   Udělá totéž co přepnutí, ale do pomocné databáze a na volném portu 3902,
+   starý server běží dál:
+   export Firestore (jen čtení) → import → porovnání s Firestore čteným
+   Rustem → jeden sběr z Bakalářů Rustem a porovnání rozvrhů s těmi, které
+   uložil Node → Rust server na portu 3902 bez plánovače a přihlášení nového
+   návštěvníka přes skutečný Firebase → dotaz na FCM, zda by upozornění
+   přijal (`validate_only`, nic se nedoručí).
+   Vedlejší účinky: jedno kolo stahování stránek z Bakalářů navíc a jeden
+   prázdný uživatel ve Firebase Auth. Pomocný adresář s tokeny se na konci
+   smaže. Kód 0 = prošlo, 3 = prošlo s poznámkami (řádky `NOTE`), 1 = chyba.
+   Poznámky čti takto: pár rozdílů v `runs`, `system`, `changes` nebo
+   u uživatele, který právě něco změnil, je v pořádku (starý server mezitím
+   zapisoval). Stejné pole lišící se u mnoha rozvrhů znamená, že oba servery
+   čtou Bakaláře jinak. S tím nepřepínej, po přepnutí by to rozeslalo
+   upozornění na změny, které nejsou.
+4. **Vypnout úlohy mimo Hestii.** Na GitHubu z větve `main` dál běží
+   plánovaný sběr, upozornění a úklid proti Firestore. Dnes nevadí, obě
+   strany si odeslání hlídají ve stejné databázi. Po přepnutí by GitHub
+   posílal upozornění ze starých dat ve Firestore a Hestia z SQLite, tedy
+   každé dvakrát.
+   ```bash
+   gh workflow disable prefetch.yml
+   gh workflow disable process-notifications.yml
+   gh workflow disable cleanup.yml
+   ```
+   Na cron-job.org vypnout úlohy, které volají `prefetch.yml` a `/api/cron/*`
+   na Vercelu. `check-status.yml` a `keepalive.yml` nech (`keepalive` ručně
+   vypnuté workflow nezapíná, 4.9). Do přepnutí všechno dál dělá plánovač
+   Node serveru na Hestii, takže nevznikne mezera.
+5. **Přepnout.** `deploy/hestia/rust-switch.sh --confirm`
+   1. zastaví starý server (i jeho plánovač), od teď je web asi minutu mimo
+      provoz; kdo aplikaci má, dostane uloženou kopii,
+   2. exportuje Firestore do souboru,
+   3. importuje ho do `../data/lepsi-rozvrh.db`,
+   4. porovná databázi s Firestore (musí být stejné),
+   5. spustí jeden sběr Rustem (musí skončit `ok`),
+   6. připíše do `.env` `DATABASE_PATH` a `SERVER_IMPL=rust` a restartuje
+      proces v pm2,
+   7. ověří stránku, balík a celé přihlášení nového návštěvníka,
+   8. smaže exportní soubor (obsahuje tokeny zařízení).
+
+   **Když kterýkoli krok selže, skript všechno vrátí:** obnoví `.env`,
+   novou databázi odloží do `../data/failed-<čas>/` a spustí znovu Node
+   server. Do Firestore se nikdy nezapisuje. Záznam je v
+   `../logs/rust-switch-<čas>.log`. Skript doběhne i tehdy, když spadne
+   spojení SSH, výsledek je pak v záznamu.
+   `--accept-differences` pokračuje přes rozdíly z kroku 4 (jen pokud je
+   znáš ze zkoušky), `--allow-prefetch-failure` přes neúspěšný sběr (výpadek
+   Bakalářů).
+6. **Stará adresa na Vercelu.** Vercel po přepnutí dál podává Node server
+   nad Firestore, které už nikdo neaktualizuje: staré rozvrhy a nastavení,
+   která se do SQLite nedostanou. Přesměrování uživatele odpojí (3.2,
+   varianta C). Připravená je třetí cesta, **průchod**: větev `vercel-proxy`
+   obsahuje jen `vercel.json`, který každý požadavek na starou adresu
+   předá na `rozvrhy.baratslab.eu`. Prohlížeč zůstává na staré adrese se
+   svou identitou, upozorněními i nainstalovanou aplikací, ale obsluhuje ho
+   Hestia. Identita platí dál, protože oba původy používají stejný projekt
+   Firebase a uživatelé jsou po importu v SQLite.
+   - Pushnutí větve vytvoří na Vercelu jen náhled. Na jeho adrese ověř:
+     `curl -s <náhled>/api/status` vrací stav z Hestie, stránka se načte a
+     přihlásí, Cloudflare požadavky z Vercelu nezastavil (žádné 403
+     s `cf-mitigated`).
+   - Teprve potom Vercel → Settings → Git → **Production Branch** =
+     `vercel-proxy` a Redeploy. Návrat: Production Branch zpět na `main`.
+   - Hestia vidí u těchto požadavků adresu uzlu Vercelu, ne návštěvníka.
+     Týká se to jen limitu nových uživatelů na adresu (`NEW_USERS_PER_IP_LIMIT`)
+     a přihlášení do `/admin`; do administrace choď přes novou adresu.
+   - Proměnné Vercelu se servisním účtem (4.12, krok 3) pak už nejsou
+     potřeba a jdou smazat.
+7. **Cron v panelu Hestie** (CRON → Add job, 4.8). Úklid dosud běžel jen na
+   GitHubu proti Firestore, teď musí běžet tady proti SQLite. Zálohy jsou
+   nové: databáze je jeden soubor na jednom disku.
+   ```
+   17 2 * * * cd /home/UZIVATEL/web/rozvrhy.baratslab.eu/private/nodeapp && RUN_TRIGGER=cron /usr/bin/flock -n ../cron-cleanup.lock ../rust/current/cleanup >> ../logs/cron-cleanup.log 2>&1
+   20 3 * * * cd /home/UZIVATEL/web/rozvrhy.baratslab.eu/private/nodeapp && /usr/bin/flock -n ../cron-backup.lock deploy/hestia/rust-backup.sh >> ../logs/rust-backup.log 2>&1
+   ```
+   Záloha je kopie za běhu (`sqlite3` z Pythonu, CLI `sqlite3` na serveru
+   není), zkontrolovaná `PRAGMA integrity_check`, zabalená, 14 posledních.
+   Leží na stejném disku jako databáze: jednou za čas si poslední stáhni
+   (`scp`), obsahuje tokeny zařízení, takže patří jen tam, kam klíč
+   servisního účtu.
+8. **Zavřít Firestore pro prohlížeče.** Až je přepnuto a starý frontend
+   nikdo nepoužívá (krok 1), nasaď `firestore.rules.closed` (Firebase
+   konzole → Firestore → Rules, nebo `firebase deploy --only
+   firestore:rules` s tímto souborem). Zakáže všechno čtení i zápis
+   z prohlížeče. Server pravidla obchází, export pro kontrolu funguje dál.
+   Data ve Firestore nemaž, jsou záloha stavu ke dni přepnutí.
+
+**Po přepnutí.**
+
+- Nová verze: `git pull --ff-only` a `date > restart.txt` jako dřív (4.4).
+  Když se změnil `server-rs/`, nejdřív nainstaluj nové sestavení (krok 2).
+  `../rust/current/server --version` vypíše commit, ze kterého je.
+- Restart přes `restart.txt` pořád spouští `npm ci` a build (1–2 minuty),
+  protože to dělá start skript hostingu. `pm2 restart rozvrhy.baratslab.eu`
+  je hotový za vteřinu.
+- Ruční sběr: `cd` do `nodeapp`, `RUN_TRIGGER=manual ../rust/current/run_prefetch`.
+- Log serveru je dál `../logs/nodejs-out.log`, `/admin` funguje stejně.
+
+**Návrat.** `deploy/hestia/rust-back.sh --confirm` zastaví Rust server,
+odebere `SERVER_IMPL` z `.env` a spustí Node server nad Firestore. Vrátí se
+stav ke dni přepnutí: co uživatelé od té doby změnili (oblíbené, upozornění,
+noví uživatelé), zůstane jen v souboru SQLite. Potom znovu zapni workflow
+z kroku 4 (`gh workflow enable …`), na Vercelu vrať Production Branch a
+pravidla Firestore (`firestore.rules`).
+
+**Volitelně: start bez npm.** Po přepnutí proces dál startuje přes
+`npm start`, takže vedle 16 MB serveru zůstává 68 MB proces npm. Zbavit se
+ho jde úpravou `ecosystem.config.js` hostingu (`script:` na
+`…/nodeapp/deploy/hestia/start-rust.sh`, potom `pm2 delete
+rozvrhy.baratslab.eu`, `pm2 start ecosystem.config.js` a `pm2 save`).
+Frontend je v repozitáři sestavený, `npm ci` ani build Rust server
+nepotřebuje. Soubor ale patří hostingu a přeinstalace aplikace v panelu ho
+přepíše, proto to není součást přepnutí.
+
+**Co zkouška neověří.** Chování pod skutečným provozem ve špičce, doručení
+upozornění až na zařízení (FCM jen potvrdí, že by zprávu přijal) a
+plánovač Rust serveru v ostrém běhu. První školní den po přepnutí sleduj
+`/admin` (běhy s `trigger: cron`) a `curl -s
+https://rozvrhy.baratslab.eu/api/status`.
