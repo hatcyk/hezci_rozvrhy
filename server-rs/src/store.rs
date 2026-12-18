@@ -641,8 +641,10 @@ pub fn nests_deeper_than(value: &Value, limit: usize) -> bool {
 
 /// The outcome of the writes of one commit, applied in order: path -> new data, or `None` for
 /// a deleted document. Like Firestore, each write sees the result of the earlier writes of
-/// the commit; `read` gives the stored data of a path no earlier write touched. An error
-/// means nothing may be stored: `Conflict` for a `Create` of an existing
+/// the commit; `read` gives the stored data of a path no earlier write touched. A replacing
+/// `Set` and a `Delete` do not depend on the stored document and never call `read`, so a
+/// document that cannot be read (a damaged row of a SQLite file) can still be replaced or
+/// deleted. An error means nothing may be stored: `Conflict` for a `Create` of an existing
 /// document, `NotFound` for an `Update` of a missing one, `BadRequest` for a write whose
 /// document would nest deeper than `MAX_DEPTH` (after its sentinels are resolved), or an
 /// error of `read`.
@@ -655,6 +657,8 @@ pub(crate) fn stage_writes(
     for w in writes {
         let path = write_path(&w).to_string();
         let current = match pending.get(&path) {
+            // (`apply_plan` of a replacing set never looks at the old document)
+            _ if matches!(w, Write::Set { merge: false, .. } | Write::Delete { .. }) => None,
             Some(staged) => staged.clone(),
             None => read(&path)?,
         };
@@ -949,6 +953,27 @@ mod tests {
 
     fn stage(writes: Vec<Write>, read: impl FnMut(&str) -> AppResult<Option<Value>>) -> AppResult<BTreeMap<String, Option<Value>>> {
         stage_writes(writes, Utc::now(), read)
+    }
+
+    #[test]
+    fn replacing_set_and_delete_never_read_the_stored_document() {
+        let unreadable = |_: &str| -> AppResult<Option<Value>> { Err(AppError::Store("damaged".into())) };
+        let set = Write::Set { path: "c/a".into(), data: json!({ "v": 1 }), merge: false };
+        assert_eq!(stage(vec![set], unreadable).unwrap()["c/a"], Some(json!({ "v": 1 })));
+        assert_eq!(stage(vec![Write::Delete { path: "c/a".into() }], unreadable).unwrap()["c/a"], None);
+        // a write after them in the same commit sees their result, not the stored document
+        let set_then_update = vec![
+            Write::Set { path: "c/a".into(), data: json!({ "v": 1 }), merge: false },
+            Write::Update { path: "c/a".into(), fields: json!({ "w": 2 }) },
+        ];
+        assert_eq!(stage(set_then_update, unreadable).unwrap()["c/a"], Some(json!({ "v": 1, "w": 2 })));
+        for w in [
+            Write::Set { path: "c/a".into(), data: json!({}), merge: true },
+            Write::Update { path: "c/a".into(), fields: json!({ "v": 1 }) },
+            Write::Create { path: "c/a".into(), data: json!({}) },
+        ] {
+            assert!(matches!(stage(vec![w.clone()], unreadable), Err(AppError::Store(_))), "{w:?}");
+        }
     }
 
     fn nested(levels: usize) -> Value {

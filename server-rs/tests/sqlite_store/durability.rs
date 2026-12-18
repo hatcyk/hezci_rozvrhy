@@ -394,6 +394,46 @@ async fn update_of_a_row_whose_json_is_not_an_object_is_not_a_silent_overwrite()
 }
 
 #[tokio::test]
+async fn a_damaged_row_can_be_replaced_or_deleted_but_not_merged_updated_or_created() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = db(&dir);
+    let s = SqliteStore::open(&path).unwrap();
+    for (i, bad) in ["{oops", "[1,2]", "null", "\"str\""].iter().enumerate() {
+        let p = format!("users/bad{i}");
+        raw_insert(&path, &p, bad);
+        // the writes that build on the stored document fail loudly and write nothing
+        for w in [
+            Write::Set { path: p.clone(), data: json!({ "n": 1 }), merge: true },
+            Write::Update { path: p.clone(), fields: json!({ "n": 1 }) },
+            Write::Create { path: p.clone(), data: json!({ "n": 1 }) },
+        ] {
+            let r = s.commit(vec![Write::Set { path: "users/other".into(), data: json!({}), merge: false }, w.clone()], vec![]).await;
+            assert!(matches!(r, Err(AppError::Store(_))), "{bad}: {w:?} gave {}", kind(&r));
+            assert!(s.get_doc("users/other").await.unwrap().is_none());
+        }
+        assert!(matches!(s.get_doc(&p).await, Err(AppError::Store(_))), "{bad}: still damaged");
+        // a replacing set repairs it, also under a precondition on its version
+        let pre = Precondition { path: p.clone(), version: Some("1".into()) };
+        assert!(s.commit(vec![Write::Set { path: p.clone(), data: json!({ "fixed": i }), merge: false }], vec![pre]).await.unwrap());
+        assert_eq!(s.get(&p).await.unwrap().unwrap(), json!({ "fixed": i }));
+    }
+    raw_insert(&path, "users/gone", "{oops");
+    assert!(matches!(s.list("users", Query::new()).await, Err(AppError::Store(_))));
+    s.delete("users/gone").await.unwrap();
+    assert!(s.get_doc("users/gone").await.unwrap().is_none());
+    assert_eq!(s.list("users", Query::new()).await.unwrap().len(), 4, "the collection reads again");
+    // a set followed by an update in one commit never reads the damaged row
+    raw_insert(&path, "users/again", "[]");
+    s.batch(vec![
+        Write::Set { path: "users/again".into(), data: json!({ "a": 1 }), merge: false },
+        Write::Update { path: "users/again".into(), fields: json!({ "b": 2 }) },
+    ])
+    .await
+    .unwrap();
+    assert_eq!(s.get("users/again").await.unwrap().unwrap(), json!({ "a": 1, "b": 2 }));
+}
+
+#[tokio::test]
 async fn rows_with_odd_column_types_are_store_errors() {
     let dir = tempfile::tempdir().unwrap();
     let path = db(&dir);

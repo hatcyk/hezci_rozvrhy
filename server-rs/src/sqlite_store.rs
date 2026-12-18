@@ -110,22 +110,47 @@ where
     tokio::task::spawn_blocking(move || f(&mut lock(&conn))).await.map_err(store_err)?
 }
 
-fn parse_data(text: &str) -> AppResult<Value> {
-    serde_json::from_str(text).map_err(store_err)
+/// The stored JSON of a document. Every document is an object (`MemoryStore` can hold nothing
+/// else); a row holding anything else, or no JSON, is damage and an error.
+fn parse_data(path: &str, text: &str) -> AppResult<Value> {
+    match serde_json::from_str::<Value>(text) {
+        Ok(data @ Value::Object(_)) => Ok(data),
+        Ok(_) => Err(AppError::Store(format!("document {path} is not a JSON object"))),
+        Err(e) => Err(AppError::Store(format!("document {path} is not valid JSON: {e}"))),
+    }
 }
+
+const SELECT_ROW: &str = "SELECT data, version FROM docs WHERE path = ?1";
 
 /// Data and version of a row, `None` when the document is missing.
 fn read_row(conn: &Connection, path: &str) -> AppResult<Option<(Value, i64)>> {
     let row: Option<(String, i64)> = conn
-        .query_row("SELECT data, version FROM docs WHERE path = ?1", params![path], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        .prepare_cached(SELECT_ROW)
+        .and_then(|mut stmt| {
+            stmt.query_row(params![path], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).optional()
         })
-        .optional()
         .map_err(store_err)?;
     match row {
-        Some((text, version)) => Ok(Some((parse_data(&text)?, version))),
+        Some((text, version)) => Ok(Some((parse_data(path, &text)?, version))),
         None => Ok(None),
     }
+}
+
+/// The documents of a collection as stored, in the order of `list`, before any query.
+const SELECT_COLLECTION: &str = "SELECT path, data, version FROM docs WHERE collection = ?1";
+
+/// Calls `each` with every row of the collection, its data parsed; stops at the first error.
+fn for_each_row(conn: &Connection, collection: &str, mut each: impl FnMut(String, Value, i64)) -> AppResult<()> {
+    let mut stmt = conn.prepare_cached(SELECT_COLLECTION).map_err(store_err)?;
+    let rows = stmt
+        .query_map(params![collection], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))
+        .map_err(store_err)?;
+    for row in rows {
+        let (path, text, version) = row.map_err(store_err)?;
+        let data = parse_data(&path, &text)?;
+        each(path, data, version);
+    }
+    Ok(())
 }
 
 /// The commit: preconditions, staging, one new version for every row written.
@@ -195,23 +220,13 @@ impl Store for SqliteStore {
         let collection = collection.to_string();
         blocking(Arc::clone(&self.conn), move |conn| {
             let run = QueryRun::new(&query);
-            let mut stmt = conn
-                .prepare("SELECT path, data, version FROM docs WHERE collection = ?1")
-                .map_err(store_err)?;
-            let rows = stmt
-                .query_map(params![collection], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
-                })
-                .map_err(store_err)?;
             let mut docs = Vec::new();
-            for row in rows {
-                let (path, text, version) = row.map_err(store_err)?;
-                let data = parse_data(&text)?;
+            for_each_row(conn, &collection, |path, data, version| {
                 if run.accepts(&data) {
                     let id = id_of(&path).to_string();
                     docs.push(Doc { path, id, data, version: version.to_string() });
                 }
-            }
+            })?;
             Ok(run.finish(docs))
         })
         .await
