@@ -20,6 +20,7 @@ transaction are SQLite's.
 PRAGMA journal_mode = WAL;      -- readers do not block the writer, several processes may open the file
 PRAGMA synchronous  = NORMAL;   -- safe with WAL; a power cut can lose the last commits, never corrupt
 PRAGMA busy_timeout = 5000;     -- wait for another process (a job binary) instead of failing
+PRAGMA trusted_schema = OFF;    -- SQLite's advice: views and triggers of a file may not run functions with side effects
 
 CREATE TABLE IF NOT EXISTS docs (
     path       TEXT PRIMARY KEY,   -- "users/anon-…", "timetables/Class_1A_Actual"
@@ -43,9 +44,47 @@ CREATE TABLE IF NOT EXISTS meta (
   a write (`Conflict`, `NotFound`) rolls everything back.
 - Values are stored as written by the callers: timestamps as `{"$timestamp": "<RFC 3339>"}`,
   `server_timestamp()` resolved at commit time by `stage_writes`.
+- Depth limit (both stores, in `stage_writes`): a write whose document, after its sentinels are
+  resolved, nests maps and arrays deeper than `MAX_DEPTH` = 100 levels below the document's own
+  map (`{"a": {"b": [1]}}` is 2) fails with `AppError::BadRequest` naming the document path,
+  and nothing of the commit is written. serde_json reads at most 127 levels, so everything
+  stored can be read back. The user routes refuse a deeper list item themselves (400, see
+  `routes/validation.rs`). Firestore allows 20.
 - SQL is always parameterised; paths and collection names are data.
-- The file holds push tokens: on Unix it is created with mode 0600.
+- The file holds push tokens: on Unix a missing file is created with mode 0600. A symlink at the
+  path is followed (a dangling one gets a 0600 target); SQLite keeps `-wal`/`-shm` next to the
+  real file, where every connection looks for them.
 - rusqlite is synchronous: every call runs on the blocking pool (`tokio::task::spawn_blocking`).
+  The work runs to its end even when the caller's future is dropped (a timeout): a commit is then
+  applied or not as a whole, only its answer is lost.
+- A failed commit (busy timeout, full disk, a panic) is rolled back and leaves the store usable;
+  a transaction still open at the next call is rolled back first.
+
+Opening (`SqliteStore::open`):
+
+- Several processes may open one file at the same moment (the server and a job binary).
+  SQLite does not use the busy handler for every lock conflict of the first steps (switching to
+  WAL answers SQLITE_BUSY at once), so the initialisation is retried on SQLITE_BUSY /
+  SQLITE_LOCKED after a short random pause, within the 5 s budget. Tables and `meta` rows are
+  created in one `BEGIN IMMEDIATE` transaction.
+- A database whose `meta.schema` is higher than 1, not a number, or whose `meta` table has
+  another layout, is refused with `AppError::Store` before anything is written (not even the
+  journal mode). A lower or missing number opens.
+- `meta.version` is raised to the highest integer `docs.version` when it is lower, missing or not
+  a number (a restored or hand-edited file), so a new commit never repeats a stored version and
+  a stale precondition cannot hold. A healthy database is not written.
+
+Reading:
+
+- A row whose `data` is not valid JSON, or valid JSON that is not an object, is damage:
+  `AppError::Store` naming the path for `get_doc`, `get_many`, `list` and `count` of its
+  collection, and for every write that needs the stored document (update, merge, create). A
+  replacing set and a delete never read it, so they repair such a row.
+- `get_many` reads all paths in one read transaction: one snapshot, never half of another
+  handle's commit (`MemoryStore` keeps the trait default, one `get_doc` per path).
+- `count` is `list(...).len()`, also without filters: a `SELECT COUNT(*)` would count a damaged
+  row that makes `list` fail.
+- `is_empty()`: true when the file holds no row at all, in any collection.
 
 ## Configuration
 
