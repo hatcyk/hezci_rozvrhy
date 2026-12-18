@@ -2,6 +2,7 @@
 //! See PORTING.md for the conventions.
 
 pub mod config;
+pub mod dotenv;
 pub mod error;
 pub mod ports;
 pub mod state;

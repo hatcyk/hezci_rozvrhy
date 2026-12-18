@@ -99,19 +99,40 @@ fn create_private_dir(path: &Path) -> std::io::Result<()> {
 
 /// What every binary does first: read `.env` (as `require('dotenv').config()` did),
 /// start logging, and read the configuration from the environment.
+///
+/// Only `.env` of the working directory, with the rules of Node's dotenv (`crate::dotenv`): the
+/// file on the server is the one the Node server read. A variable of the process environment
+/// wins over the file, and the file never changes the process environment: every reader goes
+/// through `Config`. A file that cannot be read the way Node read it ends the process, since
+/// starting on half of the settings would look like a working server.
 pub fn init() -> Config {
-    // Only `.env` of the working directory, as Node's dotenv: `dotenvy::dotenv()` would also
-    // walk up the parent directories and could pick up the file of another checkout.
-    let _ = dotenvy::from_path(".env");
-    init_logging();
-    Config::from_env()
+    let env = match crate::dotenv::environment_with_file(std::path::Path::new(".env")) {
+        Ok(env) => env,
+        Err(reason) => {
+            eprintln!("Cannot read the settings: {reason}");
+            std::process::exit(1);
+        }
+    };
+    init_logging_at(env.get("RUST_LOG").map(String::as_str));
+    Config::from_map(env)
 }
 
 /// Log lines on stdout; `RUST_LOG` sets the level (default `info`). Safe to call twice.
 pub fn init_logging() {
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    init_logging_at(std::env::var("RUST_LOG").ok().as_deref());
+}
+
+fn init_logging_at(level: Option<&str>) {
+    let filter = level
+        .and_then(|level| tracing_subscriber::EnvFilter::try_new(level).ok())
+        .unwrap_or_else(|| tracing_subscriber::EnvFilter::new("info"));
     let _ = tracing_subscriber::fmt().with_env_filter(filter).with_target(false).try_init();
+}
+
+/// `lepsi-rozvrh-server 0.1.0 (commit)`: the commit is `BUILD_COMMIT` of the build's
+/// environment (the release workflow sets it), `unknown` for a local build.
+pub fn version_line() -> String {
+    format!("{} {} ({})", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"), option_env!("BUILD_COMMIT").unwrap_or("unknown"))
 }
 
 pub fn is_dev_backend(config: &Config) -> bool {

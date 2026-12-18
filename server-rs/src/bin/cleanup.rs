@@ -37,7 +37,7 @@ async fn run() -> i32 {
         Ok(state) => state,
         Err(e) => return report_failure(&e),
     };
-    let trigger = get_trigger(&|key: &str| std::env::var(key).ok(), std::io::stdout().is_terminal());
+    let trigger = get_trigger(&|key: &str| state.config.var(key).map(str::to_string), std::io::stdout().is_terminal());
     run_with(&state, trigger).await
 }
 

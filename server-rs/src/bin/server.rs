@@ -297,6 +297,12 @@ async fn main() {
 }
 
 async fn run() -> i32 {
+    // `server --version`: which build this is, without reading any settings (the installer
+    // of a deployment uses it to see that the binary runs on the machine).
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("{}", bootstrap::version_line());
+        return 0;
+    }
     let config = bootstrap::init();
     let host = listen_host(&config);
     let port = config.port;
