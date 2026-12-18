@@ -441,6 +441,7 @@ out.push(scenario('data-large', {}, ({ get, add }) => {
     add('large timetable, HEAD', 'HEAD', TT('Class', 'BIG', 'Actual'), { headers: bearer(A) });
     get('large aggregate', `${D}/aggregates/changes_Actual`);
     get('large definitions', `${D}/definitions`);
+    get('large timetable, 200 reads at once', TT('Class', 'BIG', 'Actual'), { parallel: 200 });
 }, {
     'timetables/Class_BIG_Actual': { data: lessons },
     'aggregates/changes_Actual': { kind: 'changes', generatedAt: '@now-100s', items: lessons.slice(0, 300), count: 300 },
@@ -585,6 +586,119 @@ out.push(scenario('data-no-documents', {}, ({ get }) => {
     for (const [t, i, s] of [['Class', 'C1', 'Actual'], ['Teacher', 'T1', 'Next'], ['Room', 'R1', 'Permanent']]) get(`${t}/${i}/${s}`, TT(t, i, s));
 }, Object.fromEntries(['definitions/current', 'metadata/lastPrefetch', 'aggregates/changes_Actual', 'aggregates/changes_Next', 'aggregates/freeRooms_Actual', 'aggregates/freeRooms_Next',
     ...['Class_C1_Actual', 'Class_C1_Next', 'Class_C1_Permanent', 'Class_C2_Actual', 'Class_C2_Next', 'Class_C2_Permanent', 'Teacher_T1_Actual', 'Teacher_T1_Permanent', 'Room_R1_Actual', 'Room_R1_Next', 'Room_R2_Permanent'].map((k) => `timetables/${k}`)].map((k) => [k, null]))));
+
+// ── probes: bodies, header forms, HTTP versions, order of the checks, odd ids, bursts ────────────
+const B = 'anon-1c8e7d2f-9b2e-4d4c-8a3f-2b3c4d5e6f70';        // in the seed, another user
+out.push(scenario('data-probes', {}, ({ add, get, raw }) => {
+    // a body on a GET: no route takes one (STORAGE.md), so a userId in it changes nothing
+    for (const route of ROUTES) {
+        const n = route.replace(D, '');
+        get(`${n}: GET with a body userId of another user`, route, { json: { userId: B } });
+        get(`${n}: GET with a malformed body userId`, route, { json: { userId: 'garbage' } });
+        get(`${n}: GET with the own userId in the body`, route, { json: { userId: A } });
+        get(`${n}: GET with a body userId that is a number`, route, { json: { userId: 5 } });
+        raw(`${n}: GET with a body userId, no token`, route, { json: { userId: A } });
+    }
+    get('GET with a body userId of another user, chunked', `${D}/definitions`, { json: { userId: B }, chunked: true });
+    add('HEAD with a body userId of another user', 'HEAD', `${D}/definitions`, { headers: bearer(A), json: { userId: B } });
+    get('GET with a body userId and an If-None-Match *', `${D}/definitions`, { headers: { ...bearer(A), 'if-none-match': '*' }, json: { userId: B } });
+    // Authorization given twice (both HTTP stacks keep the first field), other spellings and spaces
+    raw('Authorization twice: valid, then garbage', `${D}/definitions`, { headers: { authorization: [`Bearer valid:${A}`, 'Bearer garbage'] } });
+    raw('Authorization twice: garbage, then valid', `${D}/definitions`, { headers: { authorization: ['Bearer garbage', `Bearer valid:${A}`] } });
+    raw('Authorization twice: the same valid token', `${D}/definitions`, { headers: { authorization: [`Bearer valid:${A}`, `Bearer valid:${A}`] } });
+    raw('Authorization twice: empty, then valid', `${D}/definitions`, { headers: { authorization: ['', `Bearer valid:${A}`] } });
+    raw('bEaReR in mixed case', `${D}/definitions`, { headers: { authorization: `bEaReR valid:${A}` } });
+    raw('three spaces before and after the token', `${D}/definitions`, { headers: { authorization: `Bearer   valid:${A}   ` } });
+    raw('leading spaces before Bearer', `${D}/definitions`, { headers: { authorization: `   Bearer valid:${A}` } });
+    raw('tab after the token', `${D}/definitions`, { headers: { authorization: `Bearer valid:${A}\t` } });
+    raw('no-break space (byte A0) after Bearer', `${D}/definitions`, { headers: { authorization: `Bearer\u00a0valid:${A}` } });
+    raw('Bearer: with a colon', `${D}/definitions`, { headers: { authorization: `Bearer: valid:${A}` } });
+    raw('token with a byte FF', `${D}/definitions`, { headers: { authorization: `Bearer valid:${A}\u00ff` } });
+    raw('token of a user without a user document', `${D}/definitions`, { headers: bearer(FRESH) });
+    raw('token 15000 characters', `${D}/definitions`, { headers: { authorization: `Bearer ${'x'.repeat(15000)}` } });
+    // HTTP/1.0
+    get('HTTP/1.0 with Host', `${D}/definitions`, { httpVersion: '1.0' });
+    get('HTTP/1.0 without Host', `${D}/definitions`, { httpVersion: '1.0', headers: { ...bearer(A), host: undefined } });
+    get('HTTP/1.0 timetable', TT('Class', 'C1', 'Actual'), { httpVersion: '1.0' });
+    get('HTTP/1.0 invalid aggregate', `${D}/aggregates/nope`, { httpVersion: '1.0' });
+    raw('HTTP/1.0 no token', `${D}/last-update`, { httpVersion: '1.0' });
+    add('HTTP/1.0 HEAD', 'HEAD', `${D}/definitions`, { httpVersion: '1.0', headers: bearer(A) });
+    add('HTTP/1.0 unknown path', 'GET', `${D}/nope`, { httpVersion: '1.0' });
+    // the order of the checks: unknown path / empty segment (404 page) > undecodable parameter (400 page) > token (401) > parameters (400) > document (404)
+    raw('undecodable id and an invalid type, no token', TT('Nope', '%ZZ', 'Actual'), {});
+    raw('undecodable type, empty id, no token', `${D}/timetables/%ZZ//Actual`, {});
+    raw('empty id, undecodable schedule, no token', `${D}/timetables/Class//%ZZ`, {});
+    raw('empty type and empty id, no token', `${D}/timetables///Actual`, {});
+    raw('empty schedule (trailing slash after the id), no token', `${D}/timetables/Class/C1/`, {});
+    raw('undecodable id, trailing slash, no token', `${TT('Class', '%ZZ', 'Actual')}/`, {});
+    get('undecodable id, trailing slash, valid token', `${TT('Class', '%ZZ', 'Actual')}/`);
+    get('undecodable aggregate id, trailing slash', `${D}/aggregates/%ZZ/`);
+    raw('undecodable aggregate id, garbage token', `${D}/aggregates/%E0%A4%A`, { headers: { authorization: 'Bearer garbage' } });
+    raw('empty aggregate id, no token', `${D}/aggregates//`, {});
+    raw('empty aggregate id, garbage token', `${D}/aggregates//`, { headers: { authorization: 'Bearer garbage' } });
+    get('empty id with a query string', `${D}/timetables/Class//Actual?x=1`);
+    get('empty id, encoded slash in the type', `${D}/timetables/Class%2F//Actual`);
+    add('HEAD, empty id', 'HEAD', `${D}/timetables/Class//Actual`, { headers: bearer(A) });
+    add('POST, empty id', 'POST', `${D}/timetables/Class//Actual`, { headers: bearer(A), json: {} });
+    add('OPTIONS, empty id', 'OPTIONS', `${D}/timetables/Class//Actual`, { headers: { origin: ORIGIN, 'access-control-request-method': 'GET' } });
+    get('empty id, allowed Origin', `${D}/timetables/Class//Actual`, { headers: { ...bearer(A), origin: ORIGIN } });
+    for (const m of ['POST', 'PUT', 'DELETE', 'PATCH']) {
+        add(`${m} with an undecodable id`, m, TT('Class', '%ZZ', 'Actual'), { headers: bearer(A), json: {} });
+        add(`${m} with an undecodable aggregate id`, m, `${D}/aggregates/%ZZ`, {});
+    }
+    add('HEAD, undecodable aggregate id', 'HEAD', `${D}/aggregates/%ZZ`, {});
+    add('OPTIONS, undecodable id', 'OPTIONS', TT('Class', '%E0%A4%A', 'Actual'), { headers: { origin: ORIGIN, 'access-control-request-method': 'GET' } });
+    // ids with a trailing or leading dot or space, names of Object.prototype, separators inside the id
+    for (const id of ['C1.', 'C1..', 'C1%2E', 'C1%20', '%20C1', 'C1%20%20', 'C1%09', 'C1%C2%A0', 'C1%E3%80%80', 'C1%E2%80%8B', '.C1', 'C1~', 'C1%7E',
+        '__proto__', 'constructor', 'prototype', 'toString', 'hasOwnProperty', 'valueOf', '__defineGetter__', 'isPrototypeOf', '%5F%5Fproto%5F%5F', 'length', '0',
+        'C1%3F', 'C1%3Fx=1', '%3F', 'C1%23', 'C1%2523', 'C1%25252F', 'C1;', ';C1', 'C1%3B', 'C1,C2', 'C1%2CC2', 'C1*', 'C1%00%00', 'C1%C2%85', 'C1%C2%9F']) {
+        get(`id ${id}`, TT('Class', id, 'Actual'));
+    }
+    for (const [type, schedule] of [['Class;x', 'Actual'], ['Class', 'Actual;x'], ['Class%2F', 'Actual'], ['Class', '%2FActual'], ['%2FClass', 'Actual'], ['Class%3F', 'Actual'], ['Class', 'Actual%3F']]) {
+        get(`type ${type}, schedule ${schedule}`, TT(type, 'C1', schedule));
+    }
+    // a raw "?" or "#" in the request target ends the path
+    get('raw ? inside the id', `${D}/timetables/Class/C1?x/Actual`);
+    get('raw # inside the id', `${D}/timetables/Class/C1#x/Actual`);
+    get('raw # after the route', `${D}/definitions#x`);
+    get('raw ? and # after the route', `${D}/definitions?a=1#x`);
+    // the route prefix in other cases (Express matches it case-insensitively, the port does not: B2)
+    get('/Api/Data/definitions', '/Api/Data/definitions');
+    get('/api/data/Definitions', `${D}/Definitions`);
+    get('/api/data/Last-Update', `${D}/Last-Update`);
+    get('/api/data/Timetables/...', `${D}/Timetables/Class/C1/Actual`);
+    get('/api/data/Aggregates/changes_Actual', `${D}/Aggregates/changes_Actual`);
+    // paths longer than the 8 kB of the corpus (Node's parser stops at 16 kB of request head)
+    get('id 12000 characters', TT('Class', 'a'.repeat(12000), 'Actual'));
+    get('id 20000 characters', TT('Class', 'a'.repeat(20000), 'Actual'));
+    get('id 70000 characters', TT('Class', 'a'.repeat(70000), 'Actual'));
+    raw('token 100000 characters', `${D}/definitions`, { headers: { authorization: `Bearer ${'x'.repeat(100000)}` } });
+    // If-None-Match together with If-Modified-Since: If-None-Match decides (fresh)
+    get('C1: first', TT('Class', 'C1', 'Actual'), { seq: 'inm+ims' });
+    const c = (n, map, extra) => get(`C1: ${n}`, TT('Class', 'C1', 'Actual'), { cond: { header: 'if-none-match', from: 'etag', ref: 'C1: first', map }, seq: 'inm+ims', headers: { ...bearer(A), ...extra } });
+    c('= ETag and If-Modified-Since in the future', undefined, { 'if-modified-since': 'Wed, 01 Jan 2200 00:00:00 GMT' });
+    c('= ETag and If-Modified-Since garbage', undefined, { 'if-modified-since': 'x' });
+    c('wrong ETag and If-Modified-Since in the future', () => '"x"', { 'if-modified-since': 'Wed, 01 Jan 2200 00:00:00 GMT' });
+    c('= ETag and If-Match', undefined, { 'if-match': '*' });
+    c('= ETag, If-None-Match given twice', (v) => [v, '"x"'], {});
+    c('wrong, then = ETag, as two fields', (v) => ['"x"', v], {});
+    // Range, Accept-Encoding and Origin on a timetable (the corpus has them on the definitions)
+    get('C1: Range bytes=0-0', TT('Class', 'C1', 'Actual'), { headers: { ...bearer(A), range: 'bytes=0-0' } });
+    get('C1: Range of the end', TT('Class', 'C1', 'Actual'), { headers: { ...bearer(A), range: 'bytes=-5' } });
+    get('C1: unsatisfiable Range', TT('Class', 'C1', 'Actual'), { headers: { ...bearer(A), range: 'bytes=99999-' } });
+    get('C1: gzip only', TT('Class', 'C1', 'Actual'), { headers: { ...bearer(A), 'accept-encoding': 'gzip;q=1, identity;q=0' } });
+    get('C1: Origin allowed', TT('Class', 'C1', 'Actual'), { headers: { ...bearer(A), origin: ORIGIN } });
+    raw('C1: Origin allowed, garbage token', TT('Class', 'C1', 'Actual'), { headers: { origin: ORIGIN, authorization: 'Bearer garbage' } });
+    get('400: Origin allowed', TT('Class', 'C1', 'Never'), { headers: { ...bearer(A), origin: ORIGIN } });
+    get('404 page: Origin allowed', `${D}/nope`, { headers: { ...bearer(A), origin: ORIGIN } });
+    get('400 page: Origin allowed', TT('Class', '%ZZ', 'Actual'), { headers: { ...bearer(A), origin: ORIGIN } });
+    // bursts: the same request many times at once gives the same answer every time, on both servers
+    get('200 timetable reads at once', TT('Class', 'C1', 'Actual'), { parallel: 200 });
+    get('200 definitions reads at once', `${D}/definitions`, { parallel: 200 });
+    get('200 aggregate reads at once', `${D}/aggregates/changes_Next`, { parallel: 200 });
+    raw('200 reads without a token at once', TT('Class', 'C1', 'Actual'), { parallel: 200 });
+    get('200 reads of a missing timetable at once', TT('Class', 'ZZZ', 'Actual'), { parallel: 200 });
+}));
 
 // ── reads of a user the store has never seen: nothing is created ─────────────────────────────────
 out.push(scenario('data-reads-write-nothing', { DEBUG: 'true' }, ({ add, get }) => {

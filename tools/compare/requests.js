@@ -18,6 +18,9 @@
 //            optional `map(value)` rewrites the validator (several values, other forms), `weak` toggles the W/ prefix first
 //   delay    ms to wait before the request
 //   seq      sequence label
+//   httpVersion  '1.0' writes the request line as HTTP/1.0 (default 1.1)
+//   parallel N   sends N copies at once (one connection each); every answer must be the same (status, ETag, body)
+//   headers  a value that is an array is the field several times, in order; undefined leaves it out (also Host)
 const zlib = require('node:zlib');
 
 const SECRET_ADMIN = 'adm-0123456789abcdef0123456789ABCDEF'; // 36 chars
@@ -986,6 +989,7 @@ scenarios.push(scenario('defs-missing-field', {}, ({ get }) => { get('groups', '
 
 // The read API /api/data/* has its own file.
 scenarios.push(...require('./requests-data').scenarios);
+scenarios.push(...require('./requests-parser').scenarios);
 
 // Scenarios whose answers list records ordered by a millisecond timestamp (audit, runs): a pause between the
 // requests keeps two records from getting the same timestamp, whose order the two stores break differently.
