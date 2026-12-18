@@ -343,22 +343,56 @@ test('žádný zápis do Firestore a žádný dokument uživatele', async () => 
     assert.deepEqual(db._paths('users'), []);
 });
 
-// ─── contract violations found by the differential corpus (tools/compare/requests-data.js) ──
-// These fail on routes/data.js as it is: they document what STORAGE.md says and Node does not do.
+// ─── decisions taken on the differences found by the differential corpus (tools/compare/requests-data.js) ──
 
-test('timetable: prázdné id nebo type je 400 "Invalid timetable" (STORAGE.md: "an id that is empty")', async () => {
-    // Express does not match an empty :param, so these paths end in its 404 page.
-    for (const p of ['/api/data/timetables/Class//Actual', '/api/data/timetables/Class//Actual/', '/api/data/timetables//1A/Actual']) {
-        const r = await get(p);
-        assert.equal(r.status, 400, p);
-        assert.equal(await r.text(), '{"error":"Invalid timetable"}', p);
+test('prázdný segment cesty není trasa: 404 stránka neznámé cesty, bez ohledu na token (STORAGE.md)', async () => {
+    // Express matches no empty :param; the answer is the one of any unknown path below /api/data.
+    const unknown = await rawGet('/api/data/nope', {});
+    assert.equal(unknown.status, 404);
+    for (const p of ['/api/data/timetables/Class//Actual', '/api/data/timetables/Class//Actual/', '/api/data/timetables//1A/Actual',
+        '/api/data/timetables///Actual', '/api/data/aggregates//']) {
+        for (const headers of [{}, { authorization: 'Bearer garbage' }, asUser(A)]) {
+            const r = await rawGet(p, headers);
+            assert.equal(r.status, 404, p);
+            assert.equal(r.headers['content-type'], 'text/html; charset=utf-8', p);
+            assert.equal(r.headers['content-security-policy'], unknown.headers['content-security-policy'], p);
+            assert.equal(r.headers['cache-control'], undefined, p);
+            assert.match(r.body, new RegExp(`Cannot GET ${p.replace(/[/.]/g, '\\$&')}`), p);
+        }
     }
 });
 
-test('aggregates: prázdné id je 400 "Invalid aggregate" (STORAGE.md: "400 unless id is one of the four")', async () => {
-    const r = await get('/api/data/aggregates//');
-    assert.equal(r.status, 400);
-    assert.equal(await r.text(), '{"error":"Invalid aggregate"}');
+test('timetable: řídicí znaky C1 (U+0080–U+009F) v id jsou 400 "Invalid timetable", U+00A0 ne', async () => {
+    for (let c = 0x80; c <= 0x9f; c++) {
+        const r = await get(`/api/data/timetables/Class/${encodeURIComponent(`1A${String.fromCharCode(c)}`)}/Actual`);
+        assert.equal(r.status, 400, c.toString(16));
+        assert.equal(await r.text(), '{"error":"Invalid timetable"}');
+    }
+    assert.equal((await get(`/api/data/timetables/Class/${encodeURIComponent('1A\u00a0')}/Actual`)).status, 404);
+});
+
+test('userId v těle GET nic nemění: žádná trasa tělo nečte (STORAGE.md)', async () => {
+    const http = require('node:http');
+    const { port } = new URL(base);
+    const getWithBody = (p, headers, value) => new Promise((resolve, reject) => {
+        const body = JSON.stringify(value);
+        const r = http.request({ host: '127.0.0.1', port, method: 'GET', path: p, headers: { ...headers, 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } }, (res) => {
+            let text = '';
+            res.on('data', (c) => { text += c; });
+            res.on('end', () => resolve({ status: res.statusCode, body: text }));
+        });
+        r.on('error', reject);
+        r.end(body);
+    });
+    for (const p of ['/api/data/definitions', '/api/data/timetables/Class/1A/Actual', '/api/data/aggregates/changes_Actual', '/api/data/last-update']) {
+        const plain = await rawGet(p, asUser(A));
+        for (const body of [{ userId: 'anon-1c8e7d2f-9b2e-4d4c-8a3f-2b3c4d5e6f70' }, { userId: 'garbage' }, { userId: 5 }, { userId: A }]) {
+            const r = await getWithBody(p, asUser(A), body);
+            assert.deepEqual(r, { status: 200, body: plain.body }, `${p} ${JSON.stringify(body)}`);
+        }
+        const noToken = await getWithBody(p, {}, { userId: A });
+        assert.equal(noToken.status, 401, p);
+    }
 });
 
 test('klíče __proto__ v uloženém dokumentu zůstanou klíči (toJsonValue je nezahodí)', async () => {
@@ -375,4 +409,25 @@ test('klíče __proto__ v uloženém dokumentu zůstanou klíči (toJsonValue je
         const r = await get('/api/data/timetables/Class/2P/Actual');
         assert.equal(await r.text(), '{"data":[{"__proto__":{"x":1},"y":2}]}');
     });
+});
+
+test('klíče jako jména Object.prototype zůstanou v každé hloubce, žádný se neztratí ani nezmění prototyp', async () => {
+    const text = '{"constructor":{"prototype":{"__proto__":null}},"prototype":1,"toString":"x","hasOwnProperty":[null,{"__proto__":[1]}],' +
+        '"valueOf":null,"__proto__":{"constructor":"y","toString":{"__proto__":{"a":1}}},"list":[[{"__proto__":{}}],null,{"toJSON":"z"}]}';
+    await withDoc('aggregates/changes_Next', JSON.parse(text), async () => {
+        const r = await get('/api/data/aggregates/changes_Next');
+        assert.equal(r.status, 200);
+        assert.equal(await r.text(), text);
+    });
+    // a field only the prototype would have is not read: definitions, data and timestamp are own fields
+    await withDoc('definitions/current', JSON.parse('{"__proto__":{"classes":[1],"teachers":[2],"rooms":[3]}}'), async () => {
+        assert.equal(await (await get('/api/data/definitions')).text(), '{"classes":[],"teachers":[],"rooms":[]}');
+    });
+    await withDoc('timetables/Class_2P_Actual', JSON.parse('{"__proto__":{"data":[1]}}'), async () => {
+        assert.equal(await (await get('/api/data/timetables/Class/2P/Actual')).text(), '{"data":[]}');
+    });
+    await withDoc('metadata/lastPrefetch', JSON.parse('{"__proto__":{"timestamp":"x"}}'), async () => {
+        assert.equal(await (await get('/api/data/last-update')).text(), '{"timestamp":null}');
+    });
+    assert.equal({}.polluted, undefined, 'Object.prototype is untouched');
 });
