@@ -15,11 +15,15 @@ use crate::ports::{
 };
 use crate::rate_limit::{AttemptLimiter, AttemptLimiterOptions};
 use crate::routes::new_users::{WINDOW_MS as NEW_USERS_WINDOW_MS, new_users_limit};
+use crate::sqlite_store::SqliteStore;
 use crate::state::AppState;
-use crate::store::{MemoryStore, Store};
+use crate::store::{MemoryStore, Query, Store};
+use crate::store_copy::COLLECTIONS;
 use async_trait::async_trait;
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use tracing::info;
 
 /// `DEV_FAKE_BACKEND=1`: no Firebase and no network, everything in memory.
 pub const DEV_BACKEND_VAR: &str = "DEV_FAKE_BACKEND";
@@ -27,6 +31,66 @@ pub const DEV_BACKEND_VAR: &str = "DEV_FAKE_BACKEND";
 pub const DEV_SEED_VAR: &str = "DEV_SEED_FILE";
 /// Prefix of the ID tokens the fake backend accepts: `valid:<uid>` (as the Node tests do).
 pub const DEV_TOKEN_PREFIX: &str = "valid:";
+/// The SQLite file of the server (`STORE=sqlite`, the default); empty counts as unset.
+pub const DATABASE_PATH_VAR: &str = "DATABASE_PATH";
+/// `sqlite` (default) or `firestore`: which store the server keeps its documents in.
+pub const STORE_VAR: &str = "STORE";
+/// Relative to the working directory, when `DATABASE_PATH` is not set.
+pub const DEFAULT_DATABASE_PATH: &str = "data/lepsi-rozvrh.db";
+
+/// The document store the environment asks for, see `store_kind`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoreKind {
+    Sqlite(PathBuf),
+    Firestore,
+    Memory,
+}
+
+/// Which store to build. With the fake backend: SQLite when `DATABASE_PATH` is set, else memory
+/// (`STORE` is ignored there). Otherwise `STORE` unset, empty or `sqlite` is SQLite at
+/// `DATABASE_PATH` (or the default file), `firestore` is Firestore, anything else is an error.
+/// Values are compared as given: no trimming, no case folding.
+pub fn store_kind(config: &Config) -> AppResult<StoreKind> {
+    let database_path = config.var(DATABASE_PATH_VAR).filter(|path| !path.is_empty());
+    if is_dev_backend(config) {
+        return Ok(match database_path {
+            Some(path) => StoreKind::Sqlite(PathBuf::from(path)),
+            None => StoreKind::Memory,
+        });
+    }
+    match config.var(STORE_VAR) {
+        None | Some("") | Some("sqlite") => {
+            Ok(StoreKind::Sqlite(PathBuf::from(database_path.unwrap_or(DEFAULT_DATABASE_PATH))))
+        }
+        Some("firestore") => Ok(StoreKind::Firestore),
+        Some(_) => Err(AppError::Config("STORE must be sqlite or firestore".into())),
+    }
+}
+
+/// Opens the SQLite store at `path`, creating its parent directory first when it is missing
+/// (mode 0700 on Unix).
+pub fn open_sqlite(path: &Path) -> AppResult<Arc<SqliteStore>> {
+    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty() && !parent.exists()) {
+        create_private_dir(parent).map_err(|e| {
+            AppError::Store(format!("cannot create the directory {}: {}", parent.display(), e.kind()))
+        })?;
+    }
+    let store = Arc::new(SqliteStore::open(path)?);
+    info!("SQLite store: {}", path.display());
+    Ok(store)
+}
+
+fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(path)
+    }
+}
 
 /// What every binary does first: read `.env` (as `require('dotenv').config()` did),
 /// start logging, and read the configuration from the environment.
@@ -68,18 +132,25 @@ pub async fn state_from_env(config: Config) -> AppResult<AppState> {
     if is_dev_backend(&config) { development_state(config).await } else { production_state(config) }
 }
 
-/// Firestore, FCM and Firebase Auth of the service account in the environment.
+/// The store from `STORE` / `DATABASE_PATH` (SQLite by default, Firestore with `STORE=firestore`),
+/// and Firebase Auth and FCM of the service account in the environment.
 pub fn production_state(config: Config) -> AppResult<AppState> {
+    let kind = store_kind(&config)?;
     let http: Arc<dyn HttpFetch> = Arc::new(ReqwestHttp::new()?);
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let account = load_service_account(&config)?;
     let project_id = account.project_id.clone();
     let custom_tokens = Arc::new(FirebaseCustomTokens::new(account.clone(), clock.clone()));
     let tokens: Arc<dyn AccessTokens> = Arc::new(GoogleAuth::new(account, http.clone(), clock.clone()));
+    let store: Arc<dyn Store> = match kind {
+        StoreKind::Sqlite(path) => open_sqlite(&path)?,
+        StoreKind::Firestore => Arc::new(FirestoreRest::new(http.clone(), tokens.clone())),
+        StoreKind::Memory => return Err(AppError::Config("the memory store is only for the fake backend".into())),
+    };
     let new_users = new_users_limiter(&config);
     Ok(AppState {
         config: Arc::new(config),
-        store: Arc::new(FirestoreRest::new(http.clone(), tokens.clone())),
+        store,
         verifier: Arc::new(FirebaseIdTokens::new(project_id, http.clone(), clock.clone())),
         messaging: Arc::new(FcmSender::new(http.clone(), tokens)),
         http,
@@ -125,23 +196,58 @@ impl TokenVerifier for DevVerifier {
     }
 }
 
-/// In-memory store (optionally seeded from `DEV_SEED_FILE`), tokens `valid:<uid>`,
-/// push messages and outgoing HTTP swallowed. Refused in production.
+/// Loads the `DEV_SEED_FILE` documents into `store`.
+async fn load_seed(store: &dyn Store, path: &str) -> AppResult<()> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| AppError::Config(format!("{DEV_SEED_VAR}: cannot read the file: {}", e.kind())))?;
+    let docs: Value =
+        serde_json::from_str(&text).map_err(|_| AppError::Config(format!("{DEV_SEED_VAR}: not valid JSON")))?;
+    let docs = docs.as_object().ok_or_else(|| AppError::Config(format!("{DEV_SEED_VAR}: not a JSON object")))?;
+    for (doc_path, data) in docs {
+        store.set(doc_path, data.clone()).await?;
+    }
+    Ok(())
+}
+
+/// True when no collection the server keeps documents in holds a document. This counts the
+/// documents of `COLLECTIONS` (every collection the server writes, see `store_copy`) instead
+/// of reading one path, so a database that lost its first seed document is not seeded again
+/// on top of the rest.
+async fn holds_no_documents(store: &dyn Store) -> AppResult<bool> {
+    for collection in COLLECTIONS {
+        if store.count(collection, Query::new()).await? > 0 {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The fake backend's store (optionally seeded from `DEV_SEED_FILE`), tokens `valid:<uid>`,
+/// push messages and outgoing HTTP swallowed. Refused in production. The store is SQLite
+/// (`DATABASE_PATH` set) or memory; the seed is loaded into SQLite only when it holds no document.
 pub async fn development_state(config: Config) -> AppResult<AppState> {
     if is_production(&config) {
         return Err(AppError::Config(format!("{DEV_BACKEND_VAR} is not allowed in production")));
     }
-    let store = Arc::new(MemoryStore::new());
-    if let Some(path) = config.var(DEV_SEED_VAR).filter(|p| !p.is_empty()) {
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| AppError::Config(format!("{DEV_SEED_VAR}: cannot read the file: {}", e.kind())))?;
-        let docs: Value =
-            serde_json::from_str(&text).map_err(|_| AppError::Config(format!("{DEV_SEED_VAR}: not valid JSON")))?;
-        let docs = docs.as_object().ok_or_else(|| AppError::Config(format!("{DEV_SEED_VAR}: not a JSON object")))?;
-        for (doc_path, data) in docs {
-            store.set(doc_path, data.clone()).await?;
+    let seed = config.var(DEV_SEED_VAR).filter(|p| !p.is_empty());
+    let store: Arc<dyn Store> = match store_kind(&config)? {
+        StoreKind::Sqlite(path) => {
+            let store = open_sqlite(&path)?;
+            let seed_needed = seed.is_some() && holds_no_documents(store.as_ref()).await?;
+            if let (true, Some(seed)) = (seed_needed, seed) {
+                load_seed(store.as_ref(), seed).await?;
+            }
+            store
         }
-    }
+        StoreKind::Memory => {
+            let store = Arc::new(MemoryStore::new());
+            if let Some(seed) = seed {
+                load_seed(store.as_ref(), seed).await?;
+            }
+            store
+        }
+        StoreKind::Firestore => return Err(AppError::Config("the fake backend has no Firestore store".into())),
+    };
     let new_users = new_users_limiter(&config);
     Ok(AppState {
         config: Arc::new(config),
@@ -215,5 +321,54 @@ mod tests {
             assert!(!is_dev_backend(&config(&[(DEV_BACKEND_VAR, value)])), "{value:?}");
         }
         assert!(!is_dev_backend(&config(&[])));
+    }
+
+    fn sqlite_default() -> StoreKind {
+        StoreKind::Sqlite(PathBuf::from(DEFAULT_DATABASE_PATH))
+    }
+
+    #[test]
+    fn store_kind_without_the_fake_backend_follows_store() {
+        let cases: Vec<(Vec<(&str, &str)>, StoreKind)> = vec![
+            (vec![], sqlite_default()),
+            (vec![(STORE_VAR, "")], sqlite_default()),
+            (vec![(STORE_VAR, "sqlite")], sqlite_default()),
+            (vec![(STORE_VAR, "firestore")], StoreKind::Firestore),
+            (vec![(STORE_VAR, "sqlite"), (DATABASE_PATH_VAR, "/var/lib/x.db")], StoreKind::Sqlite("/var/lib/x.db".into())),
+            (vec![(DATABASE_PATH_VAR, "/var/lib/x.db")], StoreKind::Sqlite("/var/lib/x.db".into())),
+            (vec![(DATABASE_PATH_VAR, "")], sqlite_default()),
+            (vec![(STORE_VAR, "firestore"), (DATABASE_PATH_VAR, "/var/lib/x.db")], StoreKind::Firestore),
+        ];
+        for (pairs, expected) in cases {
+            assert_eq!(store_kind(&config(&pairs)).unwrap(), expected, "{pairs:?}");
+        }
+    }
+
+    #[test]
+    fn store_kind_compares_store_as_given() {
+        for value in ["Firestore", " sqlite", "sqlite ", "SQLITE", "garbage", "memory"] {
+            let result = store_kind(&config(&[(STORE_VAR, value)]));
+            assert!(matches!(result, Err(AppError::Config(_))), "{value:?}");
+        }
+        assert!(matches!(store_kind(&config(&[(STORE_VAR, " firestore")])), Err(AppError::Config(_))));
+        let message = store_kind(&config(&[(STORE_VAR, "garbage")])).err().unwrap().to_string();
+        assert!(message.contains("STORE must be sqlite or firestore"), "{message}");
+    }
+
+    #[test]
+    fn store_kind_with_the_fake_backend_ignores_store() {
+        let fake = [(DEV_BACKEND_VAR, "1")];
+        assert_eq!(store_kind(&config(&fake)).unwrap(), StoreKind::Memory);
+        assert_eq!(store_kind(&config(&[fake[0], (DATABASE_PATH_VAR, "")])).unwrap(), StoreKind::Memory);
+        assert_eq!(
+            store_kind(&config(&[fake[0], (DATABASE_PATH_VAR, "/tmp/dev.db")])).unwrap(),
+            StoreKind::Sqlite("/tmp/dev.db".into())
+        );
+        assert_eq!(store_kind(&config(&[fake[0], (STORE_VAR, "firestore")])).unwrap(), StoreKind::Memory);
+        assert_eq!(store_kind(&config(&[fake[0], (STORE_VAR, "garbage")])).unwrap(), StoreKind::Memory);
+        assert_eq!(
+            store_kind(&config(&[fake[0], (STORE_VAR, "firestore"), (DATABASE_PATH_VAR, "/tmp/dev.db")])).unwrap(),
+            StoreKind::Sqlite("/tmp/dev.db".into())
+        );
     }
 }

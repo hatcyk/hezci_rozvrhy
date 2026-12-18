@@ -19,3 +19,5 @@ test-results/
 # Coverage (npm run test:coverage, the lcov reporter in test.yml)
 lcov.info
 coverage/
+# Local SQLite store of the Rust server (DATABASE_PATH, default data/lepsi-rozvrh.db) and its WAL files
+data/
