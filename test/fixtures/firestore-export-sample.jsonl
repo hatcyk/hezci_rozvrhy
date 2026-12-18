@@ -1,0 +1,13 @@
+{"format":"lepsi-rozvrh/firestore-export@1","exportedAt":"2026-12-18T09:30:00.000Z","collections":["users","userMigrations","system","metadata","definitions","timetables","aggregates","changes","runs","audit","lesson_notifications_sent"]}
+{"path":"users/anon 2 ž%\"'","data":{"text":"Žluťoučký kůň úpěl ďábelské ódy 😀","escapes":"quote \" backslash \\ newline \n tab \t control \u0001","tokens":[]}}
+{"path":"users/anon-1","data":{"tokens":["fcm-token-sample-1","fcm-token-sample-2"],"notificationsEnabled":true,"preferences":{"changes":{"substitution":true,"cancellation":false},"empty":{}},"watchedTimetables":[{"type":"Class","id":"4A","scheduleType":"Actual","groupFilters":[]}],"createdAt":{"$timestamp":"2025-09-01T07:00:00.123Z"},"roundsUp":{"$timestamp":"2025-09-01T07:00:01.000Z"},"history":[{"$timestamp":"2026-01-01T00:00:00.000Z"},{"at":{"$timestamp":"2026-02-03T04:05:06.007Z"},"list":[[{"$timestamp":"1970-01-01T00:00:00.000Z"}]]}],"score":1.5,"wholeDouble":2,"count":42,"negative":-7,"largest":9007199254740991,"tiny":1e-300,"notANumber":null,"infinite":null,"nothing":null,"emptyArray":[],"key.with.dots":"dots","key with space":"space","$dollar":"dollar","notATimestamp":{"$timestamp":"2026-01-01T00:00:00Z","other":1},"numberStamp":{"$timestamp":5}}}
+{"path":"users/empty","data":{}}
+{"path":"userMigrations/anonymous-1700000000000","data":{"to":"anon-1","at":{"$timestamp":"2026-11-20T18:00:00.000Z"}}}
+{"path":"system/health","data":{"isHealthy":true,"at":{"$timestamp":"2026-12-01T10:00:00.123Z"}}}
+{"path":"metadata/lastPrefetch","data":{"timestamp":"2026-12-17T08:30:00.000Z","status":"ok"}}
+{"path":"definitions/current","data":{"classes":[{"id":"4A","name":"4.A"}],"teachers":[],"rooms":[]}}
+{"path":"timetables/Class_4A_Actual","data":{"data":[{"day":0,"hour":1,"subject":"M","room":"R1"}]}}
+{"path":"aggregates/changes_Actual","data":{"generatedAt":"2026-12-17T08:30:00.000Z","items":[]}}
+{"path":"changes/Class_4A_Actual_1","data":{"sent":false,"createdAt":{"$timestamp":"2026-12-17T08:30:00.000Z"},"changes":[{"type":"substitution"}]}}
+{"path":"runs/prefetch-1","data":{"job":"prefetch","ok":true,"durationMs":1234}}
+{"end":true,"documents":11,"counts":{"users":3,"userMigrations":1,"system":1,"metadata":1,"definitions":1,"timetables":1,"aggregates":1,"changes":1,"runs":1,"audit":0,"lesson_notifications_sent":0}}

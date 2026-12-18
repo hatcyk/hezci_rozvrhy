@@ -21,3 +21,7 @@ lcov.info
 coverage/
 # Local SQLite store of the Rust server (DATABASE_PATH, default data/lepsi-rozvrh.db) and its WAL files
 data/
+# Exports of Firestore (scripts/export-firestore.js) hold push tokens. The script refuses to
+# write inside the repository; this keeps a copied one out of git. The fixture is sample data.
+firestore-export*.jsonl
+!test/fixtures/firestore-export-sample.jsonl
