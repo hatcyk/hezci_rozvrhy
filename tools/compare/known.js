@@ -14,6 +14,12 @@ const isJson = (r) => /json/.test(ctOf(r, 'node'));
 const pathOf = (r) => r.path.split('?')[0];
 const bodyOf = (r, side) => (r[side] && r[side].body) || '';
 const field = (d, p) => d.fields && d.fields.length > 0 && d.fields.every(f => p.test(f.path));
+/** The id (3rd segment after /api/data/timetables/, percent-decoded) of a timetable request, null for other paths. */
+const dataTimetableId = (r) => {
+    const m = /^\/api\/data\/timetables\/[^/]+\/([^/]+)\/[^/]+\/?$/.exec(pathOf(r));
+    if (!m || r.route !== 'data') return null;
+    try { return decodeURIComponent(m[1]); } catch { return null; }
+};
 const named = (r, list) => list.some(n => (n instanceof RegExp ? n.test(r.name) : r.name === n));
 
 // Express matches route paths case-insensitively (also the static /admin); the port does not.
@@ -53,6 +59,24 @@ module.exports = [
     { id: 'D4', cls: 'd', reason: 'Rust additionally requires a body userId next to the path userId to be the signed-in user (hardening, see auth_middleware.rs); Node ignores it',
         matches: (r) => r.route === 'favorites' && /body userId (?:of another user|malformed) beside the path/.test(r.name) },
 
-    // ───── a: deviations of the port (open) ─────
-    // none
+    { id: 'C5', cls: 'c', reason: 'the fake token `valid:` (empty uid): the Node fake verifier returns uid "" and requireUser accepts it, the Rust DevVerifier (bootstrap.rs) refuses an empty uid with 401. A real Firebase token never has an empty uid, and the Rust `authenticate` itself has no such check',
+        matches: (r) => r.route === 'data' && /empty uid/.test(r.name) && r.node.status === 200 && r.rust.status === 401 },
+
+    // ───── a: deviations between the two implementations of the read API /api/data (open) ─────
+    // Each entry says which side the contract (server-rs/STORAGE.md "Read API") supports, or that it is silent.
+    { id: 'A1', cls: 'a', reason: 'timetable id with a C1 control character (U+0080-U+009F, percent-encoded): Rust refuses it with 400 "Invalid timetable" (`char::is_control` = Unicode Cc, C0 + DEL + C1), Node accepts it and reads the document (its regex is [\\u0000-\\u001f\\u007f]). STORAGE.md says "a control character": contract silent on C1',
+        matches: (r) => dataTimetableId(r) !== null && /[\u0080-\u009f]/.test(dataTimetableId(r)) && r.node.status !== 400 && r.rust.status === 400 },
+    { id: 'A2', cls: 'a', reason: 'timetable id length: Node counts code points (`Array.from(id).length`), Rust counts UTF-16 units (`js_length`), so an id of 33-64 characters outside the BMP (emoji) is accepted by Node (200/404) and refused by Rust (400 "Invalid timetable"); an id of 64 code points with 65-128 units likewise. STORAGE.md says "longer than 64 characters": contract silent; the Node unit test expects code points (64 emoji pass), the Rust unit test UTF-16 units (33 emoji fail)',
+        matches: (r) => { const id = dataTimetableId(r); return id !== null && !/[\u0000-\u001f\u007f-\u009f]/.test(id) && [...id].length <= 64 && id.length > 64 && r.node.status !== 400 && r.rust.status === 400; } },
+    { id: 'A3', cls: 'a', reason: 'an empty path segment (empty id `/timetables/Class//Actual`, empty type `/timetables//C1/Actual`, empty aggregate id `/aggregates//`): Express does not match an empty `:param` and answers its 404 page, Rust routes it and answers 400 "Invalid timetable" / "Invalid aggregate". STORAGE.md lists an empty id as 400 and the aggregate 400 as "unless the id is one of the four": Node violates the contract',
+        matches: (r) => r.route === 'data' && r.node.status === 404 && r.rust.status === 400 && /^\/api\/data\/(?:timetables\/(?:\/[^/]+\/[^/]+|[^/]+\/\/[^/]+)\/?|aggregates\/\/)$/.test(pathOf(r)) },
+    { id: 'A4', cls: 'a', reason: 'JSON numbers that are not exactly representable (ratio 0.142857..., 123456789.123456789): Node prints the shortest round-trip form of the double it parsed, serde_json (no `float_roundtrip` feature in Cargo.toml) parses the stored text up to 1 ulp off, so Rust prints another digit string (123456789.12345679 / 123456789.1234568). Same stored document, different bytes. STORAGE.md: contract silent ("the stored document")',
+        matches: (r, d) => r.route === 'data' && ((d.kind === 'body' && d.fields.length > 0 && d.fields.every(f => typeof f.node === 'number' && typeof f.rust === 'number' && f.node !== f.rust && Math.abs(f.node - f.rust) <= Math.abs(f.node) * 1e-14))
+            || (d.kind === 'header:content-length' && r.diffs.some(x => x.kind === 'body' && x.fields.every(f => typeof f.node === 'number' && typeof f.rust === 'number')))) },
+    { id: 'A5', cls: 'a', reason: 'raw non-ASCII bytes in the request target (not valid HTTP): Node\'s parser refuses them with an empty 400, hyper accepts them and the route decodes them as UTF-8 (200/404 or its own 400). Contract silent; only a hand-written client sends them (browsers percent-encode)',
+        matches: (r) => r.route === 'data' && /[\u0080-\u00ff]/.test(pathOf(r)) },
+    { id: 'A7', cls: 'a', reason: 'a key named `__proto__` inside a stored document: Node\'s toJsonValue does `out[key] = ...` on a plain object, which sets the prototype instead of an own property, so the field (and its whole value) vanishes from the answer; Rust writes the stored document as it is. STORAGE.md says the stored document: Node violates the contract (Firestore refuses such field names, a document imported from another store may have one)',
+        matches: (r) => r.scenario === 'data-proto-keys' },
+    { id: 'A6', cls: 'a', reason: 'a raw space in the request target (`GET /a b HTTP/1.1`): both HTTP stacks answer 400 without a contract body, with different headers. Contract silent',
+        matches: (r) => r.route === 'data' && / /.test(pathOf(r)) && r.node.status === 400 && r.rust.status === 400 },
 ];

@@ -3102,8 +3102,63 @@
   "days": [],
   "generatedAt": "@now-700s"
  },
+ "aggregates/changes_Next": {
+  "kind": "changes",
+  "scheduleType": "Next",
+  "weekStart": "2026-09-14",
+  "generatedAt": {
+   "$timestamp": "@now-650s"
+  },
+  "items": [
+   {
+    "id": "chg-1",
+    "type": "room_change",
+    "at": {
+     "$timestamp": "@now-660s"
+    },
+    "history": [
+     {
+      "at": {
+       "$timestamp": "@now-670s"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "aggregates/freeRooms_Next": {
+  "kind": "freeRooms",
+  "scheduleType": "Next",
+  "weekStart": "2026-09-14",
+  "generatedAt": "@now-650s",
+  "days": [
+   {
+    "day": 0,
+    "hours": [
+     {
+      "hour": 1,
+      "rooms": [
+       "A12",
+       "IT1"
+      ]
+     },
+     {
+      "hour": 2,
+      "rooms": []
+     }
+    ]
+   },
+   {
+    "day": 1,
+    "hours": []
+   }
+  ]
+ },
  "metadata/lastPrefetch": {
   "at": "@now-610s",
-  "status": "ok"
+  "status": "ok",
+  "timestamp": {
+   "$timestamp": "@now-610s"
+  }
  }
 }

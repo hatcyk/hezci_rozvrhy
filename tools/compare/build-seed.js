@@ -155,7 +155,16 @@ docs['lesson_notifications_sent/' + B + '_2026-09-09_1'] = { userId: B, date: '2
 
 docs['aggregates/changes_Actual'] = { kind: 'changes', scheduleType: 'Actual', weekStart: '2026-09-07', items: [], generatedAt: ago(700) };
 docs['aggregates/freeRooms_Actual'] = { kind: 'freeRooms', scheduleType: 'Actual', weekStart: '2026-09-07', days: [], generatedAt: ago(700) };
-docs['metadata/lastPrefetch'] = { at: ago(610), status: 'ok' };
+docs['aggregates/changes_Next'] = {
+    kind: 'changes', scheduleType: 'Next', weekStart: '2026-09-14', generatedAt: { $timestamp: ago(650) },
+    items: [{ id: 'chg-1', type: 'room_change', at: { $timestamp: ago(660) }, history: [{ at: { $timestamp: ago(670) } }] }],
+};
+docs['aggregates/freeRooms_Next'] = {
+    kind: 'freeRooms', scheduleType: 'Next', weekStart: '2026-09-14', generatedAt: ago(650),
+    days: [{ day: 0, hours: [{ hour: 1, rooms: ['A12', 'IT1'] }, { hour: 2, rooms: [] }] }, { day: 1, hours: [] }],
+};
+// the stored time is a Firestore Timestamp (the {"$timestamp"} mark), as the prefetch writes it
+docs['metadata/lastPrefetch'] = { at: ago(610), status: 'ok', timestamp: { $timestamp: ago(610) } };
 
 fs.writeFileSync(path.join(__dirname, 'seed.json'), JSON.stringify(docs, null, 1) + '\n');
 console.log(`seed.json: ${Object.keys(docs).length} documents`);

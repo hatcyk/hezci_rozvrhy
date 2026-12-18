@@ -208,7 +208,7 @@ function normJson(value, key, st, ctx, parent) {
         return items;
     }
     if (value && typeof value === 'object') {
-        const out = {};
+        const out = Object.create(null);   // not {}: a `__proto__` key must stay a key (out['__proto__'] = v on {} sets the prototype and drops it from the comparison)
         const recent = typeof value.startedAt === 'string' && Date.parse(value.startedAt) >= st.t0 - 30000;
         for (const [k, v] of Object.entries(value)) {
             if (recent && (k === 'durationMs' || k === 'finishedAt')) { used('duration/finish time of runs recorded during the test'); out[k] = '<run-timing>'; continue; }
@@ -432,6 +432,7 @@ async function main() {
                         const src = answers[side].get(spec.cond.ref);
                         let value = src && src.headers ? src.headers[spec.cond.from] : undefined;
                         if (value && spec.cond.weak) value = value.startsWith('W/') ? value.slice(2) : `W/${value}`;
+                        if (value && spec.cond.map) value = spec.cond.map(value);   // e.g. several validators, a quoted list
                         if (value) headers[spec.cond.header] = value;
                     }
                     res[side] = await send(port, spec, headers);
@@ -443,6 +444,7 @@ async function main() {
                     node: summarize(res.node), rust: summarize(res.rust), diffs };
                 record.nodeStatus = res.node.status ?? 'ERR'; record.rustStatus = res.rust.status ?? 'ERR';
                 all.push(record);
+                if (process.env.COMPARE_TRACE) fs.appendFileSync(process.env.COMPARE_TRACE, `${id}\t${record.nodeStatus}\t${record.rustStatus}\t${spec.method} ${spec.name}\t${(res.node.body || '').length}/${(res.rust.body || '').length}\n`);   // every status, also of identical answers (debugging the corpus)
                 if (VERBOSE && diffs.length) console.log(`\n  DIFF ${id} ${spec.method} ${spec.path}: ${diffs.map(d => d.kind).join(',')}`);
                 if (node.exited || rust.exited) { process.stdout.write(`[server exited: node=${node.exited} rust=${rust.exited}] `); }
             }

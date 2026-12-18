@@ -342,3 +342,37 @@ test('žádný zápis do Firestore a žádný dokument uživatele', async () => 
     assert.deepEqual(writes, []);
     assert.deepEqual(db._paths('users'), []);
 });
+
+// ─── contract violations found by the differential corpus (tools/compare/requests-data.js) ──
+// These fail on routes/data.js as it is: they document what STORAGE.md says and Node does not do.
+
+test('timetable: prázdné id nebo type je 400 "Invalid timetable" (STORAGE.md: "an id that is empty")', async () => {
+    // Express does not match an empty :param, so these paths end in its 404 page.
+    for (const p of ['/api/data/timetables/Class//Actual', '/api/data/timetables/Class//Actual/', '/api/data/timetables//1A/Actual']) {
+        const r = await get(p);
+        assert.equal(r.status, 400, p);
+        assert.equal(await r.text(), '{"error":"Invalid timetable"}', p);
+    }
+});
+
+test('aggregates: prázdné id je 400 "Invalid aggregate" (STORAGE.md: "400 unless id is one of the four")', async () => {
+    const r = await get('/api/data/aggregates//');
+    assert.equal(r.status, 400);
+    assert.equal(await r.text(), '{"error":"Invalid aggregate"}');
+});
+
+test('klíče __proto__ v uloženém dokumentu zůstanou klíči (toJsonValue je nezahodí)', async () => {
+    // `out[key] = ...` on a plain object with the key "__proto__" sets the prototype instead of an own
+    // property, so the field vanishes from the answer (and the stored object becomes the prototype of the copy).
+    const stored = JSON.parse('{"__proto__":{"polluted":true},"a":1,"list":[{"__proto__":"text","b":2}]}');
+    await withDoc('aggregates/changes_Next', stored, async () => {
+        const r = await get('/api/data/aggregates/changes_Next');
+        assert.equal(r.status, 200);
+        const text = await r.text();
+        assert.equal(text, '{"__proto__":{"polluted":true},"a":1,"list":[{"__proto__":"text","b":2}]}');
+    });
+    await withDoc('timetables/Class_2P_Actual', { data: [JSON.parse('{"__proto__":{"x":1},"y":2}')] }, async () => {
+        const r = await get('/api/data/timetables/Class/2P/Actual');
+        assert.equal(await r.text(), '{"data":[{"__proto__":{"x":1},"y":2}]}');
+    });
+});

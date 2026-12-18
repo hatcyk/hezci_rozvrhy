@@ -21,6 +21,7 @@ node tools/compare/run.js              # all scenarios, ~45 s
 node tools/compare/run.js --only admin # scenarios whose name contains "admin"
 node tools/compare/run.js --list       # scenarios and request counts
 node tools/compare/run.js --full       # keep complete bodies in diff.json
+COMPARE_TRACE=/tmp/trace.tsv node tools/compare/run.js   # also write id, both statuses, name and body sizes of EVERY request
 ```
 
 Defaults can be overridden with environment variables: `COMPARE_PORT_NODE` (4321), `COMPARE_PORT_RUST`
@@ -39,6 +40,7 @@ are not covered.
 | `start-node.js` | Launcher of the Node server: seeded fake Firestore, `valid:<uid>` tokens, no dotenv. Env: `PORT`, `SEED_FILE`, `STATIC_DIR`. |
 | `build-seed.js` -> `seed.json` | Seed documents (definitions, timetables of the three schedule types parsed from `test/fixtures`, health, runs, changes, users, audit, ...). Times are `"@now-<seconds>s"` markers that `run.js` turns into ISO strings before every scenario. All timestamps in the stored documents are ISO strings (the code never reads Firestore `Timestamp`s); the Rust `{"$timestamp": ...}` form is converted by `start-node.js` if a seed ever uses it. |
 | `requests.js` | The corpus: scenarios (fresh server pair + seed + environment) with ordered requests; `seq` names the stateful sequences. `patch` removes or replaces seed documents for a scenario. |
+| `requests-data.js` | The corpus of the read API `/api/data/*` (route group `data`): tokens, odd documents, ids, conditional requests, CORS, methods, paths. Appended to the scenarios of `requests.js`. Ids with raw bytes are written with `wire()` (the client writes the request line as latin1). |
 | `run.js` | Starts the servers, replays the corpus on a raw socket client (the request line is sent as written), normalises, compares, writes the report. |
 | `known.js` | Differences that are understood, with a class. |
 | `results/report.md`, `results/diff.json` | Output of the last run (`results/logs/` holds the server logs, git-ignored). |
