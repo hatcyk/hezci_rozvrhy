@@ -17,7 +17,7 @@ use crate::rate_limit::{AttemptLimiter, AttemptLimiterOptions};
 use crate::routes::new_users::{WINDOW_MS as NEW_USERS_WINDOW_MS, new_users_limit};
 use crate::sqlite_store::SqliteStore;
 use crate::state::AppState;
-use crate::store::{MemoryStore, Query, Store};
+use crate::store::{MemoryStore, Query, Store, Write};
 use crate::store_copy::COLLECTIONS;
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -159,18 +159,21 @@ pub async fn refuse_dev_database(store: &dyn Store) -> AppResult<()> {
 
 /// The fake backend runs only on a database of its own: an empty one, which it marks, or one
 /// it marked before. A database with documents and no mark may be the real one.
-/// Returns whether the database was empty (and is now marked).
-async fn claim_dev_database(store: &dyn Store) -> AppResult<bool> {
+/// An empty database gets the mark and the seed in one commit: a start that fails leaves it
+/// empty, so the next start seeds it.
+async fn claim_dev_database(store: &dyn Store, seed: Vec<Write>) -> AppResult<()> {
     if holds_no_documents(store).await? {
-        store.set(DEV_MARKER_PATH, json!({ "fake": true })).await?;
-        return Ok(true);
+        let mut writes = seed;
+        // last: a seed cannot replace the mark
+        writes.push(Write::Set { path: DEV_MARKER_PATH.to_string(), data: json!({ "fake": true }), merge: false });
+        return store.batch(writes).await;
     }
     if store.get(DEV_MARKER_PATH).await?.is_none() {
         return Err(AppError::Config(format!(
             "{DEV_DATABASE_PATH_VAR}: this database holds documents and was not created by the fake backend"
         )));
     }
-    Ok(false)
+    Ok(())
 }
 
 /// The store from `STORE` / `DATABASE_PATH` (SQLite by default, Firestore with `STORE=firestore`),
@@ -237,17 +240,20 @@ impl TokenVerifier for DevVerifier {
     }
 }
 
-/// Loads the `DEV_SEED_FILE` documents into `store`.
-async fn load_seed(store: &dyn Store, path: &str) -> AppResult<()> {
+/// The documents of `DEV_SEED_FILE` as writes. Read before the store is touched: a broken
+/// seed changes nothing.
+fn read_seed(path: Option<&str>) -> AppResult<Vec<Write>> {
+    let Some(path) = path else {
+        return Ok(Vec::new());
+    };
     let text = std::fs::read_to_string(path)
         .map_err(|e| AppError::Config(format!("{DEV_SEED_VAR}: cannot read the file: {}", e.kind())))?;
     let docs: Value =
         serde_json::from_str(&text).map_err(|_| AppError::Config(format!("{DEV_SEED_VAR}: not valid JSON")))?;
-    let docs = docs.as_object().ok_or_else(|| AppError::Config(format!("{DEV_SEED_VAR}: not a JSON object")))?;
-    for (doc_path, data) in docs {
-        store.set(doc_path, data.clone()).await?;
-    }
-    Ok(())
+    let Value::Object(docs) = docs else {
+        return Err(AppError::Config(format!("{DEV_SEED_VAR}: not a JSON object")));
+    };
+    Ok(docs.into_iter().map(|(path, data)| Write::Set { path, data, merge: false }).collect())
 }
 
 /// True when no collection the server keeps documents in holds a document. This counts the
@@ -270,21 +276,17 @@ pub async fn development_state(config: Config) -> AppResult<AppState> {
     if is_production(&config) {
         return Err(AppError::Config(format!("{DEV_BACKEND_VAR} is not allowed in production")));
     }
-    let seed = config.var(DEV_SEED_VAR).filter(|p| !p.is_empty());
-    let store: Arc<dyn Store> = match store_kind(&config)? {
+    let kind = store_kind(&config)?;
+    let seed = read_seed(config.var(DEV_SEED_VAR).filter(|p| !p.is_empty()))?;
+    let store: Arc<dyn Store> = match kind {
         StoreKind::Sqlite(path) => {
             let store = open_sqlite(&path)?;
-            let fresh = claim_dev_database(store.as_ref()).await?;
-            if let (true, Some(seed)) = (fresh, seed) {
-                load_seed(store.as_ref(), seed).await?;
-            }
+            claim_dev_database(store.as_ref(), seed).await?;
             store
         }
         StoreKind::Memory => {
             let store = Arc::new(MemoryStore::new());
-            if let Some(seed) = seed {
-                load_seed(store.as_ref(), seed).await?;
-            }
+            store.batch(seed).await?;
             store
         }
         StoreKind::Firestore => return Err(AppError::Config("the fake backend has no Firestore store".into())),
