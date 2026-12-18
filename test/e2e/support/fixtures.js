@@ -153,10 +153,10 @@ const test = base.extend({
        * Otevře aplikaci se syntetickými daty.
        * @param {string} [url]
        * @param {{ time?: string|null, theme?: 'dark'|'light'|null, system?: 'dark'|'light', layout?: string, selected?: string,
-       *   docs?: Record<string, object|null>, storage?: Record<string,string>, offline?: boolean,
+       *   docs?: Record<string, object|null>, storage?: Record<string,string>, storageByHost?: Record<string, Record<string,string>>, offline?: boolean,
        *   reducedMotion?: 'reduce'|'no-preference', status?: object, denied?: string[], stalled?: string[],
        *   slow?: Record<string, number|'hang'>, requireSignIn?: boolean,
-       *   push?: { permission?: 'default'|'granted'|'denied', answer?: 'default'|'granted'|'denied', events?: boolean } }} [opts]  (support/fake-firebase.js)
+       *   push?: { permission?: 'default'|'granted'|'denied', answer?: 'default'|'granted'|'denied', events?: boolean, remember?: boolean } }} [opts]  (support/fake-firebase.js)
        */
       async open(url = '/', opts = {}) {
         // theme: null = nová návštěva bez uložené volby; system = barevné schéma systému (výchozí tmavé)
@@ -169,7 +169,10 @@ const test = base.extend({
         server.docs = JSON.parse(JSON.stringify({ ...school.docs, ...docs }));
         server.denied = new Set(denied);
         server.stalled = new Set(stalled);
-        await page.addInitScript(installFakeFirebase, { storage: seed, offline, userId: USER_ID, slow, requireSignIn, push });
+        // storageByHost: na dané adrese (hostname) se místo `seed` uloží tohle nastavení (stěhování mezi adresami)
+        const still = liveBackground ? {} : { background: 'static' };
+        const storageByHost = Object.fromEntries(Object.entries(opts.storageByHost || {}).map(([host, own]) => [host, { ...still, ...own }]));
+        await page.addInitScript(installFakeFirebase, { storage: seed, storageByHost, offline, userId: USER_ID, slow, requireSignIn, push });
         await page.goto(url, { waitUntil: 'domcontentloaded' });
       },
       /** Počká, až je vykreslený rozvrh s daným názvem (popisek tlačítka hledání). */

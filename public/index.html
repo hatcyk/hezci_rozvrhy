@@ -66,7 +66,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Rozvrhy">
-    <link rel="stylesheet" href="css/app.css?v=bf67b2274c">
+    <link rel="stylesheet" href="css/app.css?v=15a500dcc6">
 </head>
 <body>
     <!-- Svítivá vlna vlevo dole (base.css .g-wave): návrh vlna-navrh.svg, hřbet je hladká Bézierova křivka.
@@ -272,6 +272,11 @@
             <div id="outageBanner" class="g-banner g-banner--warn sh-banner hidden" role="status">
                 <svg class="i" aria-hidden="true"><use href="icons.svg#triangle-alert"></use></svg>
                 <span id="outageBannerText">Data z Bakalářů se teď nedaří aktualizovat – zobrazuji poslední stažená.</span>
+            </div>
+            <div id="moveBanner" class="g-banner sh-banner hidden" role="status">
+                <svg class="i" aria-hidden="true"><use href="icons.svg#link"></use></svg>
+                <span>Lepší Rozvrh má novou adresu.</span>
+                <button type="button" class="g-btn g-btn--small" id="moveBannerOpen">Přejít</button>
             </div>
             <div id="updateBanner" class="g-banner sh-banner hidden" role="status">
                 <svg class="i" aria-hidden="true"><use href="icons.svg#refresh-cw"></use></svg>
@@ -704,6 +709,17 @@
         </div>
     </dialog>
 
+    <!-- Nová adresa: výzva na staré adrese, průvodce na nové (site-move-view.js) -->
+    <dialog class="g-sheet sheet move-sheet" id="moveSheet" aria-labelledby="moveSheetTitle">
+        <div class="g-sheet-handle bottom-sheet-handle" aria-hidden="true"></div>
+        <div class="g-sheet-head">
+            <h2 id="moveSheetTitle">Nová adresa</h2>
+            <button type="button" class="modal-close g-circle" id="moveSheetClose" aria-label="Zavřít">
+                <svg class="i" aria-hidden="true"><use href="icons.svg#x"></use></svg>
+            </button>
+        </div>
+        <div class="g-sheet-body" id="moveSheetBody"></div>
+    </dialog>
 
     <!-- Firebase SDK. integrity: a changed file (on the CDN or in the service worker cache) does not run;
          crossorigin: needed for the check. A new SDK version needs new hashes (DEPLOYMENT.md). -->
@@ -747,6 +763,6 @@
         });
     </script>
 
-    <script type="module" src="js/app.js?v=9555ca9373"></script>
+    <script type="module" src="js/app.js?v=18545d4ff4"></script>
 </body>
 </html>

@@ -63,6 +63,28 @@ function showFavoritesSaveError(error) {
     showToast({ title: 'Oblíbené se nepodařilo uložit.', body, icon: '⚠️' });
 }
 
+/**
+ * Přidá oblíbené převzaté ze staré adresy (site-move-view.js). Bez hlášky:
+ * když se uložení nepovede, zkusí se při příštím spuštění znovu.
+ * @param {object[]} incoming - převzatý seznam
+ * @param {(current: object[], incoming: object[]) => object[]} merge - sloučení bez dvojic
+ * @returns {Promise<boolean>} true, když server seznam má (nebo nebylo co přidat)
+ */
+export async function importFavorites(incoming, merge) {
+    const current = [...state.favoriteTimetables];
+    const merged = merge(current, incoming);
+    if (merged.length === current.length) return true;
+    try {
+        await sendFavorites(merged);
+    } catch (error) {
+        console.error('Failed to import favorites:', error);
+        return false;
+    }
+    updateState('favoriteTimetables', merged);
+    document.dispatchEvent(new CustomEvent('favoriteschanged'));
+    return true;
+}
+
 /** Změny se projeví hned a ukládají se na pozadí (favorites-sync.js, B1). */
 const sync = createFavoriteSync({
     send: sendFavorites,

@@ -104,9 +104,85 @@ async function handlePushForWebKit(event) {
     await showFromData(message.data || {});
 }
 
+/* ────────────────────────────────────────────────────────────────────
+ * An address that moved (public/js/site-move.js)
+ *
+ * An old address that only passes requests on serves /moved.json with the
+ * address the app moved to. A device that still gets pushes there is told
+ * so by a notification of its own, next to the one it came for and at most
+ * once a week: it reaches people who have notifications on and do not open
+ * the app. A click opens the app with the sheet that leads to the new address.
+ * ──────────────────────────────────────────────────────────────────── */
+const MOVED_URL = '/moved.json';
+const MOVE_NOTICE_CACHE = 'site-move';
+const MOVE_NOTICE_KEY = '/__move-notice';
+const MOVE_NOTICE_EVERY_MS = 7 * 24 * 60 * 60 * 1000;
+const MOVE_CHECK_TIMEOUT_MS = 5000;
+/** The page opens the sheet for this fragment (site-move-view.js). */
+const MOVE_OPEN_PATH = '/#presun';
+
+/** The origin an address moved to; the same rule as movedTarget() in site-move.js. */
+function movedTarget(config, ownOrigin) {
+    const value = config && typeof config === 'object' && !Array.isArray(config) ? config.movedTo : null;
+    if (typeof value !== 'string') return null;
+    let url;
+    try { url = new URL(value); } catch (_) { return null; }
+    if (url.protocol !== 'https:' || url.username || url.password) return null;
+    if (url.pathname !== '/' || url.search || url.hash) return null;
+    return url.origin === ownOrigin ? null : url.origin;
+}
+
+async function moveNotice() {
+    // A visible page shows the banner and the sheet itself
+    const windows = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+    if (windows.some((client) => client.visibilityState === 'visible')) return;
+
+    const cache = await caches.open(MOVE_NOTICE_CACHE);
+    const last = await cache.match(MOVE_NOTICE_KEY);
+    const lastAt = last ? Number(await last.text()) : 0;
+    if (lastAt > 0 && Date.now() - lastAt < MOVE_NOTICE_EVERY_MS) return;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), MOVE_CHECK_TIMEOUT_MS);
+    let target = null;
+    try {
+        const response = await fetch(MOVED_URL, { cache: 'no-store', signal: controller.signal });
+        if (response.ok) target = movedTarget(await response.json(), self.location.origin);
+    } finally {
+        clearTimeout(timer);
+    }
+    if (!target) return;
+
+    await self.registration.showNotification('Lepší Rozvrh má novou adresu', {
+        body: `Aplikace se přestěhovala na ${new URL(target).host}. Klepni a přejdi tam, tahle adresa brzy skončí.`,
+        icon: '/icon-g-192.png',
+        badge: '/badge-96.png',
+        tag: 'site_move',
+        data: { type: 'site_move' },
+    });
+    await cache.put(MOVE_NOTICE_KEY, new Response(String(Date.now())));
+}
+
+/**
+ * Never throws and never takes long: it must not stand in the way of the
+ * notification the push came for. Offline, no cache storage, an answer that
+ * is not JSON: the next push tries again.
+ */
+async function showMoveNotice() {
+    try {
+        await moveNotice();
+    } catch (_) { /* see above */ }
+}
+
 // Registered before the Firebase SDK's own push listener; both run.
 self.addEventListener('push', (event) => {
-    event.waitUntil(handlePushForWebKit(event));
+    event.waitUntil((async () => {
+        try {
+            await handlePushForWebKit(event);
+        } finally {
+            await showMoveNotice();
+        }
+    })());
 });
 
 // Import Firebase scripts
@@ -141,6 +217,7 @@ messaging.onBackgroundMessage(async (payload) => {
 // Build a deep-link path from a notification's data payload so clicking a change
 // notification opens the relevant timetable (and day), not the default one.
 function deepLinkPathFromData(data = {}) {
+    if (data.type === 'site_move') return MOVE_OPEN_PATH;
     if (data.type === 'timetable_change' && data.timetableType && data.timetableId) {
         const params = new URLSearchParams({
             type: data.timetableType,
@@ -197,7 +274,7 @@ self.addEventListener('notificationclick', (event) => {
  * The cache name carries the hashes of the bundles (tools/build.js), so a
  * deploy that changes them installs into a new cache.
  * ──────────────────────────────────────────────────────────────────── */
-const SHELL_CACHE = 'bakalari-shell-bf67b2274c-9555ca9373';
+const SHELL_CACHE = 'bakalari-shell-15a500dcc6-18545d4ff4';
 
 // The app shell (index.html) is kept under this single key, whatever address
 // it was opened with (deep links, /index.html).
@@ -231,8 +308,8 @@ const PRECACHE_URLS = [
     '/img/sky-band-a.webp',
     '/img/sky-band-b.webp',
     '/img/sky-band-c.webp',
-    '/css/app.css?v=bf67b2274c',
-    '/js/app.js?v=9555ca9373',
+    '/css/app.css?v=15a500dcc6',
+    '/js/app.js?v=18545d4ff4',
 ];
 
 /** The Firebase SDK as index.html asks for it: CORS without credentials. */
@@ -380,6 +457,10 @@ self.addEventListener('fetch', (event) => {
     // Vercel Web Analytics / Speed Insights (script and beacons): always live,
     // never in the shell cache.
     if (url.pathname.startsWith('/_vercel/')) return;
+
+    // Whether this address moved: asked live at every start, a stored copy
+    // would hide the answer for one more visit.
+    if (url.pathname === MOVED_URL) return;
 
     if (request.mode === 'navigate') {
         // Other pages (/admin, /design.html) are not part of the offline shell.

@@ -4,7 +4,7 @@
 // nesmí sahat na nic mimo sebe.
 
 /**
- * @param {{ storage: Record<string, string>, offline: boolean, userId: string,
+ * @param {{ storage: Record<string, string>, storageByHost?: Record<string, Record<string, string>>, offline: boolean, userId: string,
  *   slow?: Record<string, number|'hang'>, requireSignIn?: boolean }} opts
  *   slow: zpoždění (ms) nebo zaseknutí ('hang') čtení dokumentu (klíč = cesta dokumentu, např. 'definitions/current',
  *   'timetables/Class_C2A_Actual') před odesláním požadavku, nebo přihlášení (klíč 'signIn'); časovače jdou přes
@@ -18,9 +18,10 @@
  *   S push.events: true vrací navigator.permissions.query({ name: 'notifications' }) atrapu,
  *   které __setPermission i odpověď na dotaz pošlou událost „change“ (Chrome, když uživatel
  *   oprávnění změní v nastavení webu nebo v dotazu). Bez něj se změna neohlásí, jako
- *   v prohlížečích bez té události.
+ *   v prohlížečích bez té události. S push.remember: true oprávnění přežije obnovení stránky
+ *   (jako v prohlížeči); jinak každé načtení začíná znovu na push.permission.
  */
-function installFakeFirebase({ storage, offline, userId, slow = {}, requireSignIn = false, push = null }) {
+function installFakeFirebase({ storage, storageByHost = null, offline, userId, slow = {}, requireSignIn = false, push = null }) {
   // Dokumenty se čtou přes API (/api/data/*, odpovídá context.route ve fixtures.js). Tady zůstává jen
   // to, co se musí dít ve stránce: zápis do window.__reads / __readsDone a zpoždění řízené hodinami
   // stránky (page.clock), které by route ve Node neposunulo.
@@ -70,7 +71,9 @@ function installFakeFirebase({ storage, offline, userId, slow = {}, requireSignI
   };
   if (push) {
     const log = (window.__pushLog = []);
-    let permission = push.permission || 'default';
+    const REMEMBERED = '__e2ePermission';
+    let permission = (push.remember && sessionStorage.getItem(REMEMBERED)) || push.permission || 'default';
+    const remember = () => { if (push.remember) sessionStorage.setItem(REMEMBERED, permission); };
     const N = window.Notification;
     Object.defineProperty(N, 'permission', { configurable: true, get: () => permission });
     const permissionStatus = new EventTarget();
@@ -78,6 +81,7 @@ function installFakeFirebase({ storage, offline, userId, slow = {}, requireSignI
       log.push('permission');
       const before = permission;
       if (permission === 'default') permission = push.answer || 'default';
+      remember();
       // odpověď na dotaz ohlásí Chrome taky událostí „change“
       if (push.events && permission !== before) setTimeout(() => permissionStatus.dispatchEvent(new Event('change')), 0);
       return Promise.resolve(permission);
@@ -85,6 +89,7 @@ function installFakeFirebase({ storage, offline, userId, slow = {}, requireSignI
     Object.defineProperty(permissionStatus, 'state', { get: () => (permission === 'default' ? 'prompt' : permission) });
     window.__setPermission = (p) => {
       permission = p;
+      remember();
       if (push.events) permissionStatus.dispatchEvent(new Event('change'));
     };
     if (push.events) {
@@ -113,7 +118,9 @@ function installFakeFirebase({ storage, offline, userId, slow = {}, requireSignI
   // nepřepsalo to, co si mezitím uložila aplikace (rozvržení, skryté učebny…)
   if (!sessionStorage.getItem('__e2eSeeded')) {
     sessionStorage.setItem('__e2eSeeded', '1');
-    for (const [k, v] of Object.entries(storage)) localStorage.setItem(k, v);
+    // storageByHost: jiné počáteční nastavení pro danou adresu (testy se dvěma adresami v jedné kartě)
+    const seed = (storageByHost && storageByHost[location.hostname]) || storage;
+    for (const [k, v] of Object.entries(seed)) localStorage.setItem(k, v);
   }
   if (offline) Object.defineProperty(Navigator.prototype, 'onLine', { configurable: true, get: () => false });
 }

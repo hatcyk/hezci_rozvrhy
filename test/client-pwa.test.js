@@ -184,8 +184,8 @@ test('index.html: zoom allowed, theme-color per scheme, early theme script', () 
 
 test('index.html: sheets are native dialogs with a name and labelled close buttons', () => {
     const dialogs = [...html.matchAll(/<dialog\b[^>]*>/g)].map(m => m[0]);
-    // detail hodiny, hledání (návrh G), upozornění, nastavení, oblíbené
-    assert.equal(dialogs.length, 5);
+    // detail hodiny, hledání (návrh G), upozornění, nastavení, oblíbené, nová adresa
+    assert.equal(dialogs.length, 6);
     for (const d of dialogs) {
         assert.match(d, /aria-labelledby="[^"]+"/, d);
         assert.ok(!/role="dialog"|aria-modal/.test(d), 'native modal dialogs need no role/aria-modal');

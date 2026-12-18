@@ -831,6 +831,11 @@ redirect ve `vercel.json`).
   `vercel.json` a `test/domain.test.js` to záměrně odhalí). Identity ale
   osiří stejně.
 
+**Co je připravené (prosinec 2026):** stará adresa se stane průchodem na
+nový server (4.13, krok 4), takže stávající uživatelé fungují dál jako ve
+variantě A, a aplikace je na ní sama vede na novou adresu a přenese jim
+nastavení (3.4). Úvaha níže zůstává jako podklad rozhodnutí.
+
 **Doporučení: A.** Nic nemění pro stávající uživatele (upozornění, iCal,
 PWA, otevřené karty), nepotřebuje kód a jde kdykoli vrátit. B má smysl, až
 by se stará adresa měla opravdu zrušit, jako samostatná změna s vlastními
@@ -954,6 +959,105 @@ hotové dřív, než se převod zapne).
   - iPhone: Safari i aplikace na ploše (opsaný kód);
   - počítač: Chrome a Firefox;
   - upozornění po převodu chodí jednou, stará ikona přejde na novou adresu.
+
+### 3.4 Oznámení o nové adrese (implementováno)
+
+Aplikace na staré adrese sama řekne, že se přestěhovala, a provede uživatele
+instalací z nové. Je to jen klientská část (`public/js/site-move.js` pravidla,
+`public/js/site-move-view.js` panel, kus `public/firebase-messaging-sw.js`),
+server se nemění, v Node ani v Rustu. Převádí se **nastavení, ne identita**:
+na nové adrese vznikne nová identita (1.3) a oblíbené a sledované rozvrhy se
+pod ni zapíšou běžným API. Převod identity (3.3) implementovaný není.
+
+**Zapnutí.** Každá adresa podává soubor `/moved.json`:
+
+| Kde | Obsah | Výsledek |
+|---|---|---|
+| tento repozitář (`public/moved.json`) | `{ "movedTo": null }` | nic se neukáže |
+| větev `vercel-proxy` (`public/moved.json`) | `{ "movedTo": "https://rozvrhy.baratslab.eu" }` | adresa, kterou ta větev obsluhuje, je „stará“ |
+
+Průchod (4.13, krok 4) předává na Hestii všechno kromě souborů, které má
+nasazení samo, takže stará adresa vrátí svůj `moved.json` a nová ten
+z repozitáře. Adresa tak není v kódu (`test/domain.test.js`) a oznámení se
+ukáže právě tam, kde běží průchod: **až je Production Branch Vercelu
+`vercel-proxy`**, ne dokud Vercel staví `main`. Platí jen čistý původ
+`https://…` jiný než vlastní; cokoli jiného se bere jako „nestěhuje se“.
+Vypnutí: `movedTo` zpět na `null` (nebo Production Branch zpět na `main`).
+
+**Stará adresa.** Po spuštění aplikace:
+
+1. Pod horní lištou zůstane proužek „Lepší Rozvrh má novou adresu.“ s
+   tlačítkem *Přejít*.
+2. Sám se otevře panel s novou adresou a tlačítky *Přejít na novou adresu*,
+   *Zkopírovat adresu* a *Teď ne*. *Teď ne* (i křížek a Esc) dá panelu osm
+   hodin pokoj, proužek zůstává. Panel se sám neotevře, když aplikaci otevřelo
+   upozornění na změnu rozvrhu nebo je otevřený jiný panel, a nikdy v kiosku.
+3. *Přejít na novou adresu* je odkaz `https://nová/#prenos=<data>`. Data jsou
+   v části za `#`, kterou prohlížeč na server neposílá: motiv, rozvržení,
+   vybraný rozvrh, „můj rozvrh“, skryté učebny, poslední rozvrhy, oblíbené a
+   sledované rozvrhy s typy upozornění. Žádné `userId`, token ani heslo:
+   kdo odkaz uvidí, dozví se nejvýš, jakou třídu si kdo vybral.
+4. Před odchodem stará adresa vypne svá upozornění (odhlásí token), aby po
+   zapnutí na nové nechodila dvakrát. Když se to nepovede (bez spojení),
+   zkusí to při příštím spuštění staré adresy znovu. Výjimka je aplikace na
+   ploše iPhonu: tam se nic nevypíná, protože nastavení se z ní přenést nedá
+   (viz omezení) a uživatel by zůstal bez upozornění.
+5. Kdo už přešel a starou adresu otevře znovu, uvidí „Tahle adresa je stará“
+   s odkazem a radou smazat starou ikonu.
+
+Bez spojení platí, co `moved.json` řekl při minulém spuštění.
+
+**Upozornění.** Service worker staré adresy přidá k upozornění na změnu
+rozvrhu nejvýš jednou týdně druhé: „Lepší Rozvrh má novou adresu“. Jen když
+`/moved.json` adresu opravdu uvádí a aplikace není právě vidět (jinak stačí
+proužek). Klepnutí otevře aplikaci rovnou s panelem (`/#presun`). Server kvůli
+tomu nic neposílá a kdo upozornění zapnutá nemá, žádné nedostane. Selhání
+(bez spojení, soubor chybí) upozornění na změnu nijak neovlivní.
+
+**Nová adresa.** Kdo přijde odkazem:
+
+1. Část za `#` zmizí z adresního řádku dřív, než se cokoli vykreslí.
+2. Otevře se průvodce „Vítej na nové adrese“. **Z odkazu se samo neuloží
+   nic**, ani v prohlížeči, který novou adresu vidí poprvé. Odkaz může
+   poslat kdokoli, třeba s cizí třídou; proto průvodce nejdřív řekne, co
+   odkaz nese („třída 1.A, vzhled, 2 oblíbené rozvrhy, upozornění pro
+   1 rozvrh“), a uloží to až po klepnutí na *Převzít nastavení*. Aplikace se
+   pak načte znovu se stejným rozvrhem a vzhledem a oblíbené a sledované
+   rozvrhy zapíše na server pod novou identitou. Kdo tu už nastavení má,
+   tomu průvodce řekne, že se přepíše; oblíbené se sloučí.
+3. Dál průvodce ukazuje, co zbývá: nainstalovat (tlačítko, když prohlížeč
+   instalaci nabízí; jinak postup pro iPhone, Android nebo počítač), zapnout
+   upozornění (otevře panel Upozornění; sledované rozvrhy už v něm jsou,
+   stačí jeden přepínač a povolení prohlížeče) a smazat starou ikonu. Hotové
+   kroky se neukazují. Průvodce se vrací při dalším spuštění, dokud ho
+   uživatel nezavře.
+
+Všechno z odkazu se kontroluje stejnými pravidly jako na serveru
+(`routes/validation.js`), při příchodu i znovu před uložením; neznámé klíče
+a hodnoty se zahodí. Podvržený odkaz tak ani po potvrzení neuloží nic jiného
+než platné nastavení, a bez potvrzení nic.
+
+**Omezení.**
+
+- **iPhone.** Aplikace na ploše má vlastní úložiště oddělené od Safari, i na
+  stejné adrese. Odkaz ze staré aplikace na ploše proto nastavení nenese a
+  nová aplikace na ploše začíná prázdná: třídu a upozornění si v ní uživatel
+  vybere znovu. Průvodce to říká. Jak přesně iOS otevře odkaz z aplikace na
+  ploše (Safari, nebo vložený prohlížeč bez „Přidat na plochu“), je potřeba
+  **vyzkoušet na zařízení**; pro ten případ je v panelu *Zkopírovat adresu*.
+- **Android.** Zda se odkaz z nainstalované aplikace otevře v Chromu, nebo
+  ve vložené kartě, kde instalace nejde, je potřeba **vyzkoušet na
+  zařízení**. Nastavení se přenese v obou případech (stejné úložiště).
+- Upozornění se nepřenášejí: povolení prohlížeče a token patří původu (3.2).
+  Uživatel je na nové adrese zapíná sám, jedním přepínačem.
+- Odběr iCal zůstává na staré adrese a přes průchod funguje dál.
+- Identita se nepřevádí: uživatel staré adresy zůstane v databázi i se svými
+  oblíbenými, jen bez tokenu (tokeny viz 4.12, krok 4).
+
+**Testy.** `test/client-site-move.test.js` (pravidla, kontrola dat z odkazu
+proti `routes/validation.js`, service worker), `test/e2e/site-move.spec.js`
+(dvě adresy `https://stara.test` a `https://nova.test`: panel, odkaz, přechod,
+průvodce a převzetí nastavení, „Teď ne“, podvržený odkaz).
 
 ## 4. Hestia (uživatelský účet se SSH)
 
@@ -1534,8 +1638,9 @@ Navržený postup:
    v `README.md` vedou na `https://rozvrhy.baratslab.eu`. Text: „Aplikace se
    přestěhovala. Otevřete novou adresu, znovu si vyberte rozvrh, oblíbené a
    zapněte upozornění. Na staré adrese upozornění vypněte (Nastavení →
-   Upozornění) a odeberte starý kalendář.“ Volitelně lišta s tímtéž textem
-   jen na `*.vercel.app`. To je změna kódu, zatím neimplementovaná.
+   Upozornění) a odeberte starý kalendář.“ Aplikace na staré adrese to
+   říká sama, jakmile tam běží průchod: proužek, panel a jednou týdně
+   upozornění, s odkazem, který přenese nastavení (3.4).
 2. **Přechodné období (aspoň do konce pololetí, 31. 1. 2027):** obě adresy
    běží nad stejným Firestore. Úlohy běží jen na Hestii (4.9), API Vercelu
    dál obsluhuje starou adresu. Klíč Firebase má obě domény (4.7). Sleduj
@@ -1677,6 +1782,10 @@ patří k sobě, dělej je hned po sobě mimo výuku.
      otevři tutéž adresu bez `/api/status`: aplikace se načte a ukáže rozvrh.
    - Teprve potom Vercel → Settings → Git → **Production Branch** =
      `vercel-proxy` a Redeploy. Návrat: Production Branch zpět na `main`.
+   - Větev nese i `public/moved.json` s novou adresou. Tím se na staré
+     adrese zapne oznámení o stěhování (3.4): proužek, panel s odkazem a
+     jednou týdně upozornění. V náhledu ho uvidíš taky. Kdo ho zatím nechce,
+     dá do souboru `{ "movedTo": null }`.
    - Hestia vidí u těchto požadavků adresu uzlu Vercelu, ne návštěvníka.
      Týká se to jen limitu nových uživatelů na adresu (`NEW_USERS_PER_IP_LIMIT`)
      a přihlášení do `/admin`; do administrace choď přes novou adresu.

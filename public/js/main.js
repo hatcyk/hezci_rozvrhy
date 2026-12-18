@@ -31,6 +31,7 @@ import { initShell, syncScreenFromHistory, backToOverview } from './shell.js';
 import { showOverviewSkeleton } from './overview.js';
 import { applySavedBackground, initSky } from './sky.js';
 import { initInputMode } from './input-mode.js';
+import { takeArrivalAtStart, startSiteMove } from './site-move-view.js';
 
 /**
  * Register the views behind the navigation. They are imported on first use:
@@ -265,6 +266,8 @@ async function init() {
         try { await initKiosk(); } catch (e) { console.error('Kiosk initialization error:', e); }
         return;
     }
+    // Opened by a notification: the timetable it points to comes first, the notice of a moved address stays a banner
+    let fromNotification = false;
     try {
         // Initialize DOM references first
         initDOM();
@@ -305,6 +308,7 @@ async function init() {
         // A notification deep link opens its own timetable and week; otherwise
         // the saved one, on Friday afternoon already the next week
         const deepLink = parseDeepLinkParams();
+        fromNotification = Boolean(deepLink);
         let painted = false;
         // /?view=rooms shows at once: its saved copy first, the fresh data when they come (no wait for the start)
         if (!deepLink && route.view === 'rooms') showView('rooms', route.params, { history: 'replace', focus: false });
@@ -445,6 +449,10 @@ async function init() {
         if (getCurrentView() === null && route.view !== 'timetable') {
             try { await showView(route.view, route.params, { history: 'replace', focus: false }); } catch (viewErr) { console.error('View after failed start:', viewErr); }
         }
+    } finally {
+        // An address that moved says so, the new one welcomes who came from it
+        // (site-move-view.js). After the start, whatever its outcome; never on the hallway screen.
+        startSiteMove({ quiet: fromNotification });
     }
 }
 
@@ -453,6 +461,8 @@ async function init() {
 // instead of flashing them. (Not in the inline <head> script: its CSP hash
 // lives in vercel.json, see tools/csp-hashes.js.)
 (function markInitialView() {
+    // A visitor from the old address: its settings are stored before anything below reads them
+    takeArrivalAtStart();
     const route = parseRoute();
     document.documentElement.dataset.view = route.view;
     if (route.kiosk) {
