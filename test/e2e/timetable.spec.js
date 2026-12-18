@@ -28,7 +28,7 @@ test.describe('Rozvrh', () => {
     await expect(page.locator('#navChangesCount')).toHaveText('5');
 
     expect(await reads(page)).toEqual(expect.arrayContaining(['definitions/current', 'timetables/Class_C2A_Actual']));
-    // Smlouva S1: identitu přiděluje server, Firestore se čte až po přihlášení
+    // Smlouva S1: identitu přiděluje server, data se čtou z API až po přihlášení
     expect(app.api[0]).toBe('POST /api/auth');
     expect(await page.evaluate(() => localStorage.getItem('userId'))).toBe('anon-00000000-0000-4000-8000-000000000000');
     expect(await page.title()).toBe('Lepší Rozvrh');

@@ -31,7 +31,7 @@ test.describe('Offline', () => {
     await app.timetableReady();
     await expect(banner(page)).toBeVisible();
     await expect(banner(page)).toContainText('před 5 min');
-    // Firestore se vůbec nečetl
+    // API se vůbec nečetlo
     expect(await page.evaluate(() => (window.__reads || []).filter(p => p.startsWith('timetables/')))).toEqual([]);
   });
 

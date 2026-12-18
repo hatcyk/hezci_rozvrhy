@@ -227,29 +227,8 @@ test.describe('Výběr rozvrhu', () => {
 
   test('pozdní odpověď nepřepíše novější volbu týdne', async ({ page, app, isMobile }) => {
     test.skip(isMobile, 'přepínač týdne je hned po ruce na počítači');
-    // Firestore: dokumenty *_Next odpovídají za 900 ms, ostatní hned
-    await page.addInitScript(() => {
-      let fb;
-      Object.defineProperty(window, 'firebase', {
-        configurable: true,
-        get() { return fb; },
-        set(v) {
-          fb = v;
-          const orig = v.firestore;
-          v.firestore = function firestore() {
-            const db = orig.call(v);
-            return { ...db, collection(c) {
-              const col = db.collection(c);
-              return { doc(id) {
-                const ref = col.doc(id);
-                return { ...ref, get: () => new Promise(res => setTimeout(() => res(ref.get()), /_Next$/.test(id) ? 900 : 0)) };
-              } };
-            } };
-          };
-        },
-      });
-    });
-    await app.open('/');
+    // API: rozvrh příštího týdne odpovídá za 900 ms, ostatní hned (zpoždění před odesláním čtení, atrapa z fake-firebase.js)
+    await app.open('/', { slow: { 'timetables/Class_C2A_Next': 900 } });
     await app.timetableReady();
     await page.click('.schedule-type-btn[data-schedule="next"]');
     await page.click('.schedule-type-btn[data-schedule="permanent"]');

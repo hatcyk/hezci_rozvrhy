@@ -19,6 +19,68 @@ const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
  */
 const LESSON = '.lesson';
 
+/**
+ * Cesta požadavku čtecího API (/api/data/...) na cestu dokumentu v úložišti (stejné řetězce jako dřív ve Firestore,
+ * podle server-rs/STORAGE.md „Read API“). null = není to čtecí API.
+ */
+function dataDocPath(pathname) {
+  if (!pathname.startsWith('/api/data/')) return null;
+  const parts = pathname.slice('/api/data/'.length).split('/').map(decodeURIComponent);
+  if (parts[0] === 'definitions' && parts.length === 1) return 'definitions/current';
+  if (parts[0] === 'last-update' && parts.length === 1) return 'metadata/lastPrefetch';
+  if (parts[0] === 'timetables' && parts.length === 4) return `timetables/${parts[1]}_${parts[2]}_${parts[3]}`;
+  if (parts[0] === 'aggregates' && parts.length === 2) return `aggregates/${parts[1]}`;
+  return null;
+}
+
+const AGGREGATE_IDS = new Set(['changes_Actual', 'changes_Next', 'freeRooms_Actual', 'freeRooms_Next']);
+const arr = (v) => (Array.isArray(v) ? v : []);
+
+/**
+ * Odpověď čtecího API ze slovníku dokumentů (docs: cesta → dokument, null/chybí = dokument neexistuje).
+ * @returns {{ status: number, json: any }}
+ */
+function dataResponse(pathname, docs) {
+  const parts = pathname.slice('/api/data/'.length).split('/').map(decodeURIComponent);
+  const get = (p) => (docs[p] == null ? null : docs[p]);
+  if (parts[0] === 'definitions' && parts.length === 1) {
+    const d = get('definitions/current');
+    return d ? { status: 200, json: { classes: arr(d.classes), teachers: arr(d.teachers), rooms: arr(d.rooms) } } : { status: 404, json: { error: 'Definitions not available' } };
+  }
+  if (parts[0] === 'timetables' && parts.length === 4) {
+    const [, type, id, schedule] = parts;
+    if (!['Class', 'Teacher', 'Room'].includes(type) || !['Actual', 'Next', 'Permanent'].includes(schedule) || !id || id.length > 64 || /[\/\u0000-\u001f]/.test(id)) {
+      return { status: 400, json: { error: 'Invalid timetable' } };
+    }
+    const d = get(`timetables/${type}_${id}_${schedule}`);
+    return d ? { status: 200, json: { data: arr(d.data) } } : { status: 404, json: { error: 'Timetable not available' } };
+  }
+  if (parts[0] === 'aggregates' && parts.length === 2) {
+    if (!AGGREGATE_IDS.has(parts[1])) return { status: 400, json: { error: 'Invalid aggregate' } };
+    const d = get(`aggregates/${parts[1]}`);
+    return d ? { status: 200, json: d } : { status: 404, json: { error: 'Aggregate not available' } };
+  }
+  if (parts[0] === 'last-update' && parts.length === 1) {
+    const d = get('metadata/lastPrefetch');
+    return { status: 200, json: { timestamp: d && d.timestamp != null ? d.timestamp : null } };
+  }
+  return { status: 404, json: { error: 'v e2e testu není' } };
+}
+
+/** Odpověď čtecího API s kontrolou tokenu (pro vlastní servery jednotlivých specs); bez ETagu a poruch. */
+function dataApi(method, pathname, authorization, docs) {
+  if (method !== 'GET') return { status: 404, json: { error: 'Not found' } };
+  if (!authorization || !/^Bearer e2e-id-token(-\d+)?$/.test(authorization)) return { status: 401, json: { error: 'Missing Authorization: Bearer <Firebase ID token>' } };
+  return dataResponse(pathname, docs);
+}
+
+/** Slabý ETag z těla (jako res.json v Expressu). */
+function etagOf(body) {
+  let h = 5381;
+  for (let i = 0; i < body.length; i++) h = ((h * 33) ^ body.charCodeAt(i)) >>> 0;
+  return `W/"${body.length.toString(16)}-${h.toString(16)}"`;
+}
+
 /** Odpověď atrapy backendu; cokoli neznámého je 404, aby se nic neočekávaného neschovalo. */
 function apiResponse(method, pathname, status) {
   if (method === 'POST' && pathname === '/api/auth') return { json: { token: 'e2e-custom-token', userId: USER_ID } };
@@ -36,7 +98,13 @@ const test = base.extend({
     const errors = [];
     const blocked = new Set();
     const api = [];
+    /** Všechny požadavky na místní server včetně čtecího API: { method, path, auth, status } (path bez dotazu). */
+    const data = [];
+    /** Všechny požadované adresy (i zablokované cizí), pro kontrolu, že se nikdy nesáhne na Firestore. */
+    const urls = [];
     let status = HEALTHY;
+    // Stav „serveru“ čtecího API pro právě otevřenou stránku
+    const server = { docs: {}, denied: new Set(), stalled: new Set(), expire: 0 };
 
     page.on('pageerror', e => errors.push(e.message));
     // alert()/confirm() aplikace už nepoužívá (nahradily je toasty a <dialog>)
@@ -45,9 +113,31 @@ const test = base.extend({
     await context.route('**/*', async (route) => {
       const req = route.request();
       const url = new URL(req.url());
+      urls.push(req.url());
       if (!LOCAL_HOSTS.has(url.hostname)) {
         blocked.add(url.hostname);
         return route.abort('blockedbyclient');
+      }
+      if (url.pathname.startsWith('/api/data/')) {
+        const auth = req.headers().authorization || null;
+        const record = { method: req.method(), path: url.pathname, auth, status: 0 };
+        data.push(record);
+        const answer = (st, json, headers = {}) => { record.status = st; return route.fulfill({ status: st, ...(json === undefined ? {} : { json }), headers: { 'Cache-Control': 'private, no-cache', ...headers } }); };
+        const docPath = dataDocPath(url.pathname);
+        // zaseknuté spojení: odpověď nikdy nepřijde
+        if (docPath && server.stalled.has(docPath)) return new Promise(() => {});
+        if (req.method() !== 'GET') return answer(404, { error: 'Not found' });
+        if (!auth || !/^Bearer e2e-id-token(-\d+)?$/.test(auth)) return answer(401, { error: 'Missing Authorization: Bearer <Firebase ID token>' });
+        // server odmítl token: jeden požadavek (app.expireToken) nebo trvale (denied) – obojí je 401 z čtecího API
+        if (server.expire > 0 && auth === 'Bearer e2e-id-token') { server.expire--; return answer(401, { error: 'Invalid or expired ID token' }); }
+        if (docPath && server.denied.has(docPath)) return answer(401, { error: 'Invalid or expired ID token' });
+        const r = dataResponse(url.pathname, server.docs);
+        if (r.status !== 200) return answer(r.status, r.json);
+        const body = JSON.stringify(r.json);
+        const etag = etagOf(body);
+        if (req.headers()['if-none-match'] === etag) { record.status = 304; return route.fulfill({ status: 304, headers: { ETag: etag, 'Cache-Control': 'private, no-cache' } }); }
+        record.status = 200;
+        return route.fulfill({ status: 200, body, contentType: 'application/json; charset=utf-8', headers: { ETag: etag, 'Cache-Control': 'private, no-cache' } });
       }
       if (url.pathname.startsWith('/api/')) {
         api.push(`${req.method()} ${url.pathname}`);
@@ -58,7 +148,7 @@ const test = base.extend({
     });
 
     const app = {
-      school, errors, blocked, api,
+      school, errors, blocked, api, data, urls, server,
       /**
        * Otevře aplikaci se syntetickými daty.
        * @param {string} [url]
@@ -76,7 +166,10 @@ const test = base.extend({
         await page.emulateMedia({ colorScheme: theme ?? system, reducedMotion });
         const [selectedType, selectedValue] = selected.split(':');
         const seed = { selectedType, selectedValue, ...(liveBackground ? {} : { background: 'static' }), ...(theme ? { theme } : {}), ...(layout ? { layoutMode: layout } : {}), ...storage };
-        await page.addInitScript(installFakeFirebase, { docs: { ...school.docs, ...docs }, storage: seed, offline, userId: USER_ID, denied, stalled, slow, requireSignIn, push });
+        server.docs = JSON.parse(JSON.stringify({ ...school.docs, ...docs }));
+        server.denied = new Set(denied);
+        server.stalled = new Set(stalled);
+        await page.addInitScript(installFakeFirebase, { storage: seed, offline, userId: USER_ID, slow, requireSignIn, push });
         await page.goto(url, { waitUntil: 'domcontentloaded' });
       },
       /** Počká, až je vykreslený rozvrh s daným názvem (popisek tlačítka hledání). */
@@ -94,6 +187,12 @@ const test = base.extend({
         await expect(page.locator('#ttTitle')).toBeFocused(); // přechod doběhl
       },
       setStatus(next) { status = next; },
+      /** Změní dokument „na serveru“ (null = smaže ho); stránka ho uvidí při příštím čtení (u kiosku při dalším dotazu). */
+      setDoc(path, doc) { server.docs[path] = doc == null ? null : JSON.parse(JSON.stringify(doc)); },
+      /** Příštích `n` čtení s původním tokenem odmítne 401 (vypršelý token); nový token (po forceRefresh) projde. */
+      expireToken(n = 1) { server.expire = n; },
+      /** Počty požadavků čtecího API podle cesty dokumentu. */
+      dataRequests(prefix = '') { return data.filter(d => d.path.startsWith(`/api/data/${prefix}`)); },
     };
 
     await use(app);
@@ -124,4 +223,4 @@ async function axeViolations(page, { include } = {}) {
   }));
 }
 
-module.exports = { test, expect, axeViolations, apiResponse, school, NOW, HEALTHY, LESSON, USER_ID };
+module.exports = { test, expect, axeViolations, apiResponse, dataResponse, dataApi, school, NOW, HEALTHY, LESSON, USER_ID };
