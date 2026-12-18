@@ -42,12 +42,15 @@ fn service_account() -> String {
 // store_kind: the whole table
 // ------------------------------------------------------------------------------------------
 
+/// An environment and the store it asks for (`Err`: a configuration error).
+type StoreCase<'a> = (Vec<(&'a str, &'a str)>, Result<StoreKind, ()>);
+
 #[test]
 fn store_kind_follows_the_table_of_storage_md() {
     let default = StoreKind::Sqlite(PathBuf::from(DEFAULT_DATABASE_PATH));
     let sqlite = |p: &str| StoreKind::Sqlite(PathBuf::from(p));
     let fake = (DEV_BACKEND_VAR, "1");
-    let table: Vec<(Vec<(&str, &str)>, Result<StoreKind, ()>)> = vec![
+    let table: Vec<StoreCase> = vec![
         // the real server
         (vec![], Ok(default.clone())),
         (vec![(STORE_VAR, "")], Ok(default.clone())),
@@ -168,19 +171,19 @@ async fn an_empty_existing_database_is_taken_over_and_marked() {
 }
 
 #[tokio::test]
-async fn a_database_that_holds_only_a_document_outside_the_known_collections_counts_as_empty() {
-    // Documents of a collection the server does not write are invisible to the "is it empty" check:
-    // an operator who put something else into the file gets it taken over (marked) by the fake
-    // backend. COLLECTIONS lists every collection the server writes, so this cannot be the real
-    // database; the test pins the behaviour so that a change is noticed.
+async fn a_database_that_holds_any_document_is_not_empty_for_the_fake_backend() {
+    // "Empty" means no document at all, also in a collection the server does not write: a file
+    // somebody put anything into is not taken over (marked) by the fake backend.
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("odd.db");
     let odd = open_sqlite(&db).unwrap();
     odd.set("notes/n1", json!({ "text": "mine" })).await.unwrap();
     drop(odd);
     let env = [(DEV_BACKEND_VAR, "1"), (DEV_DATABASE_PATH_VAR, db.to_str().unwrap())];
-    let state = development_state(cfg(&env)).await.unwrap();
-    assert_eq!(state.store.get("notes/n1").await.unwrap(), Some(json!({ "text": "mine" })), "nothing is deleted");
+    assert!(is_config_error(&development_state(cfg(&env)).await.map(|_| ())));
+    let odd = open_sqlite(&db).unwrap();
+    assert_eq!(odd.get("notes/n1").await.unwrap(), Some(json!({ "text": "mine" })), "nothing is changed");
+    assert_eq!(odd.get(DEV_MARKER_PATH).await.unwrap(), None, "and it is not marked");
 }
 
 #[tokio::test]

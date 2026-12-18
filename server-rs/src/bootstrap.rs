@@ -17,8 +17,7 @@ use crate::rate_limit::{AttemptLimiter, AttemptLimiterOptions};
 use crate::routes::new_users::{WINDOW_MS as NEW_USERS_WINDOW_MS, new_users_limit};
 use crate::sqlite_store::SqliteStore;
 use crate::state::AppState;
-use crate::store::{MemoryStore, Query, Store, Write};
-use crate::store_copy::COLLECTIONS;
+use crate::store::{MemoryStore, Store, Write};
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -161,8 +160,9 @@ pub async fn refuse_dev_database(store: &dyn Store) -> AppResult<()> {
 /// it marked before. A database with documents and no mark may be the real one.
 /// An empty database gets the mark and the seed in one commit: a start that fails leaves it
 /// empty, so the next start seeds it.
-async fn claim_dev_database(store: &dyn Store, seed: Vec<Write>) -> AppResult<()> {
-    if holds_no_documents(store).await? {
+async fn claim_dev_database(store: &SqliteStore, seed: Vec<Write>) -> AppResult<()> {
+    // no document at all, in any collection: a file with anything in it is somebody's
+    if store.is_empty().await? {
         let mut writes = seed;
         // last: a seed cannot replace the mark
         writes.push(Write::Set { path: DEV_MARKER_PATH.to_string(), data: json!({ "fake": true }), merge: false });
@@ -254,19 +254,6 @@ fn read_seed(path: Option<&str>) -> AppResult<Vec<Write>> {
         return Err(AppError::Config(format!("{DEV_SEED_VAR}: not a JSON object")));
     };
     Ok(docs.into_iter().map(|(path, data)| Write::Set { path, data, merge: false }).collect())
-}
-
-/// True when no collection the server keeps documents in holds a document. This counts the
-/// documents of `COLLECTIONS` (every collection the server writes, see `store_copy`) instead
-/// of reading one path, so a database that lost its first seed document is not seeded again
-/// on top of the rest.
-async fn holds_no_documents(store: &dyn Store) -> AppResult<bool> {
-    for collection in COLLECTIONS {
-        if store.count(collection, Query::new()).await? > 0 {
-            return Ok(false);
-        }
-    }
-    Ok(true)
 }
 
 /// The fake backend's store (optionally seeded from `DEV_SEED_FILE`), tokens `valid:<uid>`,
