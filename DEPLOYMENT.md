@@ -1679,9 +1679,9 @@ server, ale data drží v jednom souboru SQLite na serveru místo Firestore.
 Firebase zůstává jen pro přihlášení (vlastní tokeny) a doručování upozornění
 (FCM). Smlouva o datech a převod jsou v `server-rs/STORAGE.md`.
 
-**Stav 18. 12. 2026: kroky 1–3 hotové, nepřepnuto.** Na Hestii běží Node
-server ve verzi `9a6cc6a`, sestavení téhož commitu je nainstalované vedle
-něj. Zkouška nanečisto prošla (11:31, 21 s, kód 0):
+**Stav 18. 12. 2026: kroky 1–4 hotové, nepřepnuto.** Na Hestii běží Node
+server, sestavení Rustu z `9a6cc6a` je nainstalované vedle něj (od té doby
+se měnil jen frontend). Zkouška nanečisto prošla (11:31, 21 s, kód 0):
 
 | Co | Výsledek |
 |---|---|
@@ -1692,8 +1692,14 @@ něj. Zkouška nanečisto prošla (11:31, 21 s, kód 0):
 | přihlášení nového návštěvníka (port 3902) | Google přijal token serveru, server přijal token Googlu |
 | upozornění přes FCM (`validate_only`) | přijato 11 z 11 uložených zařízení |
 
-Větev `vercel-proxy` je na GitHubu a Vercel z ní postavil náhled, průchod
-samotný ale ověřený není (krok 4). Skripty jsou navíc vyzkoušené na kopii
+Stará adresa je od 18. 12. odpoledne průchod (krok 4, Production Branch =
+`vercel-proxy`). Ověřeno v 16:45: `/moved.json` staré adresy uvádí novou,
+stránka i `/api/status` jdou přes ni z Hestie, požadavek s tělem bez
+přihlášení dostane 401 stejně jako na nové adrese. Tím se na staré adrese
+zapnulo i oznámení o stěhování (3.4). `/api/cron/*` přes starou adresu teď
+vrací 503, protože Hestia `CRON_SECRET` nemá a úlohy si pouští sama (4.8a):
+úloha na cron-job.org, která tu adresu volá, začne hlásit chybu a jde
+vypnout hned, ne až v kroku 5. Skripty jsou navíc vyzkoušené na kopii
 rozložení hostingu s náhradami za pm2, Firebase a Bakaláře
 (`test/hestia-rust.test.js`, i na Ubuntu 24.04 v CI).
 
