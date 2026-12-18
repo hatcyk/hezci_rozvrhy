@@ -8,6 +8,7 @@ pub mod state;
 pub mod store;
 pub mod sqlite_store;
 pub mod store_copy;
+pub mod firestore_export;
 
 pub mod admin;
 pub mod aggregates;
