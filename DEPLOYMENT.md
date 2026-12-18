@@ -1607,8 +1607,8 @@ správný server. Na přepnutém nasazení se Node server ani jeho úlohy
 neaktualizuje, druhý server by ukazoval staré rozvrhy a posílal každé
 upozornění podruhé.
 
-**Postup.** Kroky 1–3 nic nemění pro uživatele a jdou kdykoli. Kroky 4–6
-patří k sobě, dělej je v jednom dni mimo výuku.
+**Postup.** Kroky 1–4 nic nemění pro uživatele a jdou kdykoli. Kroky 5 a 6
+patří k sobě, dělej je hned po sobě mimo výuku.
 
 1. **Nasadit verzi s Rustem, Node běží dál.** Sloučit `rust` do `dev`
    (a `main`) a nasadit podle 4.4. Nový frontend už nečte Firestore
@@ -1645,7 +1645,30 @@ patří k sobě, dělej je v jednom dni mimo výuku.
    zapisoval). Stejné pole lišící se u mnoha rozvrhů znamená, že oba servery
    čtou Bakaláře jinak. S tím nepřepínej, po přepnutí by to rozeslalo
    upozornění na změny, které nejsou.
-4. **Vypnout úlohy mimo Hestii.** Na GitHubu z větve `main` dál běží
+4. **Stará adresa na Vercelu: průchod.** Vercel má vlastní Node server nad
+   Firestore. Po přepnutí by podával staré rozvrhy a nastavení, která se do
+   SQLite nedostanou. Přesměrování uživatele odpojí (3.2, varianta C).
+   Připravená je třetí cesta: větev `vercel-proxy` obsahuje jen
+   `vercel.json`, který každý požadavek na starou adresu předá na
+   `rozvrhy.baratslab.eu`. Prohlížeč zůstává na staré adrese se svou
+   identitou, upozorněními i nainstalovanou aplikací, ale obsluhuje ho
+   Hestia. Identita tam platí, protože oba původy používají stejný projekt
+   Firebase a stejné uživatele.
+   **Udělej to před přepnutím.** Na Rustu to nezávisí, funguje to už s Node
+   serverem na Hestii, a co by uživatelé staré adresy zapsali přes Vercel
+   mezi exportem a zavedením průchodu, v SQLite by chybělo.
+   - Pushnutí větve vytvoří na Vercelu jen náhled. Na jeho adrese ověř:
+     `curl -s <náhled>/api/status` vrací stav z Hestie, stránka se načte a
+     přihlásí, Cloudflare požadavky z Vercelu nezastavil (žádné 403
+     s `cf-mitigated`).
+   - Teprve potom Vercel → Settings → Git → **Production Branch** =
+     `vercel-proxy` a Redeploy. Návrat: Production Branch zpět na `main`.
+   - Hestia vidí u těchto požadavků adresu uzlu Vercelu, ne návštěvníka.
+     Týká se to jen limitu nových uživatelů na adresu (`NEW_USERS_PER_IP_LIMIT`)
+     a přihlášení do `/admin`; do administrace choď přes novou adresu.
+   - Proměnné Vercelu se servisním účtem (4.12, krok 3) pak už nejsou
+     potřeba a jdou smazat.
+5. **Vypnout úlohy mimo Hestii.** Na GitHubu z větve `main` dál běží
    plánovaný sběr, upozornění a úklid proti Firestore. Dnes nevadí, obě
    strany si odeslání hlídají ve stejné databázi. Po přepnutí by GitHub
    posílal upozornění ze starých dat ve Firestore a Hestia z SQLite, tedy
@@ -1659,7 +1682,7 @@ patří k sobě, dělej je v jednom dni mimo výuku.
    na Vercelu. `check-status.yml` a `keepalive.yml` nech (`keepalive` ručně
    vypnuté workflow nezapíná, 4.9). Do přepnutí všechno dál dělá plánovač
    Node serveru na Hestii, takže nevznikne mezera.
-5. **Přepnout.** `deploy/hestia/rust-switch.sh --confirm`
+6. **Přepnout.** `deploy/hestia/rust-switch.sh --confirm`
    1. zastaví starý server (i jeho plánovač), od teď je web asi minutu mimo
       provoz; kdo aplikaci má, dostane uloženou kopii,
    2. exportuje Firestore do souboru,
@@ -1679,26 +1702,6 @@ patří k sobě, dělej je v jednom dni mimo výuku.
    `--accept-differences` pokračuje přes rozdíly z kroku 4 (jen pokud je
    znáš ze zkoušky), `--allow-prefetch-failure` přes neúspěšný sběr (výpadek
    Bakalářů).
-6. **Stará adresa na Vercelu.** Vercel po přepnutí dál podává Node server
-   nad Firestore, které už nikdo neaktualizuje: staré rozvrhy a nastavení,
-   která se do SQLite nedostanou. Přesměrování uživatele odpojí (3.2,
-   varianta C). Připravená je třetí cesta, **průchod**: větev `vercel-proxy`
-   obsahuje jen `vercel.json`, který každý požadavek na starou adresu
-   předá na `rozvrhy.baratslab.eu`. Prohlížeč zůstává na staré adrese se
-   svou identitou, upozorněními i nainstalovanou aplikací, ale obsluhuje ho
-   Hestia. Identita platí dál, protože oba původy používají stejný projekt
-   Firebase a uživatelé jsou po importu v SQLite.
-   - Pushnutí větve vytvoří na Vercelu jen náhled. Na jeho adrese ověř:
-     `curl -s <náhled>/api/status` vrací stav z Hestie, stránka se načte a
-     přihlásí, Cloudflare požadavky z Vercelu nezastavil (žádné 403
-     s `cf-mitigated`).
-   - Teprve potom Vercel → Settings → Git → **Production Branch** =
-     `vercel-proxy` a Redeploy. Návrat: Production Branch zpět na `main`.
-   - Hestia vidí u těchto požadavků adresu uzlu Vercelu, ne návštěvníka.
-     Týká se to jen limitu nových uživatelů na adresu (`NEW_USERS_PER_IP_LIMIT`)
-     a přihlášení do `/admin`; do administrace choď přes novou adresu.
-   - Proměnné Vercelu se servisním účtem (4.12, krok 3) pak už nejsou
-     potřeba a jdou smazat.
 7. **Cron v panelu Hestie** (CRON → Add job, 4.8). Úklid dosud běžel jen na
    GitHubu proti Firestore, teď musí běžet tady proti SQLite. Zálohy jsou
    nové: databáze je jeden soubor na jednom disku.
@@ -1733,8 +1736,9 @@ patří k sobě, dělej je v jednom dni mimo výuku.
 odebere `SERVER_IMPL` z `.env` a spustí Node server nad Firestore. Vrátí se
 stav ke dni přepnutí: co uživatelé od té doby změnili (oblíbené, upozornění,
 noví uživatelé), zůstane jen v souboru SQLite. Potom znovu zapni workflow
-z kroku 4 (`gh workflow enable …`), na Vercelu vrať Production Branch a
-pravidla Firestore (`firestore.rules`).
+z kroku 5 (`gh workflow enable …`) a vrať pravidla Firestore
+(`firestore.rules`). Průchod na Vercelu může zůstat, Node server na Hestii
+obslouží obě adresy.
 
 **Volitelně: start bez npm.** Po přepnutí proces dál startuje přes
 `npm start`, takže vedle 16 MB serveru zůstává 68 MB proces npm. Zbavit se

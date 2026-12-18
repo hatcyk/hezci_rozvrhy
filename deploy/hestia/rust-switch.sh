@@ -154,8 +154,8 @@ info "deleted"
 switched=1
 
 say "What is left for you"
-info "- The old address on Vercel still runs the Node server on Firestore, which nobody updates"
-info "  any more: switch it over now (DEPLOYMENT.md 4.13)."
+info "- If the old address on Vercel is not a proxy to this server yet (DEPLOYMENT.md 4.13,"
+info "  step 4), it serves a Firestore that nobody updates any more: switch it over now."
 info "- Backups of the database: add deploy/hestia/rust-backup.sh to the cron of the hosting."
 info "- .env before the switch is kept in $env_backup"
 info "- To go back to the Node server: deploy/hestia/rust-back.sh --confirm"
