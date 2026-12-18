@@ -3,7 +3,8 @@
 // usage: RUST_SERVER=<release binary> node tools/bench/http.js
 // env:   STATIC_DIR (default ./public), NODE_PATH, NODE_MODULES (for the size table),
 //        SECONDS (per measurement, default 5), RUNS (default 3), STARTS (default 10), OUT.
-// Both servers listen on 127.0.0.1 only, with in-memory stores and the same seed.
+// Every server listens on 127.0.0.1 only, with the same seed: in memory, and for the last target
+// in a SQLite file (the store of the Rust server in production).
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -47,6 +48,14 @@ const TARGETS = [
     },
     { name: 'rust1', label: 'Rust, 1 worker thread', cmd: RUST_SERVER, args: [], env: (p, s) => ({ ...rustEnv(p, s), TOKIO_WORKER_THREADS: '1' }) },
     { name: 'rust', label: `Rust, ${os.cpus().length} worker threads`, cmd: RUST_SERVER, args: [], env: rustEnv },
+    {
+        // one database per seed: the first start creates and fills it, the later ones open it
+        name: 'rustsql',
+        label: `Rust on a SQLite file, ${os.cpus().length} worker threads`,
+        cmd: RUST_SERVER,
+        args: [],
+        env: (p, s) => ({ ...rustEnv(p, s), DEV_DATABASE_PATH: `${s}.db` }),
+    },
 ];
 
 const UID = 'anon-0b7f6c1e-8a1d-4c3b-9f2e-000000000007';
@@ -56,6 +65,8 @@ const SCENARIOS = [
     { name: 'groups', label: '`GET /api/groups/:class`', path: '/api/groups/C07' },
     { name: 'preferences', label: '`GET /api/fcm/preferences/:user` (signed in)', path: `/api/fcm/preferences/${UID}`, extra: AUTH },
     { name: 'favorites', label: '`GET /api/favorites/:user` (signed in)', path: `/api/favorites/${UID}`, extra: AUTH },
+    { name: 'definitions', label: '`GET /api/data/definitions` (signed in)', path: '/api/data/definitions', extra: AUTH },
+    { name: 'timetable', label: '`GET /api/data/timetables/Class/:id/Actual` (signed in)', path: '/api/data/timetables/Class/C07/Actual', extra: AUTH },
     { name: 'ical', label: '`GET /api/ical/Class/:id.ics` (calendar built per request)', path: '/api/ical/Class/C07.ics' },
     { name: 'index', label: '`GET /` (index.html)', path: '/' },
     { name: 'appjs', label: '`GET /js/app.js?v=…` (bundle)', path: '/js/app.js?v=bench' },
@@ -207,9 +218,11 @@ function report(rows, meta) {
 
     push('# HTTP benchmark: Node server against its Rust port', '',
         `Measured ${meta.date} on ${meta.machine}. ${RUNS} runs per server, ${SECONDS} s per measurement, median shown;`,
-        'both servers on 127.0.0.1 with in-memory stores and the same seed, load from ApacheBench (`ab -k`).',
-        'The numbers describe the servers themselves (routing, guards, JSON, calendar building, static files);',
-        'in production the round trips to Firestore are added to every API request on both sides.', '');
+        'every server on 127.0.0.1 with the same seed, load from ApacheBench (`ab -k`).',
+        'The first three keep the documents in memory, so their numbers describe the servers themselves (routing,',
+        'guards, JSON, calendar building, static files). The last column is the Rust server with the documents in a',
+        'SQLite file, as it runs in production. The Node server in production asks Firestore over the network instead,',
+        'which is not measured here. Sign-in tokens are test tokens: checking the signature of a real token is not measured.', '');
 
     push('## Start-up and memory', '', `| | ${head} | Node / Rust |`, `| --- | ${names.map(() => '---').join(' | ')} | --- |`);
     const startRow = (label, field, fmt, digits) => {
@@ -221,7 +234,7 @@ function report(rows, meta) {
         const rust = median(of('start', 'rust').map((r) => r[field]));
         push(`| ${label} | ${cells.join(' | ')} | ${ratio(node, rust)} |`);
     };
-    startRow('start to first answer, empty store', 'startMs', 'ms', 0);
+    startRow('start to first answer, empty store (SQLite: an existing empty database)', 'startMs', 'ms', 0);
     startRow('memory (RSS) after start, empty store', 'rssKb', 'mib');
     const memRow = (label, field) => {
         const values = names.map((n) => median(of('memory', n).map((r) => r[field])));
@@ -234,11 +247,11 @@ function report(rows, meta) {
 
     for (const c of CONCURRENCY) {
         push(`## Throughput, ${c} connection${c > 1 ? 's' : ''} (requests per second)`, '',
-            `| request | ${head} | Rust 1 thread / Node | Rust / Node |`, `| --- | ${names.map(() => '---').join(' | ')} | --- | --- |`);
+            `| request | ${head} | Rust 1 thread / Node | Rust / Node | Rust on SQLite / Node |`, `| --- | ${names.map(() => '---').join(' | ')} | --- | --- | --- |`);
         for (const s of SCENARIOS) {
             const v = names.map((n) => med(n, s.name, c, 'rps'));
             const busy = names.map((n) => (median(loadOf(n, s.name, c).map((r) => r.abBusy)) > 0.85 ? ' ᵃ' : ''));
-            push(`| ${s.label} | ${v.map((x, i) => (x === null ? '–' : Math.round(x).toLocaleString('en-US') + busy[i])).join(' | ')} | ${ratio(v[1], v[0])} | ${ratio(v[2], v[0])} |`);
+            push(`| ${s.label} | ${v.map((x, i) => (x === null ? '–' : Math.round(x).toLocaleString('en-US') + busy[i])).join(' | ')} | ${ratio(v[1], v[0])} | ${ratio(v[2], v[0])} | ${ratio(v[3], v[0])} |`);
         }
         push('');
     }
@@ -254,10 +267,10 @@ function report(rows, meta) {
     push('');
 
     push(`## Processor time of the server per 1000 requests (ms, ${CONCURRENCY[1]} connections)`, '',
-        `| request | ${head} | Node / Rust |`, `| --- | ${names.map(() => '---').join(' | ')} | --- |`);
+        `| request | ${head} | Node / Rust | Node / Rust on SQLite |`, `| --- | ${names.map(() => '---').join(' | ')} | --- | --- |`);
     for (const s of SCENARIOS) {
         const v = names.map((n) => median(loadOf(n, s.name, CONCURRENCY[1]).map((r) => (r.complete ? (r.serverCpuMs / r.complete) * 1000 : null))));
-        push(`| ${s.label} | ${v.map((x) => (x === null ? '–' : x.toFixed(1))).join(' | ')} | ${ratio(v[0], v[2])} |`);
+        push(`| ${s.label} | ${v.map((x) => (x === null ? '–' : x.toFixed(1))).join(' | ')} | ${ratio(v[0], v[2])} | ${ratio(v[0], v[3])} |`);
     }
     push('');
 

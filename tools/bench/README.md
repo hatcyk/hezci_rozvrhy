@@ -79,14 +79,16 @@ above 1 Rust is faster, below 1 Node is faster.
 part of macOS): the Express app (`routes/index.js` `createApp`, launcher `http-node.js`) and the Rust binary
 `server`. Everything stays on 127.0.0.1.
 
-- Both run on in-memory stores with the same seed (`http-seed.js`: 130 timetables x 3 schedules, definitions,
-  the health document, 200 users): Node on the test suite's Firestore fake, Rust with `DEV_FAKE_BACKEND=1`.
+- All run with the same seed (`http-seed.js`: 130 timetables x 3 schedules, definitions, the health document,
+  200 users): Node on the test suite's in-memory Firestore fake, Rust with `DEV_FAKE_BACKEND=1` in memory and,
+  as a fourth target, with `DEV_DATABASE_PATH` in a SQLite file (the store of the Rust server in production).
   ID tokens are the test tokens `valid:<uid>`. No Firebase, no `.env` (the servers run in an empty temporary
   directory with a minimal environment), no outgoing network.
-- So the numbers describe the servers themselves: routing, guards, JSON, building the calendar, static files.
-  In production every API request also waits for Firestore, the same on both sides; that part is not measured.
+- So the in-memory numbers describe the servers themselves: routing, guards, JSON, building the calendar,
+  static files. The SQLite target adds what the Rust server really does in production: reading its file.
+  The Node server in production waits for Firestore over the network instead; that part is not measured.
 - Targets: Node, Rust with one worker thread (`TOKIO_WORKER_THREADS=1`, the like-for-like comparison with
-  single-threaded Node) and Rust with one worker thread per core.
+  single-threaded Node), Rust with one worker thread per core, and the latter on a SQLite file.
 - Measured: time from starting the process to the first answer and the memory after start (empty store, median
   of `STARTS` fresh processes after one unrecorded warm-up), then per request type throughput and latency at 1
   and 64 kept-alive connections, the server's processor time per request and its memory (`ps`), and what has
@@ -98,7 +100,16 @@ part of macOS): the Express app (`routes/index.js` `createApp`, launcher `http-n
 cd server-rs && cargo build --release --offline --bin server
 RUST_SERVER=$CARGO_TARGET_DIR/release/server \
 STATIC_DIR=/path/to/public NODE_PATH=/path/to/node_modules NODE_MODULES=/path/to/node_modules \
-node tools/bench/http.js          # SECONDS=5 RUNS=3 STARTS=10 by default, about 12 minutes
+node tools/bench/http.js          # SECONDS=5 RUNS=3 STARTS=10 by default, about 20 minutes
 ```
 
 Results: `results/http.jsonl` (every measurement) and `results/http.md` (medians). Run it on an idle machine.
+
+## Store benchmark
+
+`tools/bench/run-store.sh [rounds]` builds and runs `server-rs/examples/bench_store.rs`: the operations the
+server does on its documents (reading a timetable or a user, listing, saving the favourites, a guarded
+read-modify-write, writing every timetable of a prefetch run), timed per operation on the memory store and on
+the SQLite store (a file in a temporary directory, opened as in production). One caller, a school-sized
+content, one unrecorded warm-up round. Results: `results/store.jsonl` and `results/store.md`
+(`store-report.js`). The round trip to Firestore that these calls replace is not measured.
