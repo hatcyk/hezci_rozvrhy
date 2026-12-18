@@ -1,0 +1,1 @@
+Tato adresa nic sama nepodává: každý požadavek předává na https://rozvrhy.baratslab.eu.
