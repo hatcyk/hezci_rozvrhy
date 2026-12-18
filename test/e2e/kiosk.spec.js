@@ -1,12 +1,13 @@
 // Kiosk (/?kiosk=changes): tabule změn pro televizi ve vestibulu.
-const { test, expect, school } = require('./support/fixtures');
+const { test, expect, school, NOW } = require('./support/fixtures');
 
 test.describe('Kiosk', () => {
   test.skip(({ isMobile }) => isMobile, 'kiosk je pro velkou obrazovku');
 
-  test('tabule dneška s hodinami a živými odběry, změna dorazí bez obnovení', async ({ page, app }) => {
+  test('tabule dneška s hodinami a průběžným čtením, změna dorazí bez obnovení', async ({ page, app }) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
-    await app.open('/?kiosk=changes');
+    await page.clock.install({ time: NOW }); // dotazování agregátů (30 s) posouvají hodiny stránky
+    await app.open('/?kiosk=changes', { time: null });
     await expect(page.locator('.k-row').first()).toBeVisible();
 
     await expect(page.locator('#kioskView')).toBeVisible();
@@ -14,15 +15,16 @@ test.describe('Kiosk', () => {
     await expect(page.locator('#kioskDay')).toHaveText(/dnes, středa 4\. 11\./);
     await expect(page.locator('#kioskTime')).toHaveText('8:20');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-    expect(await page.evaluate(() => [window.__listenerCount('aggregates/changes_Actual'), window.__listenerCount('aggregates/changes_Next')])).toEqual([1, 1]);
+    // jedno čtení každého ze dvou agregátů (živý odběr nahradilo dotazování)
+    expect(await page.evaluate(() => ['aggregates/changes_Actual', 'aggregates/changes_Next'].map(p => window.__reads.filter(r => r === p).length))).toEqual([1, 1]);
     // Kiosk nežádá o notifikace ani nečte oblíbené
     expect(app.api.filter(c => /\/api\/(fcm|favorites)\//.test(c))).toEqual([]);
 
     const before = await page.locator('.k-row').count();
-    await page.evaluate((agg) => {
-      agg.days[2].items.push({ classId: 'C10A', className: '10.A', hour: 1, group: null, subject: 'Fyzika', teacher: 'Mgr. Olga Smyšlená', room: 'U15', kind: 'changed', description: 'Suplování: FYZ, Smyšlená Olga (MAT, Ukázková Jana)' });
-      window.__fakeSet('aggregates/changes_Actual', agg);
-    }, JSON.parse(JSON.stringify(school.docs['aggregates/changes_Actual'])));
+    const agg = JSON.parse(JSON.stringify(school.docs['aggregates/changes_Actual']));
+    agg.days[2].items.push({ classId: 'C10A', className: '10.A', hour: 1, group: null, subject: 'Fyzika', teacher: 'Mgr. Olga Smyšlená', room: 'U15', kind: 'changed', description: 'Suplování: FYZ, Smyšlená Olga (MAT, Ukázková Jana)' });
+    app.setDoc('aggregates/changes_Actual', agg);
+    await page.clock.runFor(30_000); // další dotaz agregátu
     await expect(page.locator('.k-row')).toHaveCount(before + 1);
   });
 

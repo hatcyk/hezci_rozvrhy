@@ -1,5 +1,5 @@
 // Bez agregátů (aggregates/changes_*, freeRooms_*): po vydání verze, než doběhne první sběr, nebo když
-// je pravidla Firestore nepustí. Každý pohled musí skončit srozumitelným stavem, nikdy ne
+// je server nepustí (401). Každý pohled musí skončit srozumitelným stavem, nikdy ne
 // nekonečným „Načítám…“ (kiosk na produkci 19. 11., snímek 7803).
 const { test, expect } = require('./support/fixtures');
 
@@ -12,13 +12,13 @@ test.describe('Chybějící nebo nedostupný agregát', () => {
     await expect(page.locator('#kioskBoard')).toContainText('Přehled změn zatím není k dispozici');
   });
 
-  test('kiosk: pravidla čtení odmítnou → změny se nedaří načíst, ne „Načítám“', async ({ page, app }) => {
+  test('kiosk: server čtení odmítne (401) → změny se nedaří načíst, ne „Načítám“', async ({ page, app }) => {
     await app.open('/?kiosk=changes', { denied: AGGS });
     await expect(page.locator('#kioskBoard')).toContainText('Změny se teď nedaří načíst');
     await expect(page.locator('#kioskBoard')).not.toContainText('Načítám');
   });
 
-  test('kiosk: Firestore neodpoví → po časovém limitu srozumitelná hláška', async ({ page, app }) => {
+  test('kiosk: API neodpoví → po časovém limitu srozumitelná hláška', async ({ page, app }) => {
     await page.clock.install({ time: new Date('2026-11-04T08:20:00+01:00') });
     await app.open('/?kiosk=changes', { stalled: AGGS });
     await expect(page.locator('#kioskBoard')).toContainText('Načítám změny');
@@ -41,7 +41,7 @@ test.describe('Chybějící nebo nedostupný agregát', () => {
   }
 });
 
-test('kiosk: Firestore neodpoví, ale prohlížeč má uloženou kopii → po časovém limitu tabule z ní', async ({ page, app }) => {
+test('kiosk: API neodpoví, ale prohlížeč má uloženou kopii → po časovém limitu tabule z ní', async ({ page, app }) => {
   const cached = (id) => JSON.stringify({ data: app.school.docs[`aggregates/${id}`], timestamp: Date.parse('2026-11-04T07:00:00+01:00'), ttl: 600000 });
   await page.clock.install({ time: new Date('2026-11-04T08:20:00+01:00') });
   await app.open('/?kiosk=changes', {

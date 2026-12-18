@@ -4,7 +4,7 @@
 // RFC 6761, nikde neexistuje). Každý požadavek na ni obslouží Playwright:
 // soubory z lokálního statického serveru, /api/* atrapa z fixtures. Prohlížeč
 // se tak nikam nepřipojí a stránka má přesto vlastní zabezpečený původ.
-const { test, expect, apiResponse, HEALTHY } = require('./support/fixtures');
+const { test, expect, apiResponse, dataApi, school, HEALTHY } = require('./support/fixtures');
 
 const HOST = 'rozvrh.domena.test';
 const ORIGIN = `https://${HOST}`;
@@ -15,6 +15,10 @@ async function serveAs(context, baseURL, seen) {
     const req = route.request();
     const url = new URL(req.url());
     seen.push(`${req.method()} ${url.pathname}`);
+    if (url.pathname.startsWith('/api/data/')) {
+      const r = dataApi(req.method(), url.pathname, req.headers().authorization, school.docs);
+      return route.fulfill({ status: r.status, json: r.json, headers: { 'Cache-Control': 'private, no-cache' } });
+    }
     if (url.pathname.startsWith('/api/')) {
       const r = apiResponse(req.method(), url.pathname, HEALTHY);
       return route.fulfill({ status: r.status || 200, json: r.json, headers: { 'Cache-Control': 'no-store' } });

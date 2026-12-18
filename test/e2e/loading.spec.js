@@ -1,7 +1,7 @@
 // Načítání při startu: nikdy nekonečné „Načítám…“ (časové limity kroků, jeden
 // opakovaný pokus /api/auth, hláška se „Zkusit znovu“), uložený rozvrh hned
 // při opakované návštěvě a kostra při první. Kroky zpomaluje nebo zasekává
-// atrapa Firebase (support/fake-firebase.js: slow, requireSignIn) a page.route;
+// atrapa Firebase (support/fake-firebase.js: slow, requireSignIn), atrapa čtecího API a page.route;
 // limity (firebase-client.js STEP_LIMITS) posouvá page.clock, nic nečeká doopravdy.
 const { test, expect, school, NOW, LESSON } = require('./support/fixtures');
 
@@ -101,7 +101,7 @@ test.describe('Časové limity kroků startu', () => {
     await expect(page.locator('#valueDropdownLabel')).toHaveText('2.A');
   });
 
-  test('čtení rozvrhu z Firestore se zasekne, nic uloženého: po limitu hláška se „Zkusit znovu“', async ({ page, app }) => {
+  test('čtení rozvrhu z API se zasekne, nic uloženého: po limitu hláška se „Zkusit znovu“', async ({ page, app }) => {
     await page.clock.install({ time: NOW });
     await app.open('/', { time: null, slow: { 'timetables/Class_C2A_Actual': 'hang' } });
     await expect(page.locator('#valueDropdownLabel')).toHaveText('2.A');
@@ -128,7 +128,7 @@ test.describe('Uložený rozvrh hned, kostra při první návštěvě', () => {
     await page.addInitScript(watchBlank);
     await page.clock.install({ time: NOW });
     await app.open('/', { time: null, storage: SAVED, slow: { signIn: 3000 } });
-    // Přihlášení ještě běží (3 s), Firestore se nečetlo, a rozvrh z kopie už je na obrazovce
+    // Přihlášení ještě běží (3 s), rozvrh se ještě nečetl z API, a rozvrh z kopie už je na obrazovce
     await expect(page.locator('#valueDropdownLabel')).toHaveText('2.A');
     await expect(page.locator('#timetable')).toContainText('Z99');
     await expect(page.locator(LESSON).filter({ visible: true }).first()).toBeVisible();

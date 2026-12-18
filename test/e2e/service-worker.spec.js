@@ -15,6 +15,7 @@ const express = require('express');
 const { test: base, expect } = require('@playwright/test');
 const { buildSchool } = require('./support/school');
 const { installFakeFirebase } = require('./support/fake-firebase');
+const { dataApi } = require('./support/fixtures');
 const { buildAppCsp, inlineScriptHashes } = require('../../backend/security-headers');
 
 const PUBLIC = path.join(__dirname, '..', '..', 'public');
@@ -24,7 +25,7 @@ const school = buildSchool();
 
 // Atrapa SDK pro worker (importScripts) i pro stránku (tam už window.firebase
 // nastavila atrapa z addInitScript a tenhle skript nic nepřepíše).
-// self.__sdkRuns počítá, kolik ze čtyř skriptů stránka opravdu spustila.
+// self.__sdkRuns počítá, kolik ze tří skriptů stránka opravdu spustila.
 // Test přechodu atrapu Firebase stránky schová do __fakeFirebase: tu pak vrátí až spuštěný skript SDK.
 const SDK_STUB = 'self.__sdkRuns = (self.__sdkRuns || 0) + 1; if (!self.firebase) self.firebase = self.__fakeFirebase || { initializeApp() {}, messaging: () => ({ onBackgroundMessage() {} }) };';
 const STUB_SRI = `sha384-${crypto.createHash('sha384').update(SDK_STUB).digest('base64')}`;
@@ -55,7 +56,7 @@ const VERCEL_SCRIPTS = ['/_vercel/insights/script.js', '/_vercel/speed-insights/
 const swSource = () => fs.readFileSync(path.join(PUBLIC, 'firebase-messaging-sw.js'), 'utf8');
 const SHELL_A = /const SHELL_CACHE = '([^']+)';/.exec(swSource())[1];
 const SHELL_B = 'bakalari-shell-bbbbbbbbbb-bbbbbbbbbb';
-const PRECACHE_COUNT = 9 + 3 + 4; // soubory kostry + tři pásy pozadí + čtyři skripty Firebase
+const PRECACHE_COUNT = 9 + 3 + 3; // soubory kostry + tři pásy pozadí + tři skripty Firebase (app, auth, messaging; Firestore se nenačítá)
 
 /** „Verze B“: jiné hashe balíků a jiný název mezipaměti, jinak stejná aplikace. */
 const asVersionB = (text) => text.replace(/\?v=[a-f0-9]{10}/g, '?v=bbbbbbbbbb').replace(SHELL_A, SHELL_B);
@@ -76,6 +77,10 @@ function startServer() {
     if (req.method === 'POST' && req.path === '/auth') return res.json({ token: 'e2e-custom-token', userId: USER_ID });
     if (req.method === 'GET' && req.path === '/status') return res.json({ isHealthy: true, lastSuccessAt: new Date().toISOString(), dataAgeMin: 5 });
     if (req.path === `/favorites/${USER_ID}`) return res.json({ favoriteTimetables: [] });
+    if (req.path.startsWith('/data/')) {
+      const r = dataApi('GET', `/api${req.path}`, req.get('authorization'), school.docs);
+      return res.status(r.status).json(r.json);
+    }
     return res.status(404).json({ error: 'v e2e testu není' });
   });
   app.get('/firebase-messaging-sw.js', (req, res) => {
@@ -111,7 +116,7 @@ const test = base.extend({
   site: async ({ page }, use) => {
     const server = await startServer();
     await page.addInitScript(installFakeFirebase, {
-      docs: school.docs, offline: false, userId: USER_ID,
+      offline: false, userId: USER_ID,
       storage: { selectedType: 'Class', selectedValue: 'C2A', theme: 'dark' },
     });
     const site = {
@@ -166,14 +171,14 @@ test.describe('Service worker', () => {
     expect(pageRequests).not.toContain('/icon-g-192.png');
 
     // Skripty Firebase prošly kontrolou otisku (atrapa má vlastní)
-    expect(await site.sdkRuns()).toBe(4);
+    expect(await site.sdkRuns()).toBe(3);
 
     site.state.navigation = 'down';
     for (const url of ['/', '/index.html', '/?view=changes', '/?type=Class&id=C2A&schedule=Actual&hl=change&day=2']) {
       const response = await site.open(url);
       expect(response.status(), url).toBe(200);
       expect(response.fromServiceWorker(), url).toBe(true);
-      expect(await site.sdkRuns(), `${url}: Firebase z mezipaměti s kontrolou otisku`).toBe(4);
+      expect(await site.sdkRuns(), `${url}: Firebase z mezipaměti s kontrolou otisku`).toBe(3);
     }
   });
 
@@ -297,7 +302,7 @@ test.describe('Service worker', () => {
  * s hlavičkou Access-Control-Allow-Origin: * jako gstatic.
  */
 test.describe('Service worker a SDK Firebase z gstatic (SRI)', () => {
-  const SDK_URLS = ['app', 'auth', 'firestore', 'messaging'].map((n) => `${GSTATIC}firebase-${n}-compat.js`);
+  const SDK_URLS = ['app', 'auth', 'messaging'].map((n) => `${GSTATIC}firebase-${n}-compat.js`);
 
   test.beforeEach(async ({ context, site }) => {
     site.state.gstatic = 'cdn';
@@ -316,21 +321,21 @@ test.describe('Service worker a SDK Firebase z gstatic (SRI)', () => {
   test('uloží se v režimu cors a s kontrolou otisku se spustí i z mezipaměti bez sítě', async ({ page, site }) => {
     await site.open('/');
     await site.workerSettled();
-    expect(await site.sdkRuns()).toBe(4);
+    expect(await site.sdkRuns()).toBe(3);
     const types = await page.evaluate(async (urls) => {
       const name = (await caches.keys()).find((n) => n.startsWith('bakalari-shell-'));
       const cache = await caches.open(name);
       return Promise.all(urls.map(async (u) => (await cache.match(u))?.type || 'chybí'));
     }, SDK_URLS);
     // neprůhledná odpověď (no-cors) by u skriptu s crossorigin skončila chybou sítě
-    expect(types).toEqual(['cors', 'cors', 'cors', 'cors']);
+    expect(types).toEqual(['cors', 'cors', 'cors']);
 
     // Bez sítě i bez serveru: stránka i SDK z mezipaměti, otisk sedí
     site.cdn.online = false;
     site.state.navigation = 'down';
     const response = await site.open('/?view=changes');
     expect(response.fromServiceWorker()).toBe(true);
-    expect(await site.sdkRuns()).toBe(4);
+    expect(await site.sdkRuns()).toBe(3);
   });
 
   test('vynucená CSP aplikace (gstatic jen cesta SDK) pustí importScripts i fetch ve workeru a skripty stránky', async ({ page, site }) => {
@@ -342,14 +347,14 @@ test.describe('Service worker a SDK Firebase z gstatic (SRI)', () => {
     });
     await site.open('/');
     await site.workerSettled(); // importScripts z gstatic prošel, jinak by se worker nenainstaloval
-    expect(await site.sdkRuns()).toBe(4);
+    expect(await site.sdkRuns()).toBe(3);
     const cached = await page.evaluate(async (urls) => {
       const cache = await caches.open((await caches.keys()).find((n) => n.startsWith('bakalari-shell-')));
       return Promise.all(urls.map(async (u) => (await cache.match(u))?.type || 'chybí'));
     }, SDK_URLS);
-    expect(cached, 'fetch() workeru na gstatic povolený v connect-src').toEqual(['cors', 'cors', 'cors', 'cors']);
+    expect(cached, 'fetch() workeru na gstatic povolený v connect-src').toEqual(['cors', 'cors', 'cors']);
     await site.open('/');
-    expect(await site.sdkRuns()).toBe(4);
+    expect(await site.sdkRuns()).toBe(3);
     expect(await page.evaluate(() => window.__csp)).toEqual([]);
   });
 
@@ -369,8 +374,8 @@ test.describe('Service worker a SDK Firebase z gstatic (SRI)', () => {
     for (let i = 0; i < 3; i++) {
       await site.open('/');
       expect(await page.evaluate(() => window.__planted || 0), `načtení ${i + 1}: podvržený skript neproběhl`).toBe(0);
-      // ostatní tři skripty se spustily, zablokovaný je jen podvržený
-      expect(await site.sdkRuns()).toBe(3);
+      // ostatní dva skripty se spustily, zablokovaný je jen podvržený
+      expect(await site.sdkRuns()).toBe(2);
     }
     expect(integrityErrors.length, 'prohlížeč hlásí nesouhlasný otisk').toBeGreaterThan(0);
     expect(integrityErrors.join('\n')).toContain(SDK_URLS[0]);
@@ -400,7 +405,7 @@ test.describe('Přechod ze staršího workeru na verzi se SRI', () => {
     await site.open('/');
     await site.workerSettled();
     await site.open('/');
-    expect(await site.sdkRuns()).toBe(4);
+    expect(await site.sdkRuns()).toBe(3);
     site.state.legacy = false; // nasazení verze se SRI
   }
   /** Načtení stránky (navigace), ne stažení kostry workerem. */
@@ -410,7 +415,7 @@ test.describe('Přechod ze staršího workeru na verzi se SRI', () => {
     await legacyInstalled(site);
     const before = loads(site);
     await page.goto(site.origin + '/', { waitUntil: 'domcontentloaded' });
-    await expect.poll(() => site.sdkRuns().catch(() => -1), { timeout: 15_000 }).toBe(4);
+    await expect.poll(() => site.sdkRuns().catch(() => -1), { timeout: 15_000 }).toBe(3);
     expect(loads(site) - before, 'naše načtení + jedno automatické').toBe(2);
     await expect(page.locator('#valueDropdownLabel')).toHaveText('2.A');
     await expect(page.locator('#updateBanner')).toBeHidden();
@@ -436,7 +441,7 @@ test.describe('Přechod ze staršího workeru na verzi se SRI', () => {
     await page.waitForTimeout(1500);
     expect(loads(site) - before, 'bez automatického obnovení').toBe(1);
     await page.locator('#updateReload').click();
-    await expect.poll(() => site.sdkRuns().catch(() => -1)).toBe(4);
+    await expect.poll(() => site.sdkRuns().catch(() => -1)).toBe(3);
     await expect(page.locator('#updateBanner')).toBeHidden();
   });
 
