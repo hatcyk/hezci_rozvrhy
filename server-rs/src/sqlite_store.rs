@@ -5,11 +5,17 @@ use crate::error::{AppError, AppResult};
 use crate::store::{collection_of, id_of, stage_writes, Doc, Precondition, Query, QueryRun, Store, Write};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, ErrorCode, OptionalExtension, TransactionBehavior};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// `meta.schema` of the tables below. A database of a higher schema is refused by `open`.
+const SCHEMA_VERSION: i64 = 1;
+
+/// How long a statement (and `open` as a whole) waits for another connection's lock.
+const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
 /// Tables of STORAGE.md.
 const SCHEMA: &str = "
@@ -35,19 +41,29 @@ pub struct SqliteStore {
 
 impl SqliteStore {
     /// Opens the database file, creating it (and its tables) when it does not exist.
-    /// The parent directory must exist.
+    /// The parent directory must exist. Several processes may open one file at the same moment.
+    /// A database of a newer schema than this build knows is refused (`AppError::Store`).
     pub fn open(path: &Path) -> AppResult<Self> {
         create_private_file(path)?;
-        let conn = Connection::open(path).map_err(store_err)?;
-        init(&conn, true)?;
+        let mut conn = Connection::open(path).map_err(store_err)?;
+        init(&mut conn, true)?;
         Ok(Self { conn: Arc::new(Mutex::new(conn)), path: Some(path.to_path_buf()), now: Arc::new(Mutex::new(None)) })
     }
 
     /// A private database in memory, for tests.
     pub fn open_in_memory() -> AppResult<Self> {
-        let conn = Connection::open_in_memory().map_err(store_err)?;
-        init(&conn, false)?;
+        let mut conn = Connection::open_in_memory().map_err(store_err)?;
+        init(&mut conn, false)?;
         Ok(Self { conn: Arc::new(Mutex::new(conn)), path: None, now: Arc::new(Mutex::new(None)) })
+    }
+
+    /// True when the database holds no document at all, in any collection (a damaged row
+    /// counts as a document).
+    pub async fn is_empty(&self) -> AppResult<bool> {
+        blocking(Arc::clone(&self.conn), |conn| {
+            conn.query_row("SELECT NOT EXISTS (SELECT 1 FROM docs)", [], |r| r.get::<_, bool>(0)).map_err(store_err)
+        })
+        .await
     }
 
     /// The file this store was opened on (`None` for a database in memory).
@@ -71,15 +87,21 @@ fn store_err(e: impl std::fmt::Display) -> AppError {
     AppError::Store(e.to_string())
 }
 
-/// On Unix the file holds push tokens: it is created with mode 0600 before SQLite sees it.
-/// An existing file is left as it is.
+/// On Unix the file holds push tokens: a missing file is created with mode 0600 before SQLite
+/// sees it. A symlink is followed (SQLite follows it too and keeps `-wal`/`-shm` next to the
+/// real file), so a dangling one gets a private target. An existing file is left as it is.
 #[cfg(unix)]
 fn create_private_file(path: &Path) -> AppResult<()> {
     use std::os::unix::fs::OpenOptionsExt;
-    match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path) {
+    let cannot = |e: std::io::Error| AppError::Store(format!("cannot create the database {}: {e}", path.display()));
+    match std::fs::metadata(path) {
         Ok(_) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(e) => Err(store_err(e)),
+        // without O_EXCL, so the target of a dangling symlink is created; a file created by
+        // another process in between is opened as it is
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).open(path).map(|_| ()).map_err(cannot)
+        }
+        Err(e) => Err(cannot(e)),
     }
 }
 
@@ -88,44 +110,174 @@ fn create_private_file(_path: &Path) -> AppResult<()> {
     Ok(())
 }
 
-/// Busy timeout, pragmas, tables and the first `meta` rows of a new database.
-fn init(conn: &Connection, wal: bool) -> AppResult<()> {
-    conn.busy_timeout(Duration::from_millis(5000)).map_err(store_err)?;
-    if wal {
-        // Returns the new mode as a row; WAL is not available in memory, so only file stores ask.
-        conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(())).map_err(store_err)?;
+/// Why one attempt of `init` failed.
+enum InitError {
+    /// SQLite failed; retried while it is a lock held by another connection.
+    Sql(rusqlite::Error),
+    /// The database must not be used (a newer schema).
+    Refused(AppError),
+}
+
+impl From<rusqlite::Error> for InitError {
+    fn from(e: rusqlite::Error) -> Self {
+        InitError::Sql(e)
     }
-    conn.execute_batch("PRAGMA synchronous = NORMAL;").map_err(store_err)?;
-    conn.execute_batch(SCHEMA).map_err(store_err)?;
-    conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', 1), ('version', 0)", []).map_err(store_err)?;
+}
+
+/// Another connection holds a lock SQLite did not wait for (or not long enough).
+fn is_busy(e: &rusqlite::Error) -> bool {
+    matches!(e.sqlite_error_code(), Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked))
+}
+
+/// Pragmas, tables and `meta` rows. Several processes may open one new file at the same moment;
+/// SQLite does not use the busy handler for every lock conflict of the first steps (switching to
+/// WAL answers SQLITE_BUSY at once), so a busy attempt is repeated after a short random pause,
+/// within the `BUSY_TIMEOUT` budget. Every attempt is idempotent.
+fn init(conn: &mut Connection, wal: bool) -> AppResult<()> {
+    // `trusted_schema`: SQLite's advice for applications: views and triggers of the file may
+    // not call functions with side effects (the schema here has none).
+    conn.execute_batch("PRAGMA trusted_schema = OFF; PRAGMA synchronous = NORMAL;").map_err(store_err)?;
+    let deadline = Instant::now() + BUSY_TIMEOUT;
+    let mut attempt: u32 = 0;
+    loop {
+        // the busy handler of this attempt waits at most for what is left of the budget
+        let left = deadline.saturating_duration_since(Instant::now()).max(Duration::from_millis(1));
+        conn.busy_timeout(left).map_err(store_err)?;
+        match init_once(conn, wal) {
+            Ok(()) => break,
+            Err(InitError::Sql(e)) if is_busy(&e) && Instant::now() < deadline => {
+                let cap_ms = 1u64 << attempt.min(6);
+                std::thread::sleep(Duration::from_millis(1 + (uuid::Uuid::new_v4().as_u128() % u128::from(cap_ms)) as u64));
+                attempt += 1;
+            }
+            Err(InitError::Sql(e)) => return Err(store_err(e)),
+            Err(InitError::Refused(e)) => return Err(e),
+        }
+    }
+    conn.busy_timeout(BUSY_TIMEOUT).map_err(store_err)
+}
+
+/// One attempt of `init`. The schema is checked before anything is written (also before the
+/// journal mode), then everything else is one `BEGIN IMMEDIATE` transaction.
+fn init_once(conn: &mut Connection, wal: bool) -> Result<(), InitError> {
+    check_schema(conn)?;
+    if wal {
+        // Returns the mode now in force; WAL is not available in memory, so only file stores ask.
+        let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
+        if !mode.eq_ignore_ascii_case("wal") {
+            tracing::warn!("SQLite keeps journal mode {mode} instead of WAL: readers and writers block each other");
+        }
+    }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    check_schema(&tx)?;
+    tx.execute_batch(SCHEMA)?;
+    tx.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', ?1)", params![SCHEMA_VERSION])?;
+    // The counter never stays below a stored version (a lost or hand-edited `meta` row), or a
+    // new commit could repeat the version of an existing document and a stale precondition
+    // would hold. No write when the counter is fine.
+    tx.execute(
+        "INSERT INTO meta (key, value) \
+         VALUES ('version', (SELECT coalesce(max(version), 0) FROM docs WHERE typeof(version) = 'integer')) \
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value \
+         WHERE typeof(meta.value) <> 'integer' OR meta.value < excluded.value",
+        [],
+    )?;
+    tx.commit()?;
     Ok(())
 }
 
+/// Refuses a database whose `meta.schema` is higher than `SCHEMA_VERSION` (its layout is
+/// unknown to this build; writing into it could corrupt it). A missing table or row is a new
+/// database.
+fn check_schema(conn: &Connection) -> Result<(), InitError> {
+    let has_meta: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has_meta {
+        return Ok(());
+    }
+    let schema: Option<rusqlite::types::Value> =
+        conn.query_row("SELECT value FROM meta WHERE key = 'schema'", [], |r| r.get(0)).optional()?;
+    match schema {
+        None => Ok(()),
+        Some(rusqlite::types::Value::Integer(v)) if v <= SCHEMA_VERSION => Ok(()),
+        Some(rusqlite::types::Value::Integer(v)) => Err(InitError::Refused(AppError::Store(format!(
+            "the database has schema {v}, this build knows schema {SCHEMA_VERSION} and older: not opened"
+        )))),
+        Some(other) => Err(InitError::Refused(AppError::Store(format!(
+            "the database has a schema of type {:?} in meta: not opened",
+            other.data_type()
+        )))),
+    }
+}
+
 /// Runs database work on the blocking pool with the connection locked.
+///
+/// The work runs to its end even when the calling future is dropped (`spawn_blocking` cannot
+/// be cancelled): a commit is then applied or not, as a whole, and its answer is lost.
 async fn blocking<T, F>(conn: Arc<Mutex<Connection>>, f: F) -> AppResult<T>
 where
     F: FnOnce(&mut Connection) -> AppResult<T> + Send + 'static,
     T: Send + 'static,
 {
-    tokio::task::spawn_blocking(move || f(&mut lock(&conn))).await.map_err(store_err)?
+    tokio::task::spawn_blocking(move || {
+        let mut conn = lock(&conn);
+        // Every transaction is a rusqlite `Transaction`, rolled back when it is dropped, also
+        // while a panic unwinds. Should one still be open (its ROLLBACK failed), it is ended
+        // here, or every later commit would fail ("cannot start a transaction within a
+        // transaction").
+        if !conn.is_autocommit() {
+            let _ = conn.execute_batch("ROLLBACK");
+        }
+        f(&mut conn)
+    })
+    .await
+    .map_err(store_err)?
 }
 
-fn parse_data(text: &str) -> AppResult<Value> {
-    serde_json::from_str(text).map_err(store_err)
+/// The stored JSON of a document. Every document is an object (`MemoryStore` can hold nothing
+/// else); a row holding anything else, or no JSON, is damage and an error.
+fn parse_data(path: &str, text: &str) -> AppResult<Value> {
+    match serde_json::from_str::<Value>(text) {
+        Ok(data @ Value::Object(_)) => Ok(data),
+        Ok(_) => Err(AppError::Store(format!("document {path} is not a JSON object"))),
+        Err(e) => Err(AppError::Store(format!("document {path} is not valid JSON: {e}"))),
+    }
 }
+
+const SELECT_ROW: &str = "SELECT data, version FROM docs WHERE path = ?1";
 
 /// Data and version of a row, `None` when the document is missing.
 fn read_row(conn: &Connection, path: &str) -> AppResult<Option<(Value, i64)>> {
     let row: Option<(String, i64)> = conn
-        .query_row("SELECT data, version FROM docs WHERE path = ?1", params![path], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        .prepare_cached(SELECT_ROW)
+        .and_then(|mut stmt| {
+            stmt.query_row(params![path], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).optional()
         })
-        .optional()
         .map_err(store_err)?;
     match row {
-        Some((text, version)) => Ok(Some((parse_data(&text)?, version))),
+        Some((text, version)) => Ok(Some((parse_data(path, &text)?, version))),
         None => Ok(None),
     }
+}
+
+/// The documents of a collection as stored, in the order of `list`, before any query.
+const SELECT_COLLECTION: &str = "SELECT path, data, version FROM docs WHERE collection = ?1";
+
+/// Calls `each` with every row of the collection, its data parsed; stops at the first error.
+fn for_each_row(conn: &Connection, collection: &str, mut each: impl FnMut(String, Value, i64)) -> AppResult<()> {
+    let mut stmt = conn.prepare_cached(SELECT_COLLECTION).map_err(store_err)?;
+    let rows = stmt
+        .query_map(params![collection], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))
+        .map_err(store_err)?;
+    for row in rows {
+        let (path, text, version) = row.map_err(store_err)?;
+        let data = parse_data(&path, &text)?;
+        each(path, data, version);
+    }
+    Ok(())
 }
 
 /// The commit: preconditions, staging, one new version for every row written.
@@ -195,30 +347,45 @@ impl Store for SqliteStore {
         let collection = collection.to_string();
         blocking(Arc::clone(&self.conn), move |conn| {
             let run = QueryRun::new(&query);
-            let mut stmt = conn
-                .prepare("SELECT path, data, version FROM docs WHERE collection = ?1")
-                .map_err(store_err)?;
-            let rows = stmt
-                .query_map(params![collection], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
-                })
-                .map_err(store_err)?;
             let mut docs = Vec::new();
-            for row in rows {
-                let (path, text, version) = row.map_err(store_err)?;
-                let data = parse_data(&text)?;
+            for_each_row(conn, &collection, |path, data, version| {
                 if run.accepts(&data) {
                     let id = id_of(&path).to_string();
                     docs.push(Doc { path, id, data, version: version.to_string() });
                 }
-            }
+            })?;
             Ok(run.finish(docs))
         })
         .await
     }
 
     async fn count(&self, collection: &str, query: Query) -> AppResult<usize> {
+        // Not `SELECT COUNT(*)`, also without filters: it would count a damaged row that makes
+        // `list` fail. (5000 user documents: `list` 11 ms, `COUNT(*)` 0.2 ms.)
         Ok(self.list(collection, query).await?.len())
+    }
+
+    /// One read transaction: the documents are one snapshot (never half of a commit of another
+    /// handle or process), read in one trip to the blocking pool. Order and `None`s as `get_doc`.
+    async fn get_many(&self, paths: &[String]) -> AppResult<Vec<Option<Doc>>> {
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let paths = paths.to_vec();
+        blocking(Arc::clone(&self.conn), move |conn| {
+            // deferred: the snapshot is taken by the first read and kept to the end
+            let tx = conn.transaction().map_err(store_err)?;
+            let mut out = Vec::with_capacity(paths.len());
+            for path in paths {
+                out.push(read_row(&tx, &path)?.map(|(data, version)| {
+                    let id = id_of(&path).to_string();
+                    Doc { path, id, data, version: version.to_string() }
+                }));
+            }
+            tx.commit().map_err(store_err)?;
+            Ok(out)
+        })
+        .await
     }
 
     async fn commit(&self, writes: Vec<Write>, preconditions: Vec<Precondition>) -> AppResult<bool> {
@@ -628,6 +795,109 @@ mod tests {
         s.set("users/a", json!({})).await.unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
+    }
+
+    // ---- failures in production
+
+    #[tokio::test]
+    async fn is_empty_sees_every_collection() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        assert!(s.is_empty().await.unwrap());
+        s.set("whatever/x", json!({})).await.unwrap();
+        assert!(!s.is_empty().await.unwrap());
+        s.delete("whatever/x").await.unwrap();
+        assert!(s.is_empty().await.unwrap());
+        s.set("a/b/c/d", json!({ "n": 1 })).await.unwrap();
+        assert!(!s.is_empty().await.unwrap(), "a subcollection document counts");
+    }
+
+    #[tokio::test]
+    async fn a_full_disk_rolls_the_commit_back_and_the_store_stays_usable() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = SqliteStore::open(&dir.path().join("db.sqlite")).unwrap();
+        s.set("c/small", json!({ "n": 1 })).await.unwrap();
+        let pages: i64 = lock(&s.conn).query_row("PRAGMA page_count", [], |r| r.get(0)).unwrap();
+        // the file may not grow any more: SQLITE_FULL as on a full disk
+        lock(&s.conn).query_row(&format!("PRAGMA max_page_count = {pages}"), [], |_| Ok(())).unwrap();
+        let big = "x".repeat(200_000);
+        let r = s.commit(vec![w_set("c/first", json!({ "n": 2 })), w_set("c/big", json!({ "pad": big }))], vec![]).await;
+        match &r {
+            Err(AppError::Store(m)) => assert!(m.contains("full"), "{m}"),
+            other => panic!("expected a store error, got {other:?}"),
+        }
+        assert!(lock(&s.conn).is_autocommit(), "the transaction was left open");
+        assert_eq!(s.get_doc("c/first").await.unwrap(), None, "half of the failed commit is visible");
+        assert_eq!(s.get_doc("c/small").await.unwrap().unwrap().version, "1");
+        // small writes still fit, the counter continues without a gap
+        s.update("c/small", json!({ "n": 3 })).await.unwrap();
+        assert_eq!(s.get_doc("c/small").await.unwrap().unwrap().version, "2");
+        lock(&s.conn).query_row("PRAGMA max_page_count = 1073741823", [], |_| Ok(())).unwrap();
+        s.set("c/big", json!({ "pad": "x".repeat(200_000) })).await.unwrap();
+        assert_eq!(s.count("c", Query::new()).await.unwrap(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_panic_inside_a_transaction_rolls_it_back_and_the_store_stays_usable() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        s.set("c/a", json!({ "n": 1 })).await.unwrap();
+        let r: AppResult<()> = blocking(Arc::clone(&s.conn), |conn| {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(store_err)?;
+            tx.execute("UPDATE docs SET data = '{\"n\":99}' WHERE path = 'c/a'", []).map_err(store_err)?;
+            panic!("a bug in the middle of a commit");
+        })
+        .await;
+        assert!(matches!(r, Err(AppError::Store(_))), "{r:?}");
+        assert!(s.conn.is_poisoned(), "the panic happened while the connection was locked");
+        assert!(lock(&s.conn).is_autocommit());
+        assert_eq!(s.get("c/a").await.unwrap().unwrap(), json!({ "n": 1 }));
+        s.update("c/a", json!({ "n": increment(1) })).await.unwrap();
+        assert_eq!(s.get("c/a").await.unwrap().unwrap(), json!({ "n": 2 }));
+    }
+
+    #[tokio::test]
+    async fn a_transaction_left_open_is_rolled_back_by_the_next_call() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        blocking(Arc::clone(&s.conn), |conn| {
+            conn.execute_batch("BEGIN IMMEDIATE; INSERT INTO docs VALUES ('c/ghost', 'c', '{}', 1);").map_err(store_err)
+        })
+        .await
+        .unwrap();
+        assert!(!lock(&s.conn).is_autocommit());
+        assert_eq!(s.get_doc("c/ghost").await.unwrap(), None);
+        s.set("c/a", json!({})).await.unwrap();
+        assert_eq!(s.count("c", Query::new()).await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn connection_does_not_trust_the_schema_of_the_file() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        let trusted: i64 = lock(&s.conn).query_row("PRAGMA trusted_schema", [], |r| r.get(0)).unwrap();
+        assert_eq!(trusted, 0);
+        let dir = tempfile::tempdir().unwrap();
+        let f = SqliteStore::open(&dir.path().join("db.sqlite")).unwrap();
+        let (trusted, sync): (i64, i64) = lock(&f.conn)
+            .query_row("SELECT * FROM pragma_trusted_schema, pragma_synchronous", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!((trusted, sync), (0, 1), "trusted_schema off, synchronous NORMAL");
+    }
+
+    #[tokio::test]
+    async fn get_many_keeps_order_gaps_and_repeats_like_the_default() {
+        let s = SqliteStore::open_in_memory().unwrap();
+        let m = MemoryStore::new();
+        for st in [&s as &dyn Store, &m as &dyn Store] {
+            st.set("c/a", json!({ "x": 1 })).await.unwrap();
+            st.set("c/b", json!({ "x": 2 })).await.unwrap();
+        }
+        let paths: Vec<String> = ["c/b", "c/none", "c/a", "c/b", "", "c"].iter().map(|p| p.to_string()).collect();
+        assert_eq!(s.get_many(&paths).await.unwrap(), m.get_many(&paths).await.unwrap());
+        assert!(s.get_many(&[]).await.unwrap().is_empty());
+        {
+            let raw = lock(&s.conn);
+            raw.execute("INSERT INTO docs VALUES ('c/bad', 'c', '[1]', 7)", []).unwrap();
+        }
+        let r = s.get_many(&["c/a".to_string(), "c/bad".to_string()]).await;
+        assert!(matches!(r, Err(AppError::Store(_))), "{r:?}");
     }
 
     #[tokio::test]

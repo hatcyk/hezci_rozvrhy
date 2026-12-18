@@ -57,7 +57,7 @@ async fn read_modify_write_on_several_handles_of_one_file_loses_no_update() {
     let seed = SqliteStore::open(&path).unwrap();
     seed.set("system/counter", json!({ "n": 0 })).await.unwrap();
     let tasks: Vec<_> = (0..8)
-        .map(|_| {
+        .flat_map(|_| {
             let h = Arc::new(SqliteStore::open(&path).unwrap());
             // two tasks per handle: contention inside a handle and between handles
             (0..2)
@@ -73,7 +73,6 @@ async fn read_modify_write_on_several_handles_of_one_file_loses_no_update() {
                 })
                 .collect::<Vec<_>>()
         })
-        .flatten()
         .collect();
     let mut lost = 0;
     for t in tasks {
@@ -152,6 +151,61 @@ fn opening_one_new_file_from_many_threads_at_once_works() {
     }
 }
 
+/// Set in the child processes of the test below: `<database>|<start, ms since the epoch>|<n>`.
+const CHILD: &str = "SQLITE_STORE_TEST_CHILD";
+
+fn epoch_ms() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()
+}
+
+/// Does nothing in a normal run. In a child process of
+/// `opening_one_new_file_from_several_processes_at_once_works` it waits for the common start,
+/// opens the database and writes one document; a failure fails the child.
+#[tokio::test]
+async fn child_process_opens_the_database() {
+    let Ok(spec) = std::env::var(CHILD) else { return };
+    let mut parts = spec.split('|');
+    let (path, start, n) = (parts.next().unwrap(), parts.next().unwrap().parse::<u128>().unwrap(), parts.next().unwrap());
+    while epoch_ms() < start {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let s = SqliteStore::open(std::path::Path::new(path)).unwrap_or_else(|e| panic!("open in process {n}: {e:?}"));
+    s.set(&format!("c/p{n}"), json!({ "n": n })).await.unwrap_or_else(|e| panic!("set in process {n}: {e:?}"));
+}
+
+/// The server and the job binaries may start at the same moment on one new file.
+#[test]
+fn opening_one_new_file_from_several_processes_at_once_works() {
+    let exe = std::env::current_exe().unwrap();
+    for round in 0..3 {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db.sqlite");
+        let start = epoch_ms() + 700;
+        let children: Vec<_> = (0..8)
+            .map(|n| {
+                std::process::Command::new(&exe)
+                    .args(["--exact", "concurrency::child_process_opens_the_database", "--test-threads", "1"])
+                    .env(CHILD, format!("{}|{start}|{n}", path.display()))
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .unwrap()
+            })
+            .collect();
+        for child in children {
+            let out = child.wait_with_output().unwrap();
+            let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success() && text.contains("1 passed"), "round {round}: a child failed:\n{text}");
+        }
+        assert!(epoch_ms() > start, "round {round}: the children started late");
+        let s = SqliteStore::open(&path).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        assert_eq!(rt.block_on(s.count("c", Query::new())).unwrap(), 8, "round {round}");
+        let versions: std::collections::BTreeSet<String> = rt.block_on(s.list("c", Query::new())).unwrap().into_iter().map(|d| d.version).collect();
+        assert_eq!(versions.len(), 8, "round {round}: versions are unique across processes");
+    }
+}
+
 // ------------------------------------------------------------------ atomic commits seen by readers
 
 /// Writer commits `a = v`, `b = 100 - v` in one commit. Returns (list reads, list torn, get_many reads, get_many torn).
@@ -227,9 +281,9 @@ async fn readers_never_see_half_a_commit_in_list() {
     assert!(reads > 0 && torn == 0, "several handles: {torn} of {reads} list reads saw half a commit");
 }
 
-/// `get_many` is one `get_doc` per path (trait default, same for both stores): it may observe two
-/// commits. This test only records that, for the report; it asserts the documented relation
-/// that each single document read is whole.
+/// `get_many` of `MemoryStore` is one `get_doc` per path (the trait default): it may observe two
+/// commits. This test only records that, for the report. (`SqliteStore` overrides it with one
+/// snapshot, asserted by `get_many_on_sqlite_is_one_snapshot`.)
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn get_many_between_commits_is_not_a_snapshot_information() {
     let mem = Arc::new(MemoryStore::new());
@@ -238,6 +292,48 @@ async fn get_many_between_commits_is_not_a_snapshot_information() {
     let fx = Arc::new(Fx::file());
     let (_, _, reads, torn) = torn_run(fx.clone(), vec![fx.clone(), fx.clone()], 800).await;
     eprintln!("INFO get_many on SqliteStore observed two different commits in {torn} of {reads} reads");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn get_many_on_sqlite_is_one_snapshot() {
+    let one = Arc::new(Fx::file());
+    let (_, _, reads, torn) = torn_run(one.clone(), vec![one.clone(), one.clone()], 500).await;
+    assert!(reads > 0 && torn == 0, "one handle: {torn} of {reads} get_many saw two commits");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("db.sqlite");
+    let writer: Arc<dyn Store> = Arc::new(SqliteStore::open(&path).unwrap());
+    let readers: Vec<Arc<dyn Store>> = (0..3).map(|_| Arc::new(SqliteStore::open(&path).unwrap()) as Arc<dyn Store>).collect();
+    let (_, _, reads, torn) = torn_run(writer, readers, 500).await;
+    assert!(reads > 0 && torn == 0, "several handles: {torn} of {reads} get_many saw two commits");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_commit_whose_future_is_dropped_still_completes_as_a_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("db.sqlite");
+    let s = SqliteStore::open(&path).unwrap();
+    let holder = hold_write_lock(&path, Duration::from_millis(400));
+    let writes = vec![
+        Write::Set { path: "c/a".into(), data: json!({ "n": 1 }), merge: false },
+        Write::Set { path: "c/b".into(), data: json!({ "n": 2 }), merge: false },
+    ];
+    // the caller gives up while the commit waits for the lock: its future is dropped
+    let gave_up = tokio::time::timeout(Duration::from_millis(50), s.commit(writes, vec![])).await;
+    assert!(gave_up.is_err());
+    holder.join().unwrap();
+    // the work on the blocking pool goes on: both documents appear, never one alone
+    let t = Instant::now();
+    loop {
+        let n = s.count("c", Query::new()).await.unwrap();
+        assert_ne!(n, 1, "half of the commit is visible");
+        if n == 2 {
+            break;
+        }
+        assert!(t.elapsed() < Duration::from_secs(5), "the commit of the dropped future never happened");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    s.set("c/a", json!({ "n": 3 })).await.unwrap();
+    assert_eq!(s.get("c/a").await.unwrap().unwrap(), json!({ "n": 3 }));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

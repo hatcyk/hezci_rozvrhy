@@ -8,6 +8,7 @@
 //! the same error text as the Node code otherwise.
 
 use crate::js_compat::{js_length, js_trim};
+use crate::store::{nests_deeper_than, MAX_DEPTH};
 use serde_json::Value;
 
 pub const TIMETABLE_TYPES: [&str; 3] = ["Class", "Teacher", "Room"];
@@ -20,6 +21,12 @@ pub const MAX_ID_LENGTH: usize = 64;
 pub const MAX_NAME_LENGTH: usize = 200;
 pub const MAX_GROUP_FILTERS: usize = 30;
 pub const MAX_FCM_TOKEN_LENGTH: usize = 4096;
+/// How deep maps and arrays may nest in one item of a list, the item itself counted. Unknown
+/// fields of an item are kept, so the client chooses this depth. A list is stored at
+/// `preferences.<list>` of `users/{uid}`, two levels below the document, and the store refuses
+/// a document nested deeper than `store::MAX_DEPTH`: that would end in a 500, so such an item
+/// is invalid here (400). Node has no such rule (Firestore there refuses depth 20 with a 500).
+pub const MAX_ITEM_DEPTH: usize = MAX_DEPTH - 2;
 
 /// `v !== null && typeof v === 'object' && !Array.isArray(v)`.
 pub fn is_plain_object(v: &Value) -> bool {
@@ -97,6 +104,10 @@ fn validate_watched_item(item: &Value) -> Option<String> {
         Some(v) if is_plain_object(v) => {}
         _ => return invalid("notificationTypes"),
     }
+    // last, so an item Node refuses gets Node's message
+    if nests_deeper_than(item, MAX_ITEM_DEPTH) {
+        return Some("Invalid watchedTimetables item".to_string());
+    }
     None
 }
 
@@ -110,7 +121,8 @@ pub fn validate_favorites(list: &Value) -> Option<String> {
     items.iter().find_map(|item| {
         let valid = is_plain_object(item)
             && is_in(item.get("type"), &TIMETABLE_TYPES)
-            && item.get("id").is_some_and(|v| is_short_string(v, MAX_ID_LENGTH));
+            && item.get("id").is_some_and(|v| is_short_string(v, MAX_ID_LENGTH))
+            && !nests_deeper_than(item, MAX_ITEM_DEPTH);
         (!valid).then(|| "Invalid favoriteTimetables item format".to_string())
     })
 }
@@ -279,6 +291,37 @@ mod tests {
             validate_watched_timetables(&list),
             Some("Invalid watchedTimetables item type".to_string())
         );
+    }
+
+    /// An item nesting exactly `levels` deep (its own map counted) through an unknown field.
+    fn deep_item(mut item: Value, levels: usize) -> Value {
+        item["extra"] = (1..levels).fold(json!(1), |v, _| json!([v]));
+        assert!(nests_deeper_than(&item, levels - 1) && !nests_deeper_than(&item, levels));
+        item
+    }
+
+    #[test]
+    fn items_nested_deeper_than_the_store_can_hold_are_invalid() {
+        assert_eq!(MAX_ITEM_DEPTH, MAX_DEPTH - 2);
+        let fav = json!({ "type": "Class", "id": "x" });
+        assert_eq!(validate_favorites(&json!([deep_item(fav.clone(), MAX_ITEM_DEPTH)])), None);
+        assert_eq!(
+            validate_favorites(&json!([deep_item(fav, MAX_ITEM_DEPTH + 1)])),
+            Some("Invalid favoriteTimetables item format".to_string())
+        );
+        assert_eq!(validate_watched_timetables(&json!([deep_item(base_item(), MAX_ITEM_DEPTH)])), None);
+        assert_eq!(
+            validate_watched_timetables(&json!([deep_item(base_item(), MAX_ITEM_DEPTH + 1)])),
+            Some("Invalid watchedTimetables item".to_string())
+        );
+        // deep inside notificationTypes, which only has to be an object
+        let mut item = base_item();
+        item["notificationTypes"] = json!({ "lesson": (1..MAX_ITEM_DEPTH).fold(json!(true), |v, _| json!({ "x": v })) });
+        assert_eq!(validate_watched_timetables(&json!([item])), Some("Invalid watchedTimetables item".to_string()));
+        // Node's own checks come first
+        let mut item = deep_item(base_item(), MAX_ITEM_DEPTH + 1);
+        item["type"] = json!("Student");
+        assert_eq!(validate_watched_timetables(&json!([item])), Some("Invalid watchedTimetables item type".to_string()));
     }
 
     #[test]

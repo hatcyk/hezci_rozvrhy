@@ -352,6 +352,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn post_of_an_item_nested_deeper_than_the_store_holds_is_400_not_500() {
+        use crate::routes::validation::MAX_ITEM_DEPTH;
+        let (t, app) = app(&[]);
+        // the item's map plus `levels - 1` arrays in an unknown field
+        let item = |levels: usize| json!({ "type": "Class", "id": "x", "extra": (1..levels).fold(json!(1), |v, _| json!([v])) });
+        let body = json!({ "favoriteTimetables": [item(MAX_ITEM_DEPTH + 1)] }).to_string();
+        let (status, _, text) = call(&app, post(&format!("/favorites/{A}"), Some("token-a"), &body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(json_of(&text), json!({ "error": "Invalid favoriteTimetables item format" }));
+        assert!(doc(&t, A).await.is_none(), "nothing stored");
+        // the deepest item the store holds is saved and read back
+        let list = json!([item(MAX_ITEM_DEPTH)]);
+        let body = json!({ "favoriteTimetables": list }).to_string();
+        let (status, _, _) = call(&app, post(&format!("/favorites/{A}"), Some("token-a"), &body)).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _, text) = call(&app, get(&format!("/favorites/{A}"), Some("token-a"))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json_of(&text), json!({ "favoriteTimetables": list }));
+    }
+
+    #[tokio::test]
     async fn post_without_json_content_type_has_no_list() {
         let (_t, app) = app(&[]);
         let req = HttpRequest::builder()
