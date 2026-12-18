@@ -9,6 +9,7 @@
  */
 
 require('dotenv').config();
+require('../backend/server-impl').refuseWhenMoved('scripts/send-lesson-reminders.js');
 const { initializeFirebaseAdmin } = require('../backend/firebase-admin-init');
 const { sendLessonReminders } = require('../backend/lesson-reminder');
 const { runJob } = require('../backend/cron');

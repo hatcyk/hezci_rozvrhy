@@ -1,0 +1,140 @@
+name: Rust server
+
+# Tests of the Rust server (server-rs) on the system of the hosting (Ubuntu 24.04, x86_64)
+# and the build a deployment installs (deploy/hestia/rust-install.sh, DEPLOYMENT.md 4.13).
+# Needs no secrets: Firebase, Bakaláři and FCM are replaced by in-memory fakes and the tests
+# use no network beyond 127.0.0.1.
+on:
+  push:
+    branches: [rust, dev, main]
+    paths:
+      - 'server-rs/**'
+      - 'deploy/hestia/**'
+      - 'test/hestia-rust.test.js'
+      - '.github/workflows/rust.yml'
+  pull_request:
+    paths:
+      - 'server-rs/**'
+      - 'deploy/hestia/**'
+      - 'test/hestia-rust.test.js'
+      - '.github/workflows/rust.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # The compiler the server is developed with; the runner's own may be older or newer.
+  RUST_TOOLCHAIN: '1.100.1'
+
+jobs:
+  test:
+    name: Tests and lints
+    # Not ubuntu-latest: the binary must not need a newer C library than the hosting has.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: server-rs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust ${{ env.RUST_TOOLCHAIN }}
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy --no-self-update
+          rustup default "$RUST_TOOLCHAIN"
+          rustc --version && cargo --version
+      - name: Tests (UTC)
+        run: cargo test --locked --no-fail-fast
+      # the hosting runs in Prague time; nothing may depend on the zone of the machine
+      - name: Tests (Europe/Prague)
+        run: cargo test --locked --no-fail-fast
+        env:
+          TZ: Europe/Prague
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+  build:
+    name: Linux build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust ${{ env.RUST_TOOLCHAIN }}
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
+          rustup default "$RUST_TOOLCHAIN"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: Release build
+        working-directory: server-rs
+        run: cargo build --release --locked --bins
+        env:
+          BUILD_COMMIT: ${{ github.sha }}
+      - name: Archive
+        run: |
+          set -euo pipefail
+          tools="server import_firestore check_push run_prefetch process_notifications send_lesson_reminders cleanup backup_users"
+          mkdir -p dist/build
+          for tool in $tools; do cp "server-rs/target/release/$tool" dist/build/; done
+          {
+            echo "commit=$GITHUB_SHA"
+            echo "ref=$GITHUB_REF_NAME"
+            echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "rustc=$(rustc --version)"
+            echo "system=$(. /etc/os-release && echo "$PRETTY_NAME") $(uname -m), $(ldd --version | head -n 1)"
+          } > dist/build/BUILD
+          cat dist/build/BUILD
+          tar -czf dist/lepsi-rozvrh-server-linux-x86_64.tar.gz -C dist/build .
+          (cd dist && sha256sum lepsi-rozvrh-server-linux-x86_64.tar.gz > lepsi-rozvrh-server-linux-x86_64.tar.gz.sha256)
+          ls -la dist dist/build
+      # The scripts of the hosting on the system of the hosting, with stand-ins for pm2,
+      # Firebase and Bakaláři.
+      - name: Deployment scripts (stand-ins)
+        run: node --test test/hestia-rust.test.js
+      # The real binaries: installed by the real installer, started the way the hosting
+      # starts them, on a database file, and checked by the smoke test of the switch.
+      - name: Install and start the build (fake backend)
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/web/example.test/private/nodeapp"
+          mkdir -p "$app"
+          git archive HEAD | tar -x -C "$app"
+          cd "$app"
+          deploy/hestia/rust-install.sh "$GITHUB_WORKSPACE/dist/lepsi-rozvrh-server-linux-x86_64.tar.gz"
+          ../rust/current/server --version | grep -F "$GITHUB_SHA"
+          cat > "$RUNNER_TEMP/seed.json" <<'JSON'
+          {
+            "definitions/current": { "classes": [{ "id": "C1", "name": "1.A" }], "teachers": [{ "id": "T1", "name": "Učitel 1" }], "rooms": [], "classGroups": {} },
+            "timetables/Class_C1_Actual": { "type": "Class", "id": "C1", "name": "1.A", "scheduleType": "Actual", "daysOff": [], "data": [], "lessonCount": 0 }
+          }
+          JSON
+          printf 'PORT=4391\nSERVER_IMPL=rust\n' > .env
+          DEV_FAKE_BACKEND=1 DEV_SEED_FILE="$RUNNER_TEMP/seed.json" DEV_DATABASE_PATH="$RUNNER_TEMP/data/lepsi-rozvrh.db" \
+            HOST=127.0.0.1 RUST_LOG=warn npm start > "$RUNNER_TEMP/server.log" 2>&1 &
+          for i in $(seq 1 40); do curl -fs -o /dev/null http://127.0.0.1:4391/api/status && break; sleep 0.5; done
+          uid=anon-0b7f6c1e-8a1d-4c3b-9f2e-000000000007
+          curl -fsS http://127.0.0.1:4391/api/status
+          SMOKE_ID_TOKEN="valid:$uid" SMOKE_USER_ID="$uid" deploy/hestia/rust-smoke.sh http://127.0.0.1:4391 --sign-in
+          pid="$(cat ../rust/server.pid)"
+          test "$(readlink "/proc/$pid/exe")" = "$(readlink -f ../rust/current/server)"
+          echo "memory of the server: $(awk '/VmRSS/ {printf "%.1f MiB", $2/1024}' "/proc/$pid/status")"
+          # only the account of the server may read the database (it holds push tokens)
+          test "$(stat -c '%a' "$RUNNER_TEMP/data")" = 700
+          test "$(stat -c '%a' "$RUNNER_TEMP/data/lepsi-rozvrh.db")" = 600
+          DATA_DIR="$RUNNER_TEMP/data" BACKUP_DIR="$RUNNER_TEMP/backups" deploy/hestia/rust-backup.sh
+          kill "$pid"
+          cat "$RUNNER_TEMP/server.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lepsi-rozvrh-server-linux-x86_64
+          path: |
+            dist/lepsi-rozvrh-server-linux-x86_64.tar.gz
+            dist/lepsi-rozvrh-server-linux-x86_64.tar.gz.sha256
+          retention-days: 90
+          if-no-files-found: error

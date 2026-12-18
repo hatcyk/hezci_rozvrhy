@@ -25,3 +25,6 @@ data/
 # write inside the repository; this keeps a copied one out of git. The fixture is sample data.
 firestore-export*.jsonl
 !test/fixtures/firestore-export-sample.jsonl
+
+# SQLite file of the Rust server when DATABASE_PATH is left at its default (data/lepsi-rozvrh.db)
+/data/

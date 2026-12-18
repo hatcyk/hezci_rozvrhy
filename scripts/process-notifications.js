@@ -7,6 +7,7 @@
  */
 
 require('dotenv').config();
+require('../backend/server-impl').refuseWhenMoved('scripts/process-notifications.js');
 const { initializeFirebaseAdmin } = require('../backend/firebase-admin-init');
 const { processPendingChanges } = require('../backend/fcm');
 const { runJob } = require('../backend/cron');

@@ -10,6 +10,7 @@
  */
 
 require('dotenv').config();
+require('../backend/server-impl').refuseWhenMoved('scripts/cleanup.js');
 const { initializeFirebaseAdmin } = require('../backend/firebase-admin-init');
 const { cleanupOldNotifications } = require('../backend/notification-tracker');
 const { cleanupOldChanges } = require('../backend/fcm');

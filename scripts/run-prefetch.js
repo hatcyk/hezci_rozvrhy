@@ -13,6 +13,7 @@
  */
 
 require('dotenv').config();
+require('../backend/server-impl').refuseWhenMoved('scripts/run-prefetch.js');
 const { initializeFirebaseAdmin } = require('../backend/firebase-admin-init');
 const { runPrefetchJob } = require('../backend/cron');
 

@@ -1,0 +1,137 @@
+#!/bin/bash
+# Shared by the rust-*.sh scripts of this directory (sourced, never run).
+#
+# Layout of a deployment on the hosting (DEPLOYMENT.md 4.13), APP = private/nodeapp:
+#   APP/.env                          settings of both servers
+#   APP/../rust/releases/<build>/     installed builds of the Rust server
+#   APP/../rust/current               -> the build in use
+#   APP/../data/lepsi-rozvrh.db       the SQLite file of the Rust server
+#   APP/../backups/                   copies of that file (rust-backup.sh)
+#   APP/../logs/                      logs of the hosting and of these scripts
+# Everything outside APP is outside the git checkout and outside the web root.
+
+set -euo pipefail
+umask 077
+
+APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+PRIVATE_DIR="$(dirname "$APP_DIR")"
+RUST_DIR="${RUST_DIR:-$PRIVATE_DIR/rust}"
+BIN_DIR="$RUST_DIR/current"
+DATA_DIR="${DATA_DIR:-$PRIVATE_DIR/data}"
+DB_FILE="$DATA_DIR/lepsi-rozvrh.db"
+BACKUP_DIR="${BACKUP_DIR:-$PRIVATE_DIR/backups}"
+LOG_DIR="${LOG_DIR:-$PRIVATE_DIR/logs}"
+# The process of this deployment in pm2 and its public address: the hosting names both after
+# the domain directory (~/web/<domain>/private/nodeapp).
+PM2_NAME="${PM2_NAME:-$(basename "$(dirname "$PRIVATE_DIR")")}"
+SITE_ORIGIN="${SITE_ORIGIN:-https://$PM2_NAME}"
+PM2="${PM2:-pm2}"
+# How long a restarted server may take to answer (seconds). A plain restart takes a second
+# or two; the Node server gets more, as the hosting may reinstall its dependencies first.
+RUST_START_WAIT="${RUST_START_WAIT:-60}"
+NODE_START_WAIT="${NODE_START_WAIT:-240}"
+
+say()  { printf '\n== %s\n' "$*"; }
+info() { printf '   %s\n' "$*"; }
+fail() { printf '\nFAILED: %s\n' "$*" >&2; exit 1; }
+need() { local c; for c in "$@"; do command -v "$c" >/dev/null 2>&1 || fail "the command '$c' is missing"; done; }
+
+# start_log <file>: from here on everything the script prints goes to the file and to the
+# terminal. The copy is made by a process that ignores a lost connection and an interrupt,
+# so a terminal that went away can never stop the script half-way (a write to a closed
+# terminal would end it between two steps). A hang-up does not stop the script either: it
+# finishes, and the file tells how.
+LOG_PID=""
+start_log() {
+    : > "$1"
+    trap '' HUP
+    exec > >(trap '' INT HUP TERM PIPE
+             while IFS= read -r line || [ -n "$line" ]; do
+                 printf '%s\n' "$line" >> "$1"
+                 printf '%s\n' "$line" 2>/dev/null || true
+             done) 2>&1
+    LOG_PID="${!:-}"
+}
+# finish_log: lets the copy catch up with the last lines before the script ends.
+finish_log() {
+    exec >&- 2>&-
+    if [ -n "$LOG_PID" ]; then wait "$LOG_PID" 2>/dev/null || true; else sleep 0.3; fi
+}
+
+# The value of a plain (unquoted) setting in .env, as written; empty when the key is absent.
+env_value() {
+    [ -f "$APP_DIR/.env" ] || return 0
+    sed -n "s/^$1=//p" "$APP_DIR/.env" | tail -n 1
+}
+env_has() { [ -f "$APP_DIR/.env" ] && grep -Eq "^$1=" "$APP_DIR/.env"; }
+
+# The port the hosting gives this deployment (its line in .env).
+live_port() {
+    local port="${PORT_LIVE:-$(env_value PORT)}"
+    [ -n "$port" ] || fail "PORT is not in .env; pass PORT_LIVE=<port of the deployment>"
+    printf '%s' "$port"
+}
+
+port_open() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+
+# wait_for_http <url> <seconds>: true once the URL answers 200.
+wait_for_http() {
+    local tries=$(( $2 * 2 )) i
+    for (( i = 0; i < tries; i++ )); do
+        [ "$(curl -s -o /dev/null -m 3 -w '%{http_code}' "$1" 2>/dev/null || true)" = 200 ] && return 0
+        sleep 0.5
+    done
+    return 1
+}
+
+# wait_for_port_closed <port> <seconds>
+wait_for_port_closed() {
+    local tries=$(( $2 * 2 )) i
+    for (( i = 0; i < tries; i++ )); do
+        port_open "$1" || return 0
+        sleep 0.5
+    done
+    return 1
+}
+
+# Node of the application: the hosting's process runs with its own PATH (ecosystem.config.js),
+# the system `node` may be too old for the dependencies.
+node_cmd() {
+    if [ -n "${NODE:-}" ]; then printf '%s' "$NODE"; return; fi
+    local dir=""
+    [ -f "$APP_DIR/ecosystem.config.js" ] && dir="$(sed -n 's#.*PATH: *["'"'"']\(/opt/nodejs/[0-9]*/bin\).*#\1#p' "$APP_DIR/ecosystem.config.js" | head -n 1)"
+    if [ -n "$dir" ] && [ -x "$dir/node" ]; then printf '%s' "$dir/node"; else printf 'node'; fi
+}
+
+# The installed build, or a failure that says how to install one.
+require_build() {
+    [ -x "$BIN_DIR/server" ] || fail "no build of the Rust server is installed ($BIN_DIR): run deploy/hestia/rust-install.sh <archive>"
+    local tool
+    for tool in server import_firestore check_push run_prefetch; do
+        [ -x "$BIN_DIR/$tool" ] || fail "the installed build has no '$tool'"
+    done
+    "$BIN_DIR/server" --version || fail "the installed server does not run on this machine"
+}
+
+# The process of this deployment that runs the Rust server: its pid, or nothing.
+# start-rust.sh writes its pid to ../rust/server.pid before it becomes the server, so the
+# file names the process that `npm start` turned into the Rust server. The command line
+# cannot tell (the server is started through the `current` link) and the name neither (a
+# neighbour may run a `server` too).
+running_rust_server() {
+    local pid
+    pid="$(cat "$RUST_DIR/server.pid" 2>/dev/null || true)"
+    case "$pid" in ''|*[!0-9]*) return 0 ;; esac
+    kill -0 "$pid" 2>/dev/null || return 0
+    if [ -e "/proc/$pid/cwd" ] && [ "$(readlink "/proc/$pid/cwd")" != "$APP_DIR" ]; then return 0; fi
+    printf '%s' "$pid"
+}
+
+sha256_of() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+
+timestamp() { date +%Y%m%d-%H%M%S; }
+
+# The mode of a file as three octal digits (GNU and BSD stat).
+file_mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }

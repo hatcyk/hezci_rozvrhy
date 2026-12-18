@@ -4,7 +4,7 @@
   "description": "Lepší Rozvrh – přehledné rozvrhy SPŠD z Bakalářů včetně změn, upozornění a PWA",
   "main": "index.js",
   "scripts": {
-    "start": "node index.js",
+    "start": "sh deploy/hestia/start.sh",
     "build": "node tools/build.js",
     "test": "node --test \"test/**/*.test.js\"",
     "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=\"backend/**\" --test-coverage-include=\"routes/**\" \"test/**/*.test.js\"",
