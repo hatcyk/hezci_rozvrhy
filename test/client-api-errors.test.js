@@ -41,7 +41,6 @@ Object.defineProperty(globalThis, 'navigator', {
 let user = { uid: UID, getIdToken: async () => 'id-token' };
 globalThis.firebase = {
     initializeApp: () => ({}),
-    firestore: () => ({}),
     auth: () => ({ get currentUser() { return user; }, async signInWithCustomToken() { user = { uid: UID, getIdToken: async () => 'id-token' }; } }),
     messaging: () => ({ getToken: async () => 'fcm-token-of-this-browser', onMessage() {}, deleteToken: async () => true }),
 };

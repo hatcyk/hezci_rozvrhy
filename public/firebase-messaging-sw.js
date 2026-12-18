@@ -197,7 +197,7 @@ self.addEventListener('notificationclick', (event) => {
  * The cache name carries the hashes of the bundles (tools/build.js), so a
  * deploy that changes them installs into a new cache.
  * ──────────────────────────────────────────────────────────────────── */
-const SHELL_CACHE = 'bakalari-shell-bf67b2274c-d4babd1b7c';
+const SHELL_CACHE = 'bakalari-shell-bf67b2274c-392feb856c';
 
 // The app shell (index.html) is kept under this single key, whatever address
 // it was opened with (deep links, /index.html).
@@ -214,7 +214,6 @@ const NAVIGATION_TIMEOUT_MS = 3000;
 const CROSS_ORIGIN_PRECACHE = [
     'https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js',
     'https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js',
-    'https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js',
     'https://www.gstatic.com/firebasejs/9.22.0/firebase-messaging-compat.js',
 ];
 
@@ -233,7 +232,7 @@ const PRECACHE_URLS = [
     '/img/sky-band-b.webp',
     '/img/sky-band-c.webp',
     '/css/app.css?v=bf67b2274c',
-    '/js/app.js?v=d4babd1b7c',
+    '/js/app.js?v=392feb856c',
 ];
 
 /** The Firebase SDK as index.html asks for it: CORS without credentials. */
@@ -372,7 +371,7 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // Ignore other cross-origin requests (Firestore, analytics, etc.)
+    // Ignore other cross-origin requests (analytics, etc.)
     if (url.origin !== self.location.origin) return;
 
     // Don't intercept backend API calls (auth, status) — these must be live.

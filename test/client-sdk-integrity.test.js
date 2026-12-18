@@ -1,6 +1,7 @@
 /**
  * Third-party code of the page (public/index.html):
- * - the Firebase SDK from gstatic carries Subresource Integrity, so a changed
+ * - the Firebase SDK from gstatic (sign-in and messaging; Firestore is not
+ *   loaded any more) carries Subresource Integrity, so a changed
  *   file - on the CDN or planted in the service worker cache - does not run;
  * - index.html, the service worker and the CSP name one and the same SDK version;
  * - Vercel Web Analytics and Speed Insights come from this origin (/_vercel/*),
@@ -26,7 +27,7 @@ const versionOf = (url) => (/\/firebasejs\/(\d+\.\d+\.\d+)\//.exec(url) || [])[1
 
 test('every gstatic script of index.html has integrity (sha384) and crossorigin="anonymous"', () => {
     assert.deepEqual(sdkScripts.map((s) => s.src.split('/').pop()),
-        ['firebase-app-compat.js', 'firebase-auth-compat.js', 'firebase-firestore-compat.js', 'firebase-messaging-compat.js']);
+        ['firebase-app-compat.js', 'firebase-auth-compat.js', 'firebase-messaging-compat.js']);
     for (const { attrs, src } of sdkScripts) {
         const integrity = attr(attrs, 'integrity');
         assert.match(integrity || '', /^sha384-[A-Za-z0-9+/]{64}$/, `${src}: integrity`);
@@ -43,7 +44,7 @@ test('every gstatic script of index.html has integrity (sha384) and crossorigin=
 test('index.html, the service worker and the CSP use the same Firebase SDK version', () => {
     const htmlVersions = new Set(sdkScripts.map((s) => versionOf(s.src)));
     const swUrls = [...sw.matchAll(/https:\/\/www\.gstatic\.com\/[^'"\s]+/g)].map((m) => m[0]);
-    assert.ok(swUrls.length >= 6, 'importScripts + the precache list');
+    assert.ok(swUrls.length >= 5, 'importScripts + the precache list');
     const swVersions = new Set(swUrls.map(versionOf));
     assert.equal(htmlVersions.size, 1, `index.html: ${[...htmlVersions]}`);
     assert.deepEqual([...swVersions], [...htmlVersions], 'service worker and index.html');

@@ -24,7 +24,6 @@ let currentUser = null;
 let signIns = 0;
 const fakeFirebase = {
     initializeApp: () => ({}),
-    firestore: () => ({}),
     auth: () => ({
         get currentUser() { return currentUser; },
         async signInWithCustomToken(token) {
@@ -140,11 +139,14 @@ test('favorites use the authenticated helper (no anonymous-<ms> IDs)', async () 
 
 test('missing Firebase SDK → readable Czech message instead of SDK internals', async () => {
     const fc = await import('../public/js/firebase-client.js');
-    assert.throws(() => fc.getFirestore(), (err) => err.message === fc.FIREBASE_UNAVAILABLE_MESSAGE && /připojit/.test(err.message));
     delete globalThis.firebase;
     try {
         assert.equal(fc.isFirebaseSdkLoaded(), false);
         await assert.rejects(fc.initializeFirebase({}), { message: fc.FIREBASE_UNAVAILABLE_MESSAGE });
+        // a read needs the ID token: without the SDK it fails with the same message, before any request
+        const calls0 = calls.length;
+        await assert.rejects(fc.fetchDefinitionsFromFirebase(), { message: fc.FIREBASE_UNAVAILABLE_MESSAGE });
+        assert.equal(calls.length, calls0, 'no request without a token');
     } finally {
         globalThis.firebase = fakeFirebase;
     }

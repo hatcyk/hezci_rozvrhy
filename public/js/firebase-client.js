@@ -1,6 +1,8 @@
 /**
  * Firebase Client SDK
- * Handles Firebase initialization and authentication for frontend
+ * Handles Firebase initialization and authentication for frontend.
+ * The documents of the app (definitions, timetables, aggregates, last update)
+ * are read from the server's read API (/api/data, server-rs/STORAGE.md).
  */
 
 // Firebase will be loaded via CDN in index.html
@@ -9,7 +11,6 @@
 import { apiError } from './api-error.js';
 
 let firebaseApp = null;
-let firestore = null;
 let isAuthenticated = false;
 let authPromise = null;
 
@@ -19,7 +20,7 @@ let authPromise = null;
  * or a dead connection before the service worker cached them.
  */
 export const FIREBASE_UNAVAILABLE_MESSAGE =
-    'Nepodařilo se připojit k databázi rozvrhů. Zkontrolujte připojení k internetu, případně vypněte blokování obsahu pro tuto stránku, a obnovte ji.';
+    'Nepodařilo se připojit k serveru rozvrhů. Zkontrolujte připojení k internetu, případně vypněte blokování obsahu pro tuto stránku, a obnovte ji.';
 
 /**
  * Every step of the start has a time limit, so a request that never answers
@@ -31,7 +32,7 @@ export const STEP_LIMITS = Object.freeze({
     authState: 5000,  // restoring the saved Firebase session
     authFetch: 6000,  // POST /api/auth, per attempt (one retry)
     signIn: 8000,     // signInWithCustomToken, getIdToken
-    read: 8000,       // one Firestore document (definitions, timetable, aggregate)
+    read: 8000,       // one GET of the read API (definitions, timetable, aggregate, last update)
 });
 
 /** Shown when a step ran out of time. */
@@ -40,8 +41,8 @@ export const TIMEOUT_MESSAGE =
 
 /**
  * Rejects with a `code: 'timeout'` error when `promise` takes longer than
- * `ms`. The work itself goes on (Firestore cannot be cancelled); its outcome
- * stays in `error.pending` for callers that can still use a late answer.
+ * `ms`. The work itself goes on (a caller that can abort it does so); its
+ * outcome stays in `error.pending` for callers that can still use a late answer.
  * Plain setTimeout, so the limit also works with fake timers in tests.
  */
 export function withTimeout(promise, ms, message = TIMEOUT_MESSAGE) {
@@ -70,37 +71,23 @@ function requireSdk() {
 }
 
 /**
- * Initialize Firebase Client SDK
+ * Initialize Firebase Client SDK (sign-in and push notifications only)
  * @param {object} config - Firebase configuration (from index.html)
  */
 export async function initializeFirebase(config) {
     try {
         if (firebaseApp) {
             console.log('Firebase already initialized');
-            return { app: firebaseApp, db: firestore };
+            return { app: firebaseApp };
         }
 
         // Initialize Firebase App
         const sdk = requireSdk();
         firebaseApp = sdk.initializeApp(config);
 
-        // Initialize Firestore
-        firestore = sdk.firestore();
-        // Long-polling auto-detection: a proxy or an antivirus that buffers the
-        // streamed answers (WebChannel) would otherwise stall every read. It is
-        // the SDK default since 9.22.0; stated here so that an SDK change
-        // cannot switch it off unnoticed. Must come before the first read.
-        if (typeof firestore.settings === 'function') {
-            try {
-                firestore.settings({ experimentalAutoDetectLongPolling: true, merge: true });
-            } catch (err) {
-                console.warn('Firestore settings not applied:', err?.message || err);
-            }
-        }
-
         console.log('✅ Firebase Client initialized');
 
-        return { app: firebaseApp, db: firestore };
+        return { app: firebaseApp };
     } catch (error) {
         console.error('❌ Failed to initialize Firebase:', error);
         throw error;
@@ -298,104 +285,214 @@ export async function getIdToken(forceRefresh = false) {
     return user.getIdToken(forceRefresh);
 }
 
+/* ── read API (server-rs/STORAGE.md, "Read API") ─────────────────────── */
+
+const DATA_API = '/api/data';
+
 /**
- * Get Firestore instance
- * @returns {firebase.firestore.Firestore}
+ * One GET of the read API with `Authorization: Bearer <ID token>`. Same
+ * mechanism as apiFetch in api.js (which cannot be imported here, api.js
+ * imports this file): a 401 gets one re-sign-in and one retry with a fresh token.
+ * A failed connection is FIREBASE_UNAVAILABLE_MESSAGE; an abort passes through.
  */
-export function getFirestore() {
-    if (!firestore) {
-        // Reaches the user through loadTimetable's error box, so keep it human.
-        throw new Error(FIREBASE_UNAVAILABLE_MESSAGE);
-    }
-    return firestore;
+async function sendDataRequest(path, signal) {
+    const send = async (forceRefresh) => {
+        const token = await getIdToken(forceRefresh);
+        try {
+            return await fetch(`${DATA_API}${path}`, { headers: { Authorization: `Bearer ${token}` }, ...(signal ? { signal } : {}) });
+        } catch (err) {
+            if (err && err.name === 'AbortError') throw err;
+            throw new Error(FIREBASE_UNAVAILABLE_MESSAGE);
+        }
+    };
+    const response = await send(false);
+    if (response.status !== 401) return response;
+
+    await authenticateWithFirebase({ force: true });
+    return send(true);
 }
 
 /**
- * Fetch definitions from Firebase
+ * One read of the API within STEP_LIMITS.read: resolves with the response and,
+ * for a 200 answer only, its body text (the caller parses it). A timeout aborts
+ * the request and rejects with the timeout error.
+ * @returns {Promise<{ response: Response, text: string|null }>}
+ */
+async function readData(path) {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const read = sendDataRequest(path, controller ? controller.signal : null).then(async (response) => ({
+        response,
+        text: response.ok ? await response.text() : null,
+    }));
+    try {
+        return await withTimeout(read, STEP_LIMITS.read);
+    } catch (err) {
+        if (isTimeout(err) && controller) controller.abort();
+        throw err;
+    }
+}
+
+/**
+ * Fetch definitions (classes, teachers, rooms) from the server
  */
 export async function fetchDefinitionsFromFirebase() {
     try {
-        const db = getFirestore();
-        const doc = await withTimeout(db.collection('definitions').doc('current').get(), STEP_LIMITS.read);
-
-        if (!doc.exists) {
+        const { response, text } = await readData('/definitions');
+        if (response.status === 404) {
             throw new Error('Seznam tříd, učitelů a učeben zatím není k dispozici.');
         }
+        if (!response.ok) {
+            throw await apiError(response, 'Seznam tříd, učitelů a učeben se nepodařilo načíst.');
+        }
 
-        const data = doc.data();
+        const data = JSON.parse(text);
         return {
             classes: data.classes || [],
             teachers: data.teachers || [],
             rooms: data.rooms || [],
         };
     } catch (error) {
-        console.error('Failed to fetch definitions from Firebase:', error);
+        console.error('Failed to fetch definitions from server:', error);
         throw error;
     }
 }
 
 /**
- * Fetch timetable from Firebase
+ * Fetch timetable from the server
  */
 export async function fetchTimetableFromFirebase(type, id, scheduleType) {
     try {
-        const db = getFirestore();
-        // Capitalize schedule type to match Firebase document keys (Actual/Permanent/Next)
+        // Capitalize schedule type to match the stored keys (Actual/Permanent/Next)
         const capitalizedScheduleType = scheduleType.charAt(0).toUpperCase() + scheduleType.slice(1);
-        const docKey = `${type}_${id}_${capitalizedScheduleType}`;
-        const doc = await withTimeout(db.collection('timetables').doc(docKey).get(), STEP_LIMITS.read);
-
-        if (!doc.exists) {
-            // Shown to the user (loadTimetable), so Czech and without the doc key
+        const { response, text } = await readData(`/timetables/${type}/${encodeURIComponent(id)}/${capitalizedScheduleType}`);
+        if (response.status === 404) {
+            // Shown to the user (loadTimetable), so Czech and without the internal key
             throw new Error('Tento rozvrh zatím není k dispozici. Zkuste to prosím později.');
         }
+        if (!response.ok) {
+            throw await apiError(response, 'Rozvrh se nepodařilo načíst. Zkuste to prosím později.');
+        }
 
-        const data = doc.data();
+        const data = JSON.parse(text);
         return data.data || [];
     } catch (error) {
-        console.error(`Failed to fetch timetable from Firebase:`, error);
+        console.error(`Failed to fetch timetable from server:`, error);
         throw error;
     }
 }
 
 /**
- * Summary document aggregates/{id} (contract S3: changes_Actual|Next,
- * freeRooms_Actual|Next). One read instead of every class / room timetable.
+ * Summary aggregate (contract S3: changes_Actual|Next, freeRooms_Actual|Next).
+ * One read instead of every class / room timetable.
  * @returns {Promise<object|null>} null until prefetch has written it
  */
 export async function fetchAggregateFromFirebase(id) {
-    const db = getFirestore();
-    const doc = await withTimeout(db.collection('aggregates').doc(id).get(), STEP_LIMITS.read);
-    return doc.exists ? doc.data() : null;
+    const { response, text } = await readData(`/aggregates/${encodeURIComponent(id)}`);
+    if (response.status === 404) return null;
+    if (!response.ok) throw await apiError(response, 'Přehled se nepodařilo načíst.');
+    return JSON.parse(text);
 }
 
+/** Interval of the aggregate watch: one read every 30 s while the page is visible. */
+export const AGGREGATE_POLL_MS = 30000;
+
 /**
- * Live aggregate for the kiosk: Firestore pushes every new version, so a
- * hallway screen shows a new substitution without reloading.
- * @returns {() => void} unsubscribe
+ * Live aggregate for the kiosk: read at once, then every AGGREGATE_POLL_MS.
+ * `onData` gets only a new answer (the ETag changed, or the body text when
+ * there is no ETag); a missing aggregate is `null`. No polling while the page
+ * is hidden; on return to the page a read follows at once. A failed read goes
+ * to `onError` (when given) and the polling goes on.
+ * @returns {() => void} unsubscribe: stops the timer and the listener; no
+ *   callback is called after it, not even by a request still in flight
  */
 export function watchAggregateFromFirebase(id, onData, onError) {
-    const db = getFirestore();
-    return db.collection('aggregates').doc(id).onSnapshot(
-        (snap) => onData(snap.exists ? snap.data() : null),
-        (err) => { if (onError) onError(err); },
-    );
+    const path = `/aggregates/${encodeURIComponent(id)}`;
+    const hasDocument = typeof document !== 'undefined' && !!document;
+    let stopped = false;
+    let inFlight = false;
+    let timer = null;
+    let lastKey = null; // ETag (or body text) of the last answer given to onData
+
+    const hidden = () => hasDocument && !!document.hidden;
+
+    const schedule = () => {
+        clearTimeout(timer);
+        timer = null;
+        if (!stopped && !hidden()) timer = setTimeout(refresh, AGGREGATE_POLL_MS);
+    };
+
+    /** One read: { key, data } of the answer, or a throw for a failed one. */
+    async function readAnswer() {
+        const { response, text } = await readData(path);
+        if (response.status === 404) return { key: 'missing', data: null };
+        if (!response.ok) throw await apiError(response, 'Přehled se nepodařilo načíst.');
+        return { key: response.headers.get('ETag') || `text:${text}`, data: JSON.parse(text) };
+    }
+
+    async function refresh() {
+        if (stopped || inFlight) return; // the request in flight schedules the next read
+        inFlight = true;
+        clearTimeout(timer);
+        timer = null;
+        let answer;
+        try {
+            answer = await readAnswer();
+        } catch (error) {
+            inFlight = false;
+            if (stopped) return;
+            lastKey = null; // the next good answer is given even when it equals the last one
+            try {
+                if (onError) onError(error);
+            } finally {
+                schedule();
+            }
+            return;
+        }
+        inFlight = false;
+        if (stopped) return;
+        try {
+            if (answer.key !== lastKey) {
+                lastKey = answer.key;
+                onData(answer.data);
+            }
+        } finally {
+            schedule(); // a throwing callback must not stop the polling
+        }
+    }
+
+    const onVisibility = () => {
+        if (stopped) return;
+        if (hidden()) {
+            clearTimeout(timer);
+            timer = null;
+        } else {
+            refresh();
+        }
+    };
+    if (hasDocument && typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', onVisibility);
+    }
+
+    refresh();
+
+    return () => {
+        stopped = true;
+        clearTimeout(timer);
+        timer = null;
+        if (hasDocument && typeof document.removeEventListener === 'function') {
+            document.removeEventListener('visibilitychange', onVisibility);
+        }
+    };
 }
 
 /**
- * Get last update timestamp from Firebase metadata
+ * Get last update timestamp (ISO 8601 text from the server), or null
  */
 export async function getLastUpdateTime() {
     try {
-        const db = getFirestore();
-        const doc = await withTimeout(db.collection('metadata').doc('lastPrefetch').get(), STEP_LIMITS.read);
-
-        if (!doc.exists) {
-            return null;
-        }
-
-        const data = doc.data();
-        return data.timestamp;
+        const { response, text } = await readData('/last-update');
+        if (!response.ok) throw await apiError(response, 'Čas poslední aktualizace se nepodařilo načíst.');
+        return JSON.parse(text).timestamp ?? null;
     } catch (error) {
         console.error('Failed to get last update time:', error);
         return null;

@@ -531,6 +531,8 @@ test('Firebase SDK: precached in cors mode, so the page with integrity="…" can
     await sw.install();
     const sdk = sw.fetches.filter((f) => f.url.startsWith(GSTATIC));
     assert.deepEqual(sdk.map((f) => f.url), [...sw.constant('CROSS_ORIGIN_PRECACHE')]);
+    // the Firestore SDK is not loaded by the page any more, so it is not cached either
+    assert.ok(!sw.constant('CROSS_ORIGIN_PRECACHE').some((u) => /firestore/.test(u)), 'no Firestore script');
     // an opaque (no-cors) copy cannot be checked: the page that asks with crossorigin gets a network error
     for (const f of sdk) assert.equal(f.mode, 'cors', `${f.url}: mode`);
     for (const url of sw.constant('CROSS_ORIGIN_PRECACHE')) assert.equal((await sw.shell().match(url)).type, 'cors', url);
@@ -558,7 +560,7 @@ test('Firebase SDK: an error answer of gstatic is not stored, neither at install
 test('Firebase SDK: a copy that is not in the cache yet is fetched in cors mode, whatever the page asked for', async () => {
     for (const mode of ['cors', 'no-cors']) {
         const sw = loadSW({ respond: cdn });
-        const url = `${GSTATIC}firebase-firestore-compat.js`;
+        const url = `${GSTATIC}firebase-messaging-compat.js`;
         const sdk = sw.request(url, { mode });
         assert.ok(sdk.intercepted);
         assert.equal((await sdk.response).type, 'cors', mode);

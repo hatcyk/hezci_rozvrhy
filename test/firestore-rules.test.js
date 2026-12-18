@@ -1,6 +1,7 @@
 // firestore.rules as text, next to the code that uses Firestore: the browser
 // may only `get` single public documents, every collection the server touches
-// is listed as server-only, and the client reads nothing else. The rules
+// is listed as server-only, and the client reads nothing from Firestore (its
+// reads go through the server's read API). The rules
 // themselves are evaluated by the emulator test (test/rules/, npm run
 // test:rules); this file only reads source files, it loads no app code.
 const test = require('node:test');
@@ -97,20 +98,15 @@ test('firestore.rules: users a všechny serverové kolekce jsou výslovně zavř
     }
 });
 
-test('klient čte Firestore jen po jednotlivých dokumentech veřejných kolekcí', () => {
+test('klient Firestore nečte: data jdou z read API (/api/data), žádná kolekce se nečte přímo', () => {
     const files = [...jsFiles('public/js'), ...jsFiles('public/admin'), 'public/firebase-messaging-sw.js']
         .filter(f => f !== path.join('public', 'js', 'app.js')); // the bundle, built from these sources
-    const read_ = new Set();
     for (const file of files) {
         const src = stripComments(read(file));
-        for (const m of src.matchAll(/\.collection\(([^)]*)\)(\.\w+\()?/g)) {
-            const name = m[1].match(/^['"`]([\w-]+)['"`]$/);
-            assert.ok(name, `${file}: .collection(${m[1]})`);
-            assert.equal(m[2], '.doc(', `${file}: ${name[1]} se čte jinak než jedním dokumentem (dotaz/list pravidla zakazují)`);
-            assert.ok(PUBLIC.includes(name[1]), `${file}: ${name[1]} není veřejná kolekce`);
-            read_.add(name[1]);
-        }
-        assert.doesNotMatch(src, /collectionGroup\(|\.where\(|\.orderBy\(/, `${file}: dotaz na Firestore`);
+        assert.doesNotMatch(src, /\.firestore\(|getFirestore|\.collection\(|collectionGroup\(|\.onSnapshot\(/, `${file}: čtení z Firestore`);
     }
-    assert.deepEqual([...read_].sort(), [...PUBLIC].sort());
+    // the reads of the app go to the server's read API (server-rs/STORAGE.md), one GET per document
+    const client = stripComments(read(path.join('public', 'js', 'firebase-client.js')));
+    assert.match(client, /const DATA_API = '\/api\/data';/);
+    for (const doc of PUBLIC) assert.match(client, new RegExp(`/${doc === 'metadata' ? 'last-update' : doc}`), `${doc} is read through /api/data`);
 });
