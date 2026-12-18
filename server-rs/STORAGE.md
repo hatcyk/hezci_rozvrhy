@@ -66,6 +66,20 @@ SQLite file, with the fake sign-in and the fake messaging as before.
 collections from Firestore into the SQLite file. It only reads from Firestore. It is run once, by the
 operator, on the server, with the server stopped.
 
+How to run it, in this order (same `.env` as the server, so `FIREBASE_SERVICE_ACCOUNT` is set):
+
+1. Stop the server.
+2. Dry run: `import_firestore --dry-run` reads every collection of Firestore and prints the counts
+   (`<collection>: read N, written M`); nothing is written and the SQLite file is not touched.
+3. Run: `import_firestore` copies every collection into `DATABASE_PATH`. It refuses when the database
+   already holds users (exit 2); `--force` overwrites the documents of the same paths, keeps the
+   others. `--only a,b,c` copies only the named collections.
+4. Start the server.
+
+Flags: `--dry-run`, `--only a,b,c` (comma-separated, spaces and empty items ignored), `--force`,
+`--help`. Firestore is only read, never written; the copy replaces documents of the same path and
+keeps the rest of the target.
+
 ## Read API
 
 Both servers, mounted at `/api/data`. Every route needs `Authorization: Bearer <Firebase ID token>`
