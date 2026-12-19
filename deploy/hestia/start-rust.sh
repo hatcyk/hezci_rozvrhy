@@ -9,6 +9,12 @@ if [ ! -x "$BIN" ]; then
     sleep 30    # the process manager restarts at once: do not spin
     exit 1
 fi
+# One malloc arena. glibc gives every thread an arena of its own and returns little of a
+# freed one to the system. A collection needs tens of MB for a few seconds, each time on
+# other threads, so the process went from 78 MB after the first collection to 171 MB after
+# ten (19 December 2026) with nothing live behind it: the same cycles repeated locally keep
+# the live heap flat. With one arena a collection reuses what the previous one freed.
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-1}"
 # The pid stays the same across exec: the file names the server (rust-lib.sh, running_rust_server).
 echo $$ > ../rust/server.pid 2>/dev/null || true
 exec "$BIN"

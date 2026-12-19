@@ -27,7 +27,8 @@ if (control('server', 'ok') === 'crash') { console.error('stand-in: the server c
 fs.appendFileSync(path.join(process.env.STUB_CONTROL, 'server.starts'), JSON.stringify({
     db: process.env.DATABASE_PATH || null, cwd: process.cwd(), port: process.env.PORT,
     scheduler: process.env.RUN_SCHEDULER === undefined ? null : process.env.RUN_SCHEDULER,
-    nodeEnv: process.env.NODE_ENV || null, envFile: fs.readFileSync('.env', 'utf8') }) + '\\n');
+    nodeEnv: process.env.NODE_ENV || null, arenas: process.env.MALLOC_ARENA_MAX || null,
+    envFile: fs.readFileSync('.env', 'utf8') }) + '\\n');
 const authorised = (req) => req.headers.authorization === 'Bearer stand-in-id-token' && control('server', 'ok') !== 'rejects-tokens';
 http.createServer((req, res) => {
     const send = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
@@ -179,7 +180,7 @@ async function deployment(t) {
         RUST_START_WAIT: '6',
         NODE_START_WAIT: '20',
     };
-    delete env.DATABASE_PATH; delete env.SERVER_IMPL; delete env.PORT; delete env.NODE_ENV;
+    delete env.DATABASE_PATH; delete env.SERVER_IMPL; delete env.PORT; delete env.NODE_ENV; delete env.MALLOC_ARENA_MAX;
 
     const d = {
         base, priv, app, control, env, port, stagingPort,
@@ -346,6 +347,7 @@ test('rust-switch.sh: the whole move, then rust-back.sh', opts, async (t) => {
     assert.equal(start.port, String(d.port));
     assert.match(start.envFile, /SERVER_IMPL=rust/);
     assert.equal(start.scheduler, null, 'the scheduler setting comes from .env, not from the switch');
+    assert.equal(start.arenas, '1', 'one malloc arena: the server does not keep what every collection freed');
     assert.equal(d.starts('node').length, 1, 'the Node server was not started again');
     // pm2 stop ended the watch of restart.txt: the process was created again from the configuration
     assert.equal(d.watch(), 'on', `a later deploy restarts the server again:\n${calls.join('\n')}`);
