@@ -253,10 +253,23 @@
   .sr-empty { padding: 28px 12px; }
   .sr-empty span { max-width: 32ch; }
 
-  /* hledání v panelu na mobilu */
-  .search-sheet .g-sheet-body { padding-top: 6px; }
-  .search-sheet .sr-list { border-radius: var(--r-card); background: var(--veil-strong); padding: 4px; }
+  /* hledání v panelu na mobilu: pole stojí nahoře a posouvá se jen seznam ve vlastním zaobleném okně, které
+     začíná pod polem a končí nad klávesnicí (nebo nad domovskou lištou). Dřív se posouvalo celé tělo panelu:
+     pole při posunu zmizelo a seznam byl nahoře i dole useknutý rovnou hranou. */
+  .search-sheet .g-sheet-body { display: flex; flex-direction: column; padding-top: 6px; }
+  .search-sheet .search { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .search-sheet .search-field { flex: none; }
+  /* okno seznamu je jedna zaoblená plocha: ať je posunuté kamkoli, začíná i končí celým okrajem, ne
+     useknutým řádkem nebo nadpisem na holém pozadí panelu */
+  .search-sheet .search-results {
+    flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+    border-radius: var(--r-card); background: var(--veil-strong); padding: 4px;
+  }
   .search-sheet .sr-list > li + li { border-top: 1px solid var(--hair); }
+  .search-sheet .sr-h { padding: 10px 10px 4px; }
+  .search-sheet .sr-hint { padding: 10px 10px 4px; }
+  .search-sheet .sr-group + .sr-group { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--hair); }
+  .search-sheet .sr-more { padding: 8px 10px 6px; }
 
   /* ---------- pás týdne (Den) ---------- */
   .wk-strip {

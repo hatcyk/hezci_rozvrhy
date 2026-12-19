@@ -3,6 +3,43 @@ const { test, expect } = require('./support/fixtures');
 
 const rows = (page) => page.locator('#changesList tbody tr');
 
+// Snímek z telefonu: odpadlé hodiny měly v každé buňce vlastní přechod (pruhy) a plocha přetékala přes
+// zaoblené rohy modulu. Na telefonu je odpadlá hodina jedna zaoblená dlaždice odsazená od okraje modulu.
+test.describe('Změny: odpadlá hodina na telefonu', () => {
+  test('je jedna dlaždice s jedním přechodem, uvnitř modulu, a sloupce drží svislici s ostatními řádky', async ({ page, app, isMobile }) => {
+    test.skip(!isMobile, 'úzké rozložení tabulky změn');
+    await app.open('/?view=changes', { theme: 'dark' });
+    const removed = page.locator('#changesList .chg-row--removed').first();
+    await expect(removed).toBeVisible();
+    const m = await removed.evaluate((row) => {
+      const mod = row.closest('.chg-class');
+      const other = [...mod.querySelectorAll('tbody tr')].find(tr => !tr.classList.contains('chg-row--removed'));
+      const left = (el) => el.getBoundingClientRect().left;
+      const r = row.getBoundingClientRect(), box = mod.getBoundingClientRect();
+      const cs = getComputedStyle(row);
+      return {
+        rowGradient: cs.backgroundImage.includes('linear-gradient'),
+        cells: [...row.children].map(c => getComputedStyle(c).backgroundImage),
+        radius: parseFloat(cs.borderTopLeftRadius),
+        insetLeft: r.left - box.left, insetRight: box.right - r.right, insetBottom: box.bottom - r.bottom,
+        moduleClips: getComputedStyle(mod).overflowX,
+        hour: left(row.querySelector('.chg-hour')), otherHour: other ? left(other.querySelector('.chg-hour')) : null,
+        after: left(row.querySelector('.chg-after > *')), otherAfter: other ? left(other.querySelector('.chg-after > *')) : null,
+      };
+    });
+    expect(m.rowGradient, 'přechod nese řádek').toBe(true);
+    expect(m.cells, 'buňky vlastní přechod nemají').toEqual(m.cells.map(() => 'none'));
+    expect(m.radius, 'dlaždice je zaoblená').toBeGreaterThanOrEqual(10);
+    expect(m.insetLeft, 'odsazení zleva').toBeGreaterThanOrEqual(4);
+    expect(m.insetRight, 'odsazení zprava').toBeGreaterThanOrEqual(4);
+    expect(m.insetBottom, 'dlaždice nepřetéká přes spodek modulu').toBeGreaterThanOrEqual(4);
+    expect(['clip', 'hidden'], `modul ořezává: ${m.moduleClips}`).toContain(m.moduleClips);
+    expect(m.otherHour, 'v modulu je i běžný řádek k porovnání').not.toBeNull();
+    expect(Math.abs(m.hour - m.otherHour), 'číslo hodiny ve stejné svislici').toBeLessThanOrEqual(0.5);
+    expect(Math.abs(m.after - m.otherAfter), 'text změny ve stejné svislici').toBeLessThanOrEqual(0.5);
+  });
+});
+
 test.describe('Změny dnes', () => {
   test('tabule dneška: třídy, sloučené suplování, stáří dat, jen 2 čtení', async ({ page, app }) => {
     await app.open('/?view=changes');

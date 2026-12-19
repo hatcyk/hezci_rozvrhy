@@ -85,6 +85,46 @@ test.describe('Hledání s klávesnicí na telefonu', () => {
     await expect(page.locator('#searchFab')).toBeVisible();
   });
 
+  // Snímek z telefonu: při posunu seznamu zmizelo pole hledání a seznam byl nahoře i dole useknutý rovnou hranou.
+  test('pole hledání stojí, posouvá se jen zaoblené okno seznamu a končí nad klávesnicí', async ({ page, app }) => {
+    await app.open('/');
+    await app.timetableReady();
+    await page.click('#searchFab');
+    await expect(page.locator('#searchSheet')).toHaveAttribute('open', '');
+    await page.waitForFunction(() => document.querySelector('#searchSheet').getAnimations({ subtree: true }).every(a => a.playState !== 'running'));
+    await keyboard(page);
+    const visBottom = 844 - KB;
+    const measure = () => page.evaluate(() => {
+      const results = document.querySelector('#searchResults');
+      const r = results.getBoundingClientRect();
+      const f = document.querySelector('#searchSheet .search-field').getBoundingClientRect();
+      const cs = getComputedStyle(results);
+      const last = [...results.querySelectorAll('.sr-pick')].pop().getBoundingClientRect();
+      return {
+        fieldTop: f.top, fieldBottom: f.bottom, top: r.top, bottom: r.bottom, scrollTop: results.scrollTop,
+        overflows: results.scrollHeight > results.clientHeight + 1, overflowY: cs.overflowY,
+        radius: parseFloat(cs.borderBottomLeftRadius), lastBottom: last.bottom,
+        bodyScrolls: (() => { const b = document.querySelector('#searchSlotSheet'); return b.scrollHeight > b.clientHeight + 1; })(),
+      };
+    });
+    const before = await measure();
+    expect(before.overflows, 'seznam se do okna nevejde (jinak test nic neměří)').toBe(true);
+    expect(before.overflowY).toBe('auto');
+    expect(before.bodyScrolls, 'tělo panelu se neposouvá, posouvá se okno seznamu').toBe(false);
+    expect(before.radius, 'okno seznamu je dole zaoblené').toBeGreaterThanOrEqual(10);
+    expect(before.top, 'okno začíná pod polem').toBeGreaterThanOrEqual(before.fieldBottom + 8);
+    expect(before.bottom, 'okno končí s odstupem nad klávesnicí').toBeLessThanOrEqual(visBottom - 8);
+    expect(before.lastBottom, 'poslední položka je zatím pod oknem').toBeGreaterThan(before.bottom);
+
+    await page.locator('#searchResults').evaluate(el => { el.scrollTop = el.scrollHeight; });
+    const after = await measure();
+    expect(after.scrollTop).toBeGreaterThan(0);
+    expect(after.fieldTop, 'pole při posunu seznamu stojí').toBe(before.fieldTop);
+    expect(after.bottom).toBe(before.bottom);
+    expect(after.lastBottom, 'poslední položka se dá dorolovat do okna').toBeLessThanOrEqual(after.bottom + 0.5);
+    await expect(page.locator('#searchInput')).toBeFocused();
+  });
+
   test('klávesnice mimo panel: sledování je vypnuté, lišta a lupa zůstávají (pole mimo panely lišta nezakrývá)', async ({ page, app }) => {
     await app.open('/?view=common');
     await expect(page.locator('#commonTitle')).toBeVisible();

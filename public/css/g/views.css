@@ -101,7 +101,8 @@
   /* ---------- Změny ---------- */
   .chg-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .chg-list[aria-busy="true"] { cursor: progress; }
-  .chg-class { position: relative; padding: 4px 0 4px; container-type: inline-size; min-width: 0; }
+  /* ořez: plocha odpadlého řádku tabulky sahá k okraji modulu a bez něj by přetekla přes jeho zaoblené rohy */
+  .chg-class { position: relative; padding: 4px 0 4px; container-type: inline-size; min-width: 0; overflow: hidden; overflow: clip; }
   .chg-class-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 8px; padding: 6px 6px 4px 16px; }
   .chg-class-title { display: flex; align-items: baseline; gap: 10px; font-size: var(--fs-title3); font-weight: 600; letter-spacing: -.01em; }
   .chg-count { font-size: var(--fs-foot); font-weight: 600; color: var(--tx-2); letter-spacing: 0; }
@@ -130,6 +131,18 @@
     .chg-h .chg-dash { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .chg-h .chg-t2 { opacity: .85; }
     .chg-table tbody .chg-h { padding-left: 20px; }
+    /* odpadlá hodina je jedna dlaždice jako blok v rozvrhu: jeden přechod přes celý řádek (buňky jsou tu pod
+       sebou a každá s vlastním přechodem dělala pruhy), odsazená od okraje modulu a zaoblená. Sloupce drží
+       stejnou svislici jako běžné řádky: o odsazení dlaždice (6 px) je užší sloupec hodiny i vnitřní okraje. */
+    .chg-table tbody .chg-row--removed {
+      grid-template-columns: calc(4.375rem - 6px) minmax(0, 1fr);
+      margin: 4px 6px; border-top: 0; border-radius: var(--r-card); background: var(--blk-off-fill);
+    }
+    .chg-table tbody .chg-row--removed > * { background: none; }
+    .chg-table tbody .chg-row--removed + tr { border-top: 0; }
+    .chg-table tbody .chg-row--removed .chg-h { padding-left: 14px; }
+    .chg-table tbody .chg-row--removed .chg-h.g-bar::before { left: 2px; }
+    .chg-table .chg-row--removed .chg-after, .chg-table .chg-row--removed .chg-before { padding-right: 8px; }
   }
   /* velmi úzký modul pro dané písmo (velké písmo na úzkém telefonu): hodina a čas nad změnou,
      text změny na celou šířku; proužek druhu změny vede podél celého řádku */
@@ -139,6 +152,8 @@
     .chg-h .chg-time { display: inline; }
     .chg-h .chg-dash { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
     .chg-table .chg-after, .chg-table .chg-before { padding-left: 20px; }
+    .chg-table tbody .chg-row--removed { grid-template-columns: minmax(0, 1fr); }
+    .chg-table tbody .chg-row--removed .chg-h, .chg-table .chg-row--removed .chg-after, .chg-table .chg-row--removed .chg-before { padding-left: 14px; }
   }
 
   /* ---------- Volné učebny (vzhled jako Změny: moduly .chg-class, dlaždice) ---------- */

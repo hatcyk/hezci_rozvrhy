@@ -398,8 +398,12 @@
   .card-main, .card-half {
     flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0;
     padding: 14px 14px 14px 18px; border-radius: var(--r-card); background: var(--blk); color: var(--tx); text-align: left;
+    /* proužek stavu je rovný obdélník oříznutý tvarem karty. Sám oblouk karty kopírovat nemůže: poloměr se
+       zmenší na šířku prvku (4 px) a z rohu pak proužek vyčnívá, při přiblížení na telefonu je to vidět nejvíc.
+       Obrys při fokusu a kroužek zvýraznění patří kartě samotné, ořez se jich netýká. */
+    overflow: hidden; overflow: clip;
   }
-  .card-main.g-bar::before, .card-half.g-bar::before { border-radius: var(--r-card) 0 0 var(--r-card); }
+  .card-main.g-bar::before, .card-half.g-bar::before { border-radius: 0; }
   .card-main.current-time, .card-half.current-time { --bar: var(--now); }
   .card-g { font-size: var(--fs-foot); font-weight: 700; }
   /* velké písmo karty roste s nastavením prohlížeče, na úzkém telefonu jen do šířky karty */

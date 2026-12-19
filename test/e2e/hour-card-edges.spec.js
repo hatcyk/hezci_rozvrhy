@@ -59,4 +59,34 @@ test.describe('Okraje karet hodin', () => {
             expect(c.shadow.replace(/rgba\(0, 0, 0, 0\)/g, '').includes('rgb'), `ráno žádný odlesk ani okraj u „${c.cls}“: ${c.shadow}`).toBe(false);
         }
     });
+
+    // Snímek z telefonu při přiblížení: proužek stavu vyčníval z levých rohů karty. Je jen 4 px široký, takže
+    // oblouk karty (14 px) kopírovat nemůže; teď je to rovný obdélník oříznutý tvarem karty.
+    test('Karty: proužek stavu je oříznutý tvarem karty a z rohu nevyčnívá', async ({ page, app, isMobile }) => {
+        test.skip(!isMobile, 'rozložení Karty je na telefonu');
+        await app.open('/', { theme: 'dark', layout: 'card-view', reducedMotion: 'reduce' });
+        await app.timetableReady();
+        if (!await page.locator('html[data-screen="day"]').count()) await page.locator('#overview .wr.today').click();
+        const card = page.locator('.card-main[class*="g-bar--"], .card-half[class*="g-bar--"], .card-main.current-time, .card-half.current-time').first();
+        await expect(card).toBeVisible();
+        await card.scrollIntoViewIfNeeded();
+        const m = await card.evaluate((el) => {
+            const b = el.getBoundingClientRect();
+            const cs = getComputedStyle(el);
+            const before = getComputedStyle(el, '::before');
+            // bod 1 px od levého okraje a 4 px od rohu: uvnitř proužku se zaoblením 4 px, ale vně oblouku karty (14 px)
+            const inside = (x, y) => { const hit = document.elementFromPoint(x, y); return !!hit && (hit === el || el.contains(hit)); };
+            return {
+                radius: parseFloat(cs.borderTopLeftRadius), clip: cs.overflowX, stripeWidth: parseFloat(before.width),
+                stripeColor: before.backgroundColor, topCorner: inside(b.left + 1, b.top + 4), bottomCorner: inside(b.left + 1, b.bottom - 4),
+                middle: inside(b.left + 1, b.top + b.height / 2),
+            };
+        });
+        expect(m.radius, 'karta je zaoblená víc, než je proužek široký').toBeGreaterThan(m.stripeWidth);
+        expect(['clip', 'hidden'], `karta ořezává: ${m.clip}`).toContain(m.clip);
+        expect(m.stripeColor, 'proužek má barvu').not.toBe('rgba(0, 0, 0, 0)');
+        expect(m.middle, 'uprostřed výšky proužek je').toBe(true);
+        expect(m.topCorner, 'v horním rohu nic nevyčnívá').toBe(false);
+        expect(m.bottomCorner, 'v dolním rohu nic nevyčnívá').toBe(false);
+    });
 });
