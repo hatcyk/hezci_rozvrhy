@@ -1,14 +1,16 @@
 # Lepší Rozvrh – technická dokumentace
 
-*Verze 2.0.0 (4. 11. 2026). Popisuje stav kódu v tomto repozitáři; rychlý
-přehled je v [README.md](README.md), nasazení v [DEPLOYMENT.md](DEPLOYMENT.md).*
+*Verze 2.0.0 (4. 11. 2026), stav k 19. 12. 2026. Popisuje stav kódu v tomto
+repozitáři; rychlý přehled je v [README.md](README.md), nasazení
+v [DEPLOYMENT.md](DEPLOYMENT.md), úložiště a čtecí API v
+[server-rs/STORAGE.md](server-rs/STORAGE.md).*
 
 ## 1. Účel
 
 Bakaláři zobrazují rozvrhy SPŠD Motol jako webové stránky, které se na mobilu
 špatně čtou a o změnách (suplování, zrušené hodiny, změny učeben) nikoho
 neupozorní. Lepší Rozvrh tyto stránky pravidelně stahuje, ukládá je jako
-strukturovaná data do Firestore a nad nimi nabízí responzivní PWA s pohledy na
+strukturovaná data do databáze (SQLite na serveru) a nad nimi nabízí responzivní PWA s pohledy na
 změny, volné učebny a společné volno, push upozornění a export do kalendáře.
 Bakaláři nemají veřejné strojové rozhraní pro rozvrhy, proto se čte HTML
 veřejných stránek rozvrhu (`/Timetable/Public/…`) po přihlášení školním účtem.
@@ -17,30 +19,37 @@ veřejných stránek rozvrhu (`/Timetable/Public/…`) po přihlášení školn�
 
 | Část | Technologie |
 |---|---|
-| Běhové prostředí | Node.js 22 (`engines: 22.x`), CommonJS |
-| Server | Express 5, `cors`, `dotenv` |
-| Stahování a parsování | `axios`, `cheerio` |
+| Produkční server | Rust (`server-rs/`): axum 0.8, tokio, `reqwest` s rustls, `rusqlite` se zabudovanou SQLite, `scraper`; od 19. 12. 2026 |
+| Úložiště | jeden soubor SQLite (režim WAL) na serveru, `server-rs/STORAGE.md` |
+| Backend v Node.js | Node.js 22 (`engines: 22.x`), CommonJS, Express 5, `cors`, `dotenv`; nad ním běží testy a je to cesta zpět |
+| Stahování a parsování (Node) | `axios`, `cheerio` |
 | Čas | `date-fns`, `date-fns-tz` (pásmo Europe/Prague včetně letního času) |
-| Data a upozornění | Firebase: Firestore, Authentication (custom token), Cloud Messaging; server `firebase-admin`, prohlížeč Firebase JS SDK 9.22 (compat) z gstatic.com |
+| Přihlášení a upozornění | Firebase: Authentication (vlastní tokeny) a Cloud Messaging; prohlížeč Firebase JS SDK 9.22 (compat) z gstatic.com jen pro přihlášení a push. Firestore používá už jen Node backend (a pro převod dat) |
 | Frontend | vanilla JavaScript (ES moduly) a CSS bez frameworku; `esbuild` je skládá do `public/js/app.js` a `public/css/app.css` |
 | Vzhled | návrh G „Obloha“: CSS vrstvy (`@layer`), `light-dark()`, `backdrop-filter`, systémové písmo bez webových fontů, ikony Lucide (`lucide-static`, jen při buildu) ve spritu `public/icons.svg` |
-| Hosting | Vercel (statické soubory z CDN + Express jako serverless funkce); alternativně vlastní server (Docker / systemd, viz DEPLOYMENT.md) |
-| Plánování | GitHub Actions (`.github/workflows/`), cron-job.org, případně systémový cron |
-| Testy | `node:test` (jednotkové a integrační), Playwright + axe-core (e2e) |
+| Hosting | sdílený hosting s panelem Hestia (pm2, nginx, Cloudflare) na `https://rozvrhy.baratslab.eu`; dřív Vercel (statické soubory z CDN + Express jako serverless funkce), dnes jen průchod na novou adresu; další možnost je vlastní server (Docker / systemd), vše v DEPLOYMENT.md |
+| Plánování | plánovač vestavěný v Rust serveru a dva cron úkoly v panelu Hestie (úklid, záloha); dřív GitHub Actions a cron-job.org |
+| Testy | `node:test` (jednotkové a integrační), `cargo test` (Rust), rozdílový test Node × Rust (`tools/compare`), Playwright + axe-core (e2e) |
 
 ## 3. Architektura
 
 ```
-Bakaláři ──(prefetch: HTML)──► Firestore ◄──(čtení, Firebase JS SDK)── prohlížeč (PWA)
-                                   ▲  │                                  │
-              Express API (Vercel) │  └─ changes → process-notifications ─┼─► FCM ─► zařízení
-              /api/auth, fcm, favorites, status, ical, admin, cron  ◄────┘
+Bakaláři ──(sběr: HTML)──► Rust server ──► SQLite (jeden soubor na serveru)
+                              ▲  │ ▲
+ prohlížeč (PWA) ◄─ /api/data/* ┘  │ └── plánovač: sběr, změny → upozornění, upomínky
+        │   /api/auth, fcm, favorites, status, ical, admin
+        └──────────────────────────┴─► FCM ─► zařízení   (Firebase: jen přihlášení a FCM)
 ```
+
+Do 19. 12. 2026 běžel místo Rust serveru Express (Node.js) na Vercelu nad Cloud
+Firestore a sběr spouštěly GitHub Actions. Tento kód v repozitáři zůstává (testy,
+cesta zpět), jeho popis v 3.1 až 3.3 platí pro oba servery; změny jsou v 3.4 a 3.5.
 
 ### 3.1 Sběr dat (prefetch)
 
 `backend/prefetch.js`, `prefetchAllData()`; spouští `scripts/run-prefetch.js`
-(GitHub Actions `prefetch.yml`, systémový cron). `GET /api/cron/prefetch` je jen
+(dnes plánovač serveru, dřív GitHub Actions `prefetch.yml`, systémový cron). Rust server
+má totéž jako binárku `run_prefetch`. `GET /api/cron/prefetch` je jen
 pro trvale běžící server (Docker, vlastní hostitel): běh trvá minuty a na
 Vercelu by ho po odeslání odpovědi platforma zmrazila, proto tam bez
 `waitUntil` (`@vercel/functions`) odpoví 501. Během rozpracovaného běhu vrací 409.
@@ -148,27 +157,60 @@ Vercelu by ho po odeslání odpovědi platforma zmrazila, proto tam bez
   6–18 h pražského času), jinak 12 h. S `?strict=1` vrací při nezdravém stavu 503.
   Odpověď smí CDN držet 30 s (`public, max-age=0, s-maxage=30`), prohlížeč se
   ptá vždy znovu; chyba čtení Firestore má `no-store`.
-- **Úklid** (`scripts/cleanup.js`, `GET /api/cron/cleanup`): záznamy odeslaných
+- **Úklid** (`scripts/cleanup.js`, v Rustu binárka `cleanup`, `GET /api/cron/cleanup`): záznamy odeslaných
   upomínek starší 7 dní, zpracované `changes` starší 2 dnů, `runs` starší 30 dní,
   `audit` starší 90 dní.
 
 ### 3.4 Plánování
 
-| Úloha | Kde běží | Spouštěč |
-|---|---|---|
-| Prefetch | GitHub Actions `prefetch.yml` (`node scripts/run-prefetch.js`) | cron-job.org → `workflow_dispatch`; záložně `schedule` á 15 min; ručně z `/admin` |
-| Notifikace o změnách | Vercel `/api/cron/process-notifications` | po každém prefetchi (krok v `prefetch.yml`), `process-notifications.yml` á 5 min, doporučeně i cron-job.org |
-| Upomínky | Vercel `/api/cron/lesson-reminders` | cron-job.org každou minutu Po–Pá 7–17 h |
-| Úklid | Vercel `/api/cron/cleanup` | `cleanup.yml` denně v 1:00 UTC |
-| Kontrola stáří dat | `check-status.yml` → `/api/status?strict=1` | á 10 min |
-| Udržení plánovaných workflow | `keepalive.yml` | týdně (GitHub vypíná plánované workflow po 60 dnech bez commitu) |
+Od 19. 12. 2026 sběr i upozornění spouští **plánovač vestavěný v Rust serveru**:
 
-Spouštěče na cron-job.org odpovídají doporučenému nastavení v DEPLOYMENT.md
-(kap. 1.5). Na vlastním serveru se tytéž skripty pouštějí systémovým cronem
-(`deploy/crontab.example`), sběr a odesílání změn pod zámkem `flock -n`, aby se
-běhy nepřekryly.
+| Úloha | Kdy |
+|---|---|
+| Sběr z Bakalářů | Po–Pá 6:00–17:59 každých 15 minut, jinak jednou za hodinu v :07; po sběru se zpracují změny a odešlou upozornění |
+| Upomínky před hodinou | každou minutu Po–Pá 7–17 h |
+| Úklid (`cleanup`) | cron v panelu Hestie denně 2:17 |
+| Záloha databáze (`deploy/hestia/rust-backup.sh`) | cron v panelu Hestie denně 3:20 |
+| Kontrola stáří dat | `check-status.yml` → `/api/status?strict=1`, á 10 min |
+| Udržení plánovaných workflow | `keepalive.yml`, týdně |
 
-## 4. Data ve Firestore
+Workflow `prefetch.yml`, `process-notifications.yml` a `cleanup.yml` jsou od
+19. 12. 2026 vypnuté, `test.yml`, `e2e.yml`, `rules.yml` a `rust.yml` (testy a
+sestavení Rust serveru) běží dál. `/api/cron/*` na Hestii vrací 503, protože
+tam `CRON_SECRET` není. Dřívější rozpis pro Vercel (GitHub Actions, cron-job.org,
+`flock` v systémovém cronu, `deploy/crontab.example`) je v kapitolách 1 a 2
+DEPLOYMENT.md; stejné skripty pouští i Node server s `RUN_SCHEDULER=1` (4.8a tamtéž).
+
+### 3.5 Rust server, SQLite a záloha
+
+- **Rust server** (`server-rs/`) je přepis Node backendu se stejným chováním
+  navenek. Vzniklo tak, že se port po modulech ověřoval proti Node serveru;
+  rozdílový test `tools/compare/run.js` posílá stejné požadavky na oba servery
+  a porovnává odpovědi (k 18. 12. 2 458 požadavků bez neznámého rozdílu).
+  Záměrné rozdíly jsou v `server-rs/PORTING.md`.
+- **Úložiště:** všechny dokumenty z kapitoly 4 jsou řádky jedné tabulky v souboru
+  SQLite (režim WAL). Smlouva, převod z Firestore a export jsou v
+  `server-rs/STORAGE.md`. Soubor obsahuje tokeny zařízení, patří mimo git i web.
+- **Čtecí API** `/api/data/*` (kap. 5): frontend přes ně čte definice,
+  rozvrhy, agregáty a čas poslední aktualizace, místo aby četl Firestore. Stejné
+  API má i Node server, takže jeden frontend funguje s oběma.
+- **Zálohy:** `deploy/hestia/rust-backup.sh` denně udělá kopii za běhu,
+  zkontroluje ji `PRAGMA integrity_check`, zabalí a nechá 14 posledních.
+- **Přepnutí a cesta zpět:** `rust-switch.sh --confirm` (19. 12. 2026, web mimo
+  provoz 19 s, všech 3 433 dokumentů shodných s Firestore), zpět `rust-back.sh
+  --confirm`. Postup a měření jsou v DEPLOYMENT.md, 4.13.
+- **Stará adresa:** `https://spsd-rozvrhy.vercel.app` je od 18. 12. jen průchod
+  na novou adresu (Vercel, větev `vercel-proxy`) a ukazuje oznámení o stěhování (6).
+- **Paměť:** po startu 19–22 MB, po prvním sběru 78–80 MB; růst na 183 MB způsobil
+  alokátor glibc, ne únik, a řeší ho `MALLOC_ARENA_MAX=1`
+  `[ověř: paměť po opravě, měření 19. 12. odpoledne]`.
+
+## 4. Data
+
+Dokumenty níže jsou od 19. 12. 2026 řádky v SQLite na serveru (`path` je cesta
+dokumentu, `data` JSON); Node backend je dál drží ve Firestore. Názvy a tvar
+jsou v obou stejné. Zbytek kapitoly mluví o „Firestore“ tam, kde popisuje
+pravidla pro původní provoz.
 
 | Kolekce / dokument | Obsah | Zapisuje | Prohlížeč (pravidla) |
 |---|---|---|---|
@@ -195,6 +237,7 @@ nikde, server zapisuje přes Admin SDK), složený index `runs (job ↑, started
 | `POST /api/auth` `{ userId? }` | ID token jen k prokázání ID | přidělí nové prázdné `anon-<uuid>` a custom token. Uložené `anon-<uuid>` znovu vydá a starý `anonymous-<ms>` jednorázově převede (`migratedFrom`), **jen když požadavek nese ID token téže identity**: samotné ID není heslo. Převádí se nastavení, ne tokeny zařízení (prohlížeč si token při startu zaregistruje znovu). Opakovaný požadavek téže relace Firebase (ztracená odpověď) dostane totéž nové ID. Identitu vydá vždy, bez limitu: čtení rozvrhů ji potřebuje a celá škola je za jednou IP. |
 | `GET /api/status[?strict=1]` | – | stáří dat (3.3) |
 | `GET /api/groups/:classId` | – | skupiny třídy |
+| `GET /api/data/definitions`, `/api/data/timetables/:type/:id/:schedule`, `/api/data/aggregates/:id`, `/api/data/last-update` | ID token | čtecí API: definice, rozvrh (`Class`/`Teacher`/`Room`, `Actual`/`Next`/`Permanent`), agregáty `changes_*` a `freeRooms_*`, čas poslední aktualizace. Nahrazuje čtení Firestore z prohlížeče; odpovědi a chyby popisuje `server-rs/STORAGE.md` |
 | `GET\|POST /api/favorites/:userId` | ID token, vlastní `userId` | oblíbené rozvrhy (max. 50). Zápis, který zakládá dokument `users`, počítá limit nových uživatelů (viz níže). |
 | `POST /api/fcm/subscribe`, `unsubscribe`, `update-preferences`, `update-global-preferences`, `GET /api/fcm/preferences/:userId` | ID token, vlastní `userId` | odběr upozornění a nastavení (max. 200 sledovaných rozvrhů). Zápisy nejvýš 60 za 10 min na uživatele, pak 429 s `Retry-After`. `subscribe` ověří token u FCM nanečisto (`send(…, dryRun)`): token, který FCM odmítne, je 400; při výpadku FCM se token přijme a zaloguje. Týž token v jedné dávce s vlastním zápisem odebere ze starých dokumentů 1.x (`anonymous-…`, osiřelé po nepovedeném převodu); dokumenty jiných `anon-…` nemění nikdy (stačila by k tomu znalost cizího tokenu). Zařízení pod dvěma ID proto řeší odesílání: stejnou zprávu (u změny dokument změn a text, u upomínky rozvrh, hodina a text) dostane jeden token nejvýš jednou; různé zprávy odejdou všechny, takže na pořadí dokumentů nezáleží. Zápis, který zakládá dokument `users`, počítá limit nových uživatelů. |
 | `POST /api/fcm/process-changes`, `GET /api/cron/{prefetch,process-notifications,lesson-reminders,cleanup}` | `Authorization: Bearer <CRON_SECRET>` | plánované úlohy; bez tajemství v produkci 503 |
@@ -216,14 +259,28 @@ Těla se validují v `routes/validation.js`.
   definice, `/api/status` a oblíbené; nakonec pohled z adresy (`/?view=…`),
   deeplink z notifikace (`/?type=&id=&schedule=&day=&hl=change`) nebo uložený
   rozvrh. V pátek od 14:00 a o víkendu se sám přepne na příští týden.
-- **Data:** čtení přes Firebase JS SDK (`api.js`), kopie v `localStorage`
+- **Data:** čtení přes čtecí API `/api/data/*` (`api.js`; Firestore SDK se
+  nenačítá, Firebase JS SDK slouží jen k přihlášení a push), kopie v `localStorage`
   (`cache.js`: definice 7 dní, rozvrhy a agregáty 10 min) a v paměti relace.
   Bez sítě se použije uložená kopie a banner „Režim offline — data aktualizována
   před …“ (`offline.js`); když je server nezdravý, banner říká, z kdy data jsou.
+- **Rychlost:** rozvrh se ukáže hned z uložené kopie a obnoví se na pozadí
+  (jednou za relaci), oblíbené se přepínají optimisticky a ukládají na pozadí,
+  Volné učebny se ukážou hned při startu; souběžné dotazy na týž rozvrh sdílejí
+  jedno čtení.
+- **Můj rozvrh** (Nastavení): moje třída a skupiny; hodiny rozdělené do
+  skupin se ukážou jako jeden blok.
+- **Oznámení o nové adrese** (`public/moved.json`, DEPLOYMENT.md 3.4): na staré
+  adrese proužek a panel, že aplikace běží jinde; odkaz přenese nastavení,
+  oblíbené a sledované rozvrhy (bez identity), nic se neuloží bez klepnutí na
+  „Převzít nastavení“. Na nové adrese průvodce: převzít nastavení →
+  nainstalovat → zapnout upozornění → smazat starou ikonu. Na skutečných
+  telefonech zatím neověřeno.
 - **Volání API** s uživatelem jdou přes `apiFetch` s `Authorization: Bearer <ID token>`,
   při 401 se jednou přihlásí znovu.
 - **Rám** (`shell.js`): na mobilu (šířka ≤ 1079 px) obrazovky Přehled a Den,
-  plovoucí spodní lišta s pohledy a počtem změn, kulaté tlačítko hledání a
+  plovoucí spodní lišta s posuvnou „kapkou“ (pohledy se přepínají i tahem prstem)
+  a počtem změn, kulaté tlačítko hledání a
   nabídka „⋯“; na počítači postranní panel (hledání, pohledy, oblíbené, karta
   „teď“) a lišta pohledu (Den / Týden, Stálý / Aktuální / Příští, Dnes, ‹ ›,
   „Jen změny“). Den na mobilu je záznam v historii, systémové Zpět vrátí
@@ -321,7 +378,12 @@ Těla se validují v `routes/validation.js`.
   poslouchá ve výchozím stavu jen na `127.0.0.1`, do sítě až s `HOST=0.0.0.0`
   (nastavuje ho obraz Dockeru uvnitř kontejneru; `deploy/lepsi-rozvrh.service`
   zůstává na `127.0.0.1` za nginx).
-- **Firestore:** prohlížeč jen čte veřejná data a vlastní `users/{uid}`.
+- **Firestore:** prohlížeč jen čte veřejná data a vlastní `users/{uid}`. Po
+  přepnutí na Rust server Firestore prohlížeč nepoužívá (CSP ho už nepovoluje);
+  pravidla `firestore.rules.closed` zakážou všechno čtení i zápis z prohlížeče
+  a nasadí se za pár dní po přepnutí (DEPLOYMENT.md, 4.13, krok 8).
+- **Databáze na serveru:** soubor SQLite (adresář `0700`, soubor `0600`) i jeho
+  zálohy obsahují tokeny zařízení; leží jen tam, kam patří klíč servisního účtu.
 - **Tajemství** (`.env`, servisní účet) jsou v `.gitignore`; vzor proměnných je
   `.env.example`.
 
@@ -332,6 +394,14 @@ Těla se validují v `routes/validation.js`.
 | `npm test` (`node:test`, `test/*.test.js`, 24 souborů) | parser (vč. přelomu roku), prefetch s atrapou Firestore a Bakalářů, detektor změn a přechod týdne, agregáty, auth/S1, API a validace, stav/S4, upomínky, notifikace a limit FCM, admin API a stránka, iCal s vlastním validátorem, bezpečnostní hlavičky, klientské moduly (auth, XSS, SW, PWA, pohledy, tisk, rozvrh návrhu G), kontrast všech dvojic barevných tokenů v obou režimech (`g-contrast.test.js`) | 336/336, 0 todo |
 | `npm run test:coverage` | pokrytí `backend/**` a `routes/**` | celkem 85,3 % řádků / 84,1 % větví (15. 11.); po složkách ze 4. 11.: `backend/` 90,7 % / 85,4 %, `routes/` 66,3 % / 76,7 % (nejméně `debug.js`, `groups.js`, `fcm.js`) |
 | `npm run test:e2e` (Playwright 1.64, axe-core 4.14, `test/e2e/*.spec.js`) | 93 scénářů × projekty mobil (390×844) a desktop (1440×900): start a vykreslení, Přehled a Den, přepínání týdne a druhu, hledání (diakritika, klávesnice, skupiny), oblíbené, pohledy a historie, rozvržení a převod starých, klávesnice na blocích hodin, dialogy (fokus, Esc), Změny, Volné učebny, Společné volno, kiosk, sdílení, offline, přepnutí na příští týden přes `page.clock`, XSS, vynucená CSP, axe WCAG 2.2 AA ve 27 stavech (13 obrazovek × 2 režimy + kiosk) | 164 prošlo, 22 přeskočeno (scénáře jen pro jeden projekt), axe 0 porušení, CSP 0 porušení |
+
+Stav k 19. 12. 2026: `npm test` 997 testů, 996 prošlo (jediné selhání, test
+licence ve spritu ikon, je známé: v pracovní kopii chybí balík `lucide-static`);
+Playwright 902 testů, 743 prošlo, 159 přeskočeno, 0 selhalo; `cargo test` 3 147
+testů bez selhání.
+Skripty pro hosting (`deploy/hestia/*.sh`) mají vlastní testy s náhradami za pm2,
+Firebase a Bakaláře (`test/hestia-rust.test.js`, 20 testů, běží i v CI na Ubuntu).
+Rust server navíc hlídá rozdílový test `tools/compare/run.js` (3.5).
 
 E2E testy běží proti statickému serveru nad `public/`; Firebase SDK nahrazuje
 atrapa (`test/e2e/support/fake-firebase.js`), `/api/*` odpovídá atrapa v testu a
@@ -362,7 +432,13 @@ Akce ve workflows jsou připnuté na SHA, nové verze navrhuje Dependabot
 - Sudé a liché týdny stálého rozvrhu parser nerozlišuje; svátky se do týdenní
   řady v iCal nepromítají.
 - Upomínka se doručí nejvýš jednou (zábor `failed` se neopakuje).
-- Limit pokusů do administrace je pro každou serverless instanci zvlášť;
+- Zdrojem pravdy o datech je SQLite na jednom disku jednoho serveru; ochranou
+  je denní záloha na tomtéž disku, kterou je potřeba čas od času stáhnout jinam.
+  Doručení upozornění z Rust serveru na zařízení zatím nikdo nepotvrdil
+  (zpracování běží bez chyby), oznámení o nové adrese ani opravy vzhledu
+  z 19. 12. nejsou ověřené na skutečných telefonech.
+- Limit pokusů do administrace je pro každou serverless instanci zvlášť
+  (na Rust serveru pro jeden proces);
   skutečnou ochranou je dlouhé náhodné tajemství. Stejně tak limity nových
   uživatelů a zápisů upozornění: brzdí jeden skript, ne útok z mnoha adres (na
   to Vercel Firewall nebo Firebase App Check). Kdo limit nových uživatelů ve

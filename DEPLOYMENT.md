@@ -2,9 +2,13 @@
 
 Produkce běžela na **Vercelu** (statické soubory z CDN + Express API jako
 serverless funkce), sběr dat na **GitHub Actions** a data ve **Firebase**
-(projekt `barat-bakalari`). **Od 25. 11. 2026 běží aplikace i na hostingu
-s HestiaCP na `https://rozvrhy.baratslab.eu` bez Vercelu (kapitola 4)**;
-Vercel na staré adrese běží souběžně, dokud se nevypne (4.12).
+(projekt `barat-bakalari`). **Od 25. 11. 2026 běží aplikace na hostingu
+s HestiaCP na `https://rozvrhy.baratslab.eu` bez Vercelu (kapitola 4) a od
+19. 12. 2026 ji obsluhuje server napsaný v Rustu nad SQLite (4.13)**; Firebase
+slouží jen k přihlášení a doručování upozornění. Vercel na staré adrese je od
+18. 12. jen průchod na novou adresu (4.13, krok 4), dokud se nevypne (4.12).
+Kapitoly 1 až 3 popisují původní provoz na Vercelu a Node serveru, který
+v repozitáři zůstává pro testy a jako cesta zpět.
 Kapitola 1 popisuje přechod na verzi 2.0.0: sekce 1.1–1.7 jednotlivé části,
 **postup vydání krok za krokem je v 1.8**, návrat v 1.9. Kapitola 2 popisuje
 provoz na vlastním serveru s rootem, kapitola 3 alternativu Vercel + vlastní
@@ -1064,8 +1068,8 @@ průvodce a převzetí nastavení, „Teď ne“, podvržený odkaz).
 Aplikace běží od 25. 11. 2026 (8:39) na hostingu s HestiaCP (Alatyr) na
 `https://rozvrhy.baratslab.eu`, bez Vercelu. Student má na serveru jen
 uživatelský účet se SSH (bez rootu), DNS spravuje Cloudflare se zapnutou
-proxy (oranžový mráček). Firebase (Firestore, FCM) zůstává, Vercel na staré
-adrese zatím běží dál (4.12). Kapitola popisuje skutečný stav a každý krok
+proxy (oranžový mráček). Firebase zůstává (od 19. 12. 2026 jen přihlášení a
+FCM, data jsou v SQLite, 4.13), Vercel na staré adrese je jen průchod (4.12). Kapitola popisuje skutečný stav a každý krok
 tak, aby šel zopakovat. Kroky jsou označené **SSH**, nebo **FM**, pokud jdou
 i ve Správci souborů (File Manager) Hestie. Git jde jen přes SSH.
 
@@ -1648,8 +1652,9 @@ Navržený postup:
    říká sama, jakmile tam běží průchod: proužek, panel a jednou týdně
    upozornění, s odkazem, který přenese nastavení (3.4).
 2. **Přechodné období (aspoň do konce pololetí, 31. 1. 2027):** obě adresy
-   běží nad stejným Firestore. Úlohy běží jen na Hestii (4.9), API Vercelu
-   dál obsluhuje starou adresu. Klíč Firebase má obě domény (4.7). Sleduj
+   obsluhuje Hestia (stará přes průchod, 4.13 krok 4) a sdílejí jedno
+   uložiště identity ve Firebase. Úlohy běží jen na Hestii (4.8a, 4.9).
+   Klíč Firebase má obě domény (4.7). Sleduj
    v `/admin` přírůstek nových uživatelů. Upozornění pro starou adresu
    chodí a otevírají starou adresu, která ještě funguje.
 3. **Vypnutí (po přechodném období; adresu v textu maturitní práce a v
@@ -1687,7 +1692,7 @@ Firebase zůstává jen pro přihlášení (vlastní tokeny) a doručování upo
 
 **Stav 19. 12. 2026: přepnuto.** Hestia běží od 19. 12. 0:47 na Rust serveru
 se SQLite (sestavení z `9a6cc6a`, od té doby se měnil jen frontend). Kroky
-1–6 jsou hotové, zbývá cron v panelu (7) a pravidla Firestore (8).
+1–7 jsou hotové (cron v panelu 19. 12.), zbývají pravidla Firestore (8).
 
 Přepnutí (`rust-switch.sh --confirm`, kód 0, web mimo provoz 19 s, 0:46:55–0:47:14):
 
@@ -1704,7 +1709,7 @@ Přepnutí (`rust-switch.sh --confirm`, kód 0, web mimo provoz 19 s, 0:46:55–
 | první nasazení po přepnutí (1:18, oprava vzhledu) | soubory se podávaly hned po `git merge`, ale změna `restart.txt` server nerestartovala |
 | po opravě hlídání (1:26, viz níže) | změna `restart.txt` → nový server odpovídá za 6 s, plánovač znovu zapnutý |
 | běh plánovače ve 2:07 (už po restartech) | sběr `ok` za 14 s, zpracování upozornění s kódem 0, v logu žádná chyba serveru |
-| paměť procesu Rust serveru (RSS) | 19–22 MB po startu, 78–80 MB po sběru (dva procesy, každý po jednom sběru; delší běh neměřen) |
+| paměť procesu Rust serveru (RSS) | 19–22 MB po startu, 78–80 MB po prvním sběru. Bez zásahu rostla na 171 MB po 10 sběrech a 183 MB po 11. Není to únik: 120 celých cyklů zopakovaných lokálně drží živou haldu rovnou. Paměť ležela ve čtyřech oblastech po 26–40 MB, protože alokátor glibc dává každému vláknu vlastní arénu a uvolněnou paměť systému nevrací. Od 19. 12. 12:08 startovací skript nastavuje `MALLOC_ARENA_MAX=1` (`e5533a8`). Výsledek po dalších sběrech se doplní po měření `[ověř: paměť po opravě, měření 19. 12. odpoledne]` |
 
 **Co přepnutí rozbilo a jak je to opravené.** `rust-switch.sh` tehdy server
 zastavil přes `pm2 stop` a spustil přes `pm2 restart`. `pm2 stop` ale vypne
@@ -1750,9 +1755,11 @@ vypnout hned, ne až v kroku 5. Skripty jsou navíc vyzkoušené na kopii
 rozložení hostingu s náhradami za pm2, Firebase a Bakaláře
 (`test/hestia-rust.test.js`, i na Ubuntu 24.04 v CI).
 
-Proč: Node server zabírá na Hestii 181 MB ve dvou procesech (`npm start`
-68 MB, `node index.js` 113 MB; změřeno 18. 12.). Rust server se školními daty
-měl lokálně 16 MB a startuje za 30 ms místo 400 ms (`tools/bench/results/`).
+Proč: Node server zabíral na Hestii 181 MB ve dvou procesech (`npm start`
+68 MB, `node index.js` 113 MB; změřeno 18. 12.). Rust server v produkci má
+po startu 19–22 MB a po prvním sběru 78–80 MB (viz tabulka výše). Údaj
+„16 MB, start za 30 ms místo 400 ms“ je lokální měření bez sběru
+(`tools/bench/results/http.md`), ne produkce.
 Čtení i zápisy jdou na místní disk, takže odpadá denní limit čtení Firestore.
 
 **Co kde je** (`APP` = `~/web/rozvrhy.baratslab.eu/private/nodeapp`):
@@ -1879,7 +1886,8 @@ patří k sobě, dělej je hned po sobě mimo výuku.
    `--accept-differences` pokračuje přes rozdíly z kroku 4 (jen pokud je
    znáš ze zkoušky), `--allow-prefetch-failure` přes neúspěšný sběr (výpadek
    Bakalářů).
-7. **Cron v panelu Hestie** (CRON → Add job, 4.8). Úklid dosud běžel jen na
+7. **Cron v panelu Hestie** (CRON → Add job, 4.8): **hotovo 19. 12. 2026**,
+   první běh obou úloh je v noci na 20. 12. Úklid dosud běžel jen na
    GitHubu proti Firestore, teď musí běžet tady proti SQLite. Zálohy jsou
    nové: databáze je jeden soubor na jednom disku.
    ```
@@ -1929,7 +1937,7 @@ z kroku 5 (`gh workflow enable …`) a vrať pravidla Firestore
 obslouží obě adresy.
 
 **Volitelně: start bez npm.** Po přepnutí proces dál startuje přes
-`npm start`, takže vedle 16 MB serveru zůstává 68 MB proces npm. Zbavit se
+`npm start`, takže vedle Rust serveru zůstává asi 68 MB proces npm. Zbavit se
 ho jde úpravou `ecosystem.config.js` hostingu (`script:` na
 `…/nodeapp/deploy/hestia/start-rust.sh`, potom `pm2 delete
 rozvrhy.baratslab.eu`, `pm2 start ecosystem.config.js` a `pm2 save`).

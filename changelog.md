@@ -1,5 +1,47 @@
 # Changelog
 
+## [Nevydáno] - Rust server, SQLite a nová adresa (9.–19. 12. 2026)
+### Backend přepsaný do Rustu, data v SQLite, stará adresa jako průchod
+
+Staví na návrhu G níže. Navenek se API nemění, přibývá čtecí API `/api/data/*`.
+Podrobnosti o přepnutí a čísla jsou v DEPLOYMENT.md, 4.13, o úložišti v
+`server-rs/STORAGE.md`.
+
+### Přidáno
+- **Server v Rustu** (`server-rs/`: axum 0.8, tokio, `reqwest` s rustls, `rusqlite` se zabudovanou SQLite, `scraper`): přepis celého Node backendu (parser, sběr, detektor změn, agregáty, FCM, upomínky, iCal, admin, cron, limity, bezpečnostní hlavičky) a jeho úloh (`run_prefetch`, `process_notifications`, `send_lesson_reminders`, `cleanup`, `backup_users`). Konvence přepisu a záměrné rozdíly jsou v `server-rs/PORTING.md`.
+- **Vestavěný plánovač**: sběr Po–Pá 6:00–17:59 každých 15 minut, jinak jednou za hodinu v :07, po něm zpracování změn; připomínky před hodinou každou minutu Po–Pá 7–17 h. Zastavuje se na signál a ukončení má časový limit.
+- **SQLite jako úložiště** (`SqliteStore`, režim WAL, jeden soubor): výchozí úložiště Rust serveru, převod z Firestore (`import_firestore`, export přes Admin SDK do souboru, kontrola a porovnání dvou úložišť), poškozené řádky jsou chyby a oprava přepisem, hloubka dokumentu omezená tak, aby šel přečíst zpět.
+- **Čtecí API** `GET /api/data/definitions`, `/timetables/:type/:id/:schedule`, `/aggregates/:id` a `/last-update` na obou serverech; frontend z něj čte definice, rozvrhy, agregáty i čas aktualizace a **Firestore SDK už nenačítá**.
+- **Rozdílový test** `tools/compare/run.js`: stejné požadavky na Node a Rust server (2 458 požadavků bez neznámého rozdílu k 18. 12.), včetně čtecího API, parserů HTTP a dávek požadavků.
+- **Měření Node × Rust** (`tools/bench/`: výpočet, HTTP, úložiště) s výsledky v `tools/bench/results/`.
+- **Skripty pro Hestii** (`deploy/hestia/`): `rust-install.sh`, `rust-rehearsal.sh` (zkouška nanečisto na kopii), `rust-switch.sh --confirm` (přepnutí, při selhání se samo vrátí), `rust-back.sh --confirm` (cesta zpět), `rust-backup.sh` (denní záloha SQLite s kontrolou `PRAGMA integrity_check`, 14 posledních), `start-rust.sh`; sestavení pro Linux v CI (`rust.yml`); 20 testů skriptů s náhradami za pm2, Firebase a Bakaláře.
+- **Oznámení o nové adrese** (DEPLOYMENT.md, 3.4): stará adresa ukáže proužek a panel, že aplikace běží jinde; odkaz přenese nastavení, oblíbené a sledované rozvrhy (bez identity), na nové adrese průvodce převzít nastavení → nainstalovat → zapnout upozornění → smazat starou ikonu. Z odkazu se nic neuloží bez klepnutí na „Převzít nastavení“.
+- **Nastavení → Můj rozvrh** (moje třída a skupiny), hodiny rozdělené do skupin jako jeden blok, **spodní lišta s posuvnou „kapkou“** a přepínáním pohledů tahem prstem.
+- Připomínky před hodinou posílá plánovač serveru každou minutu v době výuky (dřív vnější cron).
+
+### Změněno
+- **Produkce** od 19. 12. 2026 0:47 běží na hostingu Hestia na `https://rozvrhy.baratslab.eu` jako Rust server nad SQLite; Firebase slouží jen k přihlášení a FCM. Přepnutí: web mimo provoz 19 s, 3 433 dokumentů převedeno a všech 3 433 shodných s Firestore, první sběr Rustem `ok` za 13,1 s. První den proběhlo 12 sběrů a 12 zpracování upozornění bez chyby.
+- **Stará adresa** `spsd-rozvrhy.vercel.app` je od 18. 12. jen průchod na novou (Vercel, větev `vercel-proxy`).
+- Workflow `prefetch.yml`, `process-notifications.yml` a `cleanup.yml` jsou od 19. 12. vypnuté; `test.yml`, `e2e.yml`, `rules.yml` a `rust.yml` běží dál. Node backend zůstává pro testy a jako cesta zpět.
+- Cron v panelu Hestie od 19. 12.: úklid denně 2:17, záloha databáze denně 3:20.
+- **Rychlost (kolo 6):** rozvrh se ukáže hned z uložené kopie a obnoví se na pozadí, oblíbené se přepínají optimisticky, Volné učebny se ukážou hned při startu, souběžné dotazy na rozvrh sdílejí jedno čtení, další týdny se načítají předem. Měření (CPU 4×, síť +300 ms): hvězdička 625 → 17 ms, přepnutí Stálý/Příští 331 → 35 ms.
+- **Plynulost na telefonu (kola 7 a 8):** lehčí sklo a panely bez rozostření, živé pozadí stojí pod panelem a při klávesnici, pásy pozadí jsou předem vykreslené obrázky WebP a pod 1080 px se pozadí nerozostřuje.
+- **Ovládání (kolo 10):** `:hover` jen na zařízeních s myší, panel s klávesnicí sahá na spodek obrazovky, posuvný podklad vybraného segmentu a dne.
+- Volné učebny mají vzhled jako Změny, kompaktní dlaždice pro telefon a „Zkusit znovu“ po chybě čtení.
+- Content-Security-Policy už nepovoluje Firestore.
+
+### Opraveno
+- Pozdní oprava pm2: `pm2 stop` vypne hlídání `restart.txt` a restart ho nevrátí, takže nasazení změnilo soubory, ale běžel starý server. Skripty přepnutí i návratu proces znovu vytvářejí z konfigurace hostingu (`211805c`), hlídá to test.
+- Snímky z iPhonu (19. 12.): proužek stavu v rozvržení Karty ořezává tvar karty, odpadlá hodina ve Změnách je na telefonu jedna zaoblená dlaždice, v hledání zůstává pole na místě a posouvá se jen zaoblený seznam nad klávesnicí. Zvětšování stránky prsty zůstává povolené (WCAG 2.1, 1.4.4).
+- Frontend: oblíbené a ruční obnovení (zavěšené odeslání má limit, načtení ze serveru nepřepíše změnu mezitím, po ručním obnovení se čte síť), při chybě přepnutí se starý rozvrh nenechá pod novým jménem, čtení se po neúspěšném přihlášení nepřihlašuje hned znovu.
+- Rust server: paměť procesu rostla na 171–183 MB po 10–11 sběrech (alokátor glibc drží uvolněnou paměť v několika arénách, ne únik); startovací skript od 19. 12. nastavuje `MALLOC_ARENA_MAX=1` (`e5533a8`) `[ověř: paměť po opravě, měření 19. 12. odpoledne]`.
+- Rozdíly proti Node nalezené rozdílovým testem (řazení podle ICU, data jako ve V8, těla požadavků a statické soubory jako v Expressu, limity pokusů, prázdný segment cesty čtecího API a řídicí znaky v ID).
+
+### Neověřeno
+- Opravy vzhledu z 19. 12. a oznámení o stěhování na skutečných telefonech (iOS, Android), skutečné doručení upozornění z Rust serveru na zařízení.
+
+---
+
 ## [Nevydáno] - návrh G „Obloha“
 ### Nový vzhled celé aplikace
 
