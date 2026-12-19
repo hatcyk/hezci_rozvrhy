@@ -1709,7 +1709,8 @@ Přepnutí (`rust-switch.sh --confirm`, kód 0, web mimo provoz 19 s, 0:46:55–
 | první nasazení po přepnutí (1:18, oprava vzhledu) | soubory se podávaly hned po `git merge`, ale změna `restart.txt` server nerestartovala |
 | po opravě hlídání (1:26, viz níže) | změna `restart.txt` → nový server odpovídá za 6 s, plánovač znovu zapnutý |
 | běh plánovače ve 2:07 (už po restartech) | sběr `ok` za 14 s, zpracování upozornění s kódem 0, v logu žádná chyba serveru |
-| paměť procesu Rust serveru (RSS) | 19–22 MB po startu, 78–80 MB po prvním sběru. Bez zásahu rostla na 171 MB po 10 sběrech a 183 MB po 11. Není to únik: 120 celých cyklů zopakovaných lokálně drží živou haldu rovnou. Paměť ležela ve čtyřech oblastech po 26–40 MB, protože alokátor glibc dává každému vláknu vlastní arénu a uvolněnou paměť systému nevrací. Od 19. 12. 12:08 startovací skript nastavuje `MALLOC_ARENA_MAX=1` (`e5533a8`). Výsledek po dalších sběrech se doplní po měření `[ověř: paměť po opravě, měření 19. 12. odpoledne]` |
+| zkouška obnovy ze zálohy (14:32, na kopii, produkce nedotčena) | čerstvá záloha (3 463 dokumentů, 376 kB, 0,12 s) → rozbalení (0,02 s, 3,9 MB) → `PRAGMA integrity_check` ok → všech 10 kolekcí shodných s běžící databází dokument po dokumentu → Rust server nad obnoveným souborem na jiném portu s vypnutým plánovačem odpověděl za 0,26 s, `/api/status` zdravý, `rust-smoke.sh` prošel. Obnova na ostro vyzkoušena není (viz „Obnova ze zálohy“) |
+| paměť procesu Rust serveru (RSS) | 19–22 MB po startu, 78–80 MB po prvním sběru. Bez zásahu rostla na 171 MB po 10 sběrech a 183 MB po 11. Není to únik: 120 celých cyklů zopakovaných lokálně drží živou haldu rovnou. Paměť ležela ve čtyřech oblastech po 26–40 MB, protože alokátor glibc dává každému vláknu vlastní arénu a uvolněnou paměť systému nevrací. Od 19. 12. 12:08 startovací skript nastavuje `MALLOC_ARENA_MAX=1` (`e5533a8`). Po opravě je paměť po třech sběrech 65–67 MB (po 1. sběru 66,8 MB, po 2. 65,3 MB, po 3. 66,3 MB), vše v jednom bloku haldy, neroste |
 
 **Co přepnutí rozbilo a jak je to opravené.** `rust-switch.sh` tehdy server
 zastavil přes `pm2 stop` a spustil přes `pm2 restart`. `pm2 stop` ale vypne
@@ -1935,6 +1936,49 @@ noví uživatelé), zůstane jen v souboru SQLite. Potom znovu zapni workflow
 z kroku 5 (`gh workflow enable …`) a vrať pravidla Firestore
 (`firestore.rules`). Průchod na Vercelu může zůstat, Node server na Hestii
 obslouží obě adresy.
+
+**Obnova ze zálohy.** Zálohy jsou v `APP/../backups/` jako
+`lepsi-rozvrh-<čas>.db.gz` (práva 600). Obnova nahradí soubor databáze
+vybranou zálohou; co se od ní změnilo (oblíbené, noví uživatelé, běhy), se
+ztratí. Postup, `APP` = `~/web/rozvrhy.baratslab.eu/private/nodeapp`:
+
+1. Vyber zálohu: `ls -1t ../backups/` (nejnovější je první).
+2. Zastav server tak, aby dál fungovalo hlídání `restart.txt`. Obyčejný
+   `pm2 stop` ho vypne (viz „Co přepnutí rozbilo“), proto proces smaž a po
+   obnově ho z konfigurace hostingu vytvoř znovu:
+   ```bash
+   cd ~/web/rozvrhy.baratslab.eu/private/nodeapp
+   pm2 delete rozvrhy.baratslab.eu
+   ```
+3. Odlož stávající databázi i s přidruženými soubory (`-wal` a `-shm`), nic
+   nemaž:
+   ```bash
+   mkdir -p ../data/odlozeno && chmod 700 ../data/odlozeno
+   for f in ../data/lepsi-rozvrh.db ../data/lepsi-rozvrh.db-wal ../data/lepsi-rozvrh.db-shm; do
+     [ -e "$f" ] && mv "$f" ../data/odlozeno/
+   done
+   ```
+4. Rozbal vybranou zálohu na místo databáze s právy 600:
+   ```bash
+   umask 077
+   gunzip -c ../backups/lepsi-rozvrh-<čas>.db.gz > ../data/lepsi-rozvrh.db
+   chmod 600 ../data/lepsi-rozvrh.db
+   ```
+5. Spusť server z konfigurace hostingu:
+   `pm2 start ecosystem.config.js --only rozvrhy.baratslab.eu`.
+6. Ověř: `deploy/hestia/rust-smoke.sh http://127.0.0.1:<PORT>` (`PORT` je
+   řádek v `.env`), potom `curl -s https://rozvrhy.baratslab.eu/api/status`
+   a v `/admin` běh plánovače. Odložené soubory z kroku 3 smaž, až je jasné,
+   že obnova drží.
+
+**Co je vyzkoušené.** Jen zkouška na kopii, 19. 12. ve 14:32 (řádek v
+tabulce výše): záloha vytvořená `rust-backup.sh` se rozbalila do pomocné
+složky, prošla `PRAGMA integrity_check`, všech 10 kolekcí bylo shodných s
+běžící databází a Rust server nad ní na jiném portu s vypnutým plánovačem
+odpověděl za 0,26 s a prošel `rust-smoke.sh`; pomocná složka se smazala a
+produkce zůstala nedotčená. **Postup obnovy na ostro (zastavit server,
+nahradit soubor databáze, spustit) vyzkoušen není**, ověřená je jen tato
+zkouška na kopii.
 
 **Volitelně: start bez npm.** Po přepnutí proces dál startuje přes
 `npm start`, takže vedle Rust serveru zůstává asi 68 MB proces npm. Zbavit se

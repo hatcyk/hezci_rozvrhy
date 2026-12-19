@@ -196,14 +196,17 @@ DEPLOYMENT.md; stejné skripty pouští i Node server s `RUN_SCHEDULER=1` (4.8a 
   API má i Node server, takže jeden frontend funguje s oběma.
 - **Zálohy:** `deploy/hestia/rust-backup.sh` denně udělá kopii za běhu,
   zkontroluje ji `PRAGMA integrity_check`, zabalí a nechá 14 posledních.
+  Obnova ze zálohy je vyzkoušená na kopii (19. 12., všech 10 kolekcí shodných,
+  server nad ní odpověděl a prošel kontrolním skriptem), na ostro ne; postup je v
+  DEPLOYMENT.md, 4.13.
 - **Přepnutí a cesta zpět:** `rust-switch.sh --confirm` (19. 12. 2026, web mimo
   provoz 19 s, všech 3 433 dokumentů shodných s Firestore), zpět `rust-back.sh
   --confirm`. Postup a měření jsou v DEPLOYMENT.md, 4.13.
 - **Stará adresa:** `https://spsd-rozvrhy.vercel.app` je od 18. 12. jen průchod
   na novou adresu (Vercel, větev `vercel-proxy`) a ukazuje oznámení o stěhování (6).
 - **Paměť:** po startu 19–22 MB, po prvním sběru 78–80 MB; růst na 183 MB způsobil
-  alokátor glibc, ne únik, a řeší ho `MALLOC_ARENA_MAX=1`
-  `[ověř: paměť po opravě, měření 19. 12. odpoledne]`.
+  alokátor glibc, ne únik, a řeší ho `MALLOC_ARENA_MAX=1`;
+  po opravě je paměť po třech sběrech 65–67 MB a neroste.
 
 ## 4. Data
 
@@ -395,9 +398,9 @@ Těla se validují v `routes/validation.js`.
 | `npm run test:coverage` | pokrytí `backend/**` a `routes/**` | celkem 85,3 % řádků / 84,1 % větví (15. 11.); po složkách ze 4. 11.: `backend/` 90,7 % / 85,4 %, `routes/` 66,3 % / 76,7 % (nejméně `debug.js`, `groups.js`, `fcm.js`) |
 | `npm run test:e2e` (Playwright 1.64, axe-core 4.14, `test/e2e/*.spec.js`) | 93 scénářů × projekty mobil (390×844) a desktop (1440×900): start a vykreslení, Přehled a Den, přepínání týdne a druhu, hledání (diakritika, klávesnice, skupiny), oblíbené, pohledy a historie, rozvržení a převod starých, klávesnice na blocích hodin, dialogy (fokus, Esc), Změny, Volné učebny, Společné volno, kiosk, sdílení, offline, přepnutí na příští týden přes `page.clock`, XSS, vynucená CSP, axe WCAG 2.2 AA ve 27 stavech (13 obrazovek × 2 režimy + kiosk) | 164 prošlo, 22 přeskočeno (scénáře jen pro jeden projekt), axe 0 porušení, CSP 0 porušení |
 
-Stav k 19. 12. 2026: `npm test` 997 testů, 996 prošlo (jediné selhání, test
+Stav k 19. 12. 2026: `npm test` 998 testů, 997 prošlo (jediné selhání, test
 licence ve spritu ikon, je známé: v pracovní kopii chybí balík `lucide-static`);
-Playwright 902 testů, 743 prošlo, 159 přeskočeno, 0 selhalo; `cargo test` 3 147
+Playwright 908 testů, 746 prošlo, 162 přeskočeno, 0 selhalo; `cargo test` 3 147
 testů bez selhání.
 Skripty pro hosting (`deploy/hestia/*.sh`) mají vlastní testy s náhradami za pm2,
 Firebase a Bakaláře (`test/hestia-rust.test.js`, 20 testů, běží i v CI na Ubuntu).
