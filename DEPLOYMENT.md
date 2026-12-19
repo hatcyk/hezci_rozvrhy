@@ -1703,6 +1703,8 @@ Přepnutí (`rust-switch.sh --confirm`, kód 0, web mimo provoz 19 s, 0:46:55–
 | první záloha (`rust-backup.sh` ručně v 1:07) | 3 437 dokumentů, 376 kB |
 | první nasazení po přepnutí (1:18, oprava vzhledu) | soubory se podávaly hned po `git merge`, ale změna `restart.txt` server nerestartovala |
 | po opravě hlídání (1:26, viz níže) | změna `restart.txt` → nový server odpovídá za 6 s, plánovač znovu zapnutý |
+| běh plánovače ve 2:07 (už po restartech) | sběr `ok` za 14 s, zpracování upozornění s kódem 0, v logu žádná chyba serveru |
+| paměť procesu Rust serveru (RSS) | 19–22 MB po startu, 78–80 MB po sběru (dva procesy, každý po jednom sběru; delší běh neměřen) |
 
 **Co přepnutí rozbilo a jak je to opravené.** `rust-switch.sh` tehdy server
 zastavil přes `pm2 stop` a spustil přes `pm2 restart`. `pm2 stop` ale vypne
