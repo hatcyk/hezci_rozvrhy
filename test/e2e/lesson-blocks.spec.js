@@ -65,7 +65,7 @@ test.describe('Bloky hodin bez useknutého textu', () => {
 // není tam, kde je v daném dni nebo sloupci hodina.
 test.describe('Čáry mřížky', () => {
   for (const layout of ['week-view', 'day']) {
-    test(`${layout === 'day' ? 'Den' : 'Týden'}: čára celé hodiny nevede přes blok hodiny`, async ({ page, app, isMobile }) => {
+    test(`${layout === 'day' ? 'Den' : 'Týden'}: čára celé hodiny nevede přes blok hodiny ani těsně u jeho hrany`, async ({ page, app, isMobile }) => {
       test.skip(isMobile && layout === 'week-view', 'Týden je jen na počítači');
       await app.open('/', { reducedMotion: 'reduce', layout });
       await app.timetableReady();
@@ -79,7 +79,8 @@ test.describe('Čáry mřížky', () => {
           for (const gl of body.querySelectorAll('.tl-gl')) {
             const y = gl.getBoundingClientRect().top;
             for (const [r, e] of blocks) {
-              if (y > r.top + 1 && y < r.bottom - 1) out.push(`${e.querySelector('.ev-s')?.textContent.trim()}${e.classList.contains('is-cancelled') ? ' (odpadá)' : ''} v ${Math.round(y - r.top)} px`);
+              // i čára těsně nad horní nebo pod dolní hranou bloku (do 4 px) je chyba: vykukuje v zaoblených rozích jako linka nalepená na kartě
+              if (y > r.top - 4 && y < r.bottom + 4) out.push(`${e.querySelector('.ev-s')?.textContent.trim()}${e.classList.contains('is-cancelled') ? ' (odpadá)' : ''} v ${Math.round(y - r.top)} px`);
             }
           }
         }

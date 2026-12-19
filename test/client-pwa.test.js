@@ -167,8 +167,8 @@ test('shortcuts: my timetable, today\'s changes, free rooms', () => {
     for (const s of manifest.shortcuts) assert.ok(s.name && s.icons && s.icons.length);
 });
 
-test('index.html: zoom allowed, theme-color per scheme, early theme script', () => {
-    assert.ok(!/user-scalable\s*=\s*no/i.test(html), 'user-scalable=no blocks zoom (WCAG 1.4.4)');
+test('index.html: zoom allowed in the browser tab, theme-color per scheme, early theme script', () => {
+    assert.ok(!/user-scalable\s*=\s*no/i.test(html), 'user-scalable=no blocks zoom in the browser tab (WCAG 1.4.4) and iOS ignores it anyway');
     assert.ok(!/maximum-scale\s*=\s*1(\.0)?\b/i.test(html));
     // env(safe-area-inset-*) in the CSS is 0 without viewport-fit=cover, and the black-translucent
     // status bar of the installed app then covers the top bar
@@ -214,4 +214,19 @@ test('index.html: segmented controls expose their state (aria-pressed)', () => {
     assert.match(html, /<input\b[^>]*id="searchInput"[^>]*aria-label="[^"]+"/);
     assert.match(html, /id="searchResults"[^>]*\bhidden\b/, 'closed results are hidden');
     assert.match(html, /id="valueDropdownLabel"/);
+});
+
+test('pinch and double-tap zoom: on in the browser tab, off only in the installed app (touch-action on the root)', () => {
+    const css = fs.readFileSync(path.join(PUBLIC, 'css', 'g', 'base.css'), 'utf8');
+    // the rule sits directly inside the standalone/fullscreen media query and nowhere else
+    assert.match(css, /@media \(display-mode: standalone\), \(display-mode: fullscreen\) \{\s*html \{ touch-action: pan-x pan-y; \}\s*\}/,
+        'panning stays (pan-x pan-y), pinch and double-tap are off');
+    // the meta viewport stays untouched: no zoom lock there (iOS ignores user-scalable=no, axe reports it)
+    assert.ok(!/user-scalable|maximum-scale|minimum-scale/i.test(html.match(/<meta name="viewport"[^>]*>/)[0]));
+    // no other global touch-action that would turn zoom off in the browser tab
+    const all = [...css.matchAll(/touch-action:\s*[^;}]+/g)].map(m => m[0]);
+    assert.deepEqual(all, ['touch-action: pan-x pan-y']);
+    // elements with their own touch-action keep it (the bottom bar needs none: horizontal drag belongs to the pill)
+    const shell = fs.readFileSync(path.join(PUBLIC, 'css', 'g', 'shell.css'), 'utf8');
+    assert.match(shell, /\.view-nav \{[^}]*touch-action: none/);
 });

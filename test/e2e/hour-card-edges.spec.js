@@ -22,7 +22,7 @@ test.describe('Okraje karet hodin', () => {
             const lit = list.filter(c => c.stripe !== null && c.stripe !== 'rgba(0, 0, 0, 0)');
             expect(lit.map(c => c.cls), 'běžné hodiny se světlým proužkem').toEqual([]);
             for (const c of list) {
-                expect(c.shadow, `odlesk nahoře u „${c.cls}“`).toContain('rgb(59, 87, 143) 0px 2px 0px 0px inset');
+                expect(c.shadow, `odlesk nahoře u „${c.cls}“`).toContain('rgb(59, 87, 143) 0px 1px 0px 0px inset');
                 expect(c.shadow, `tmavý okraj uvnitř u „${c.cls}“`).toContain('rgb(30, 54, 98) 0px 0px 0px 1px inset');
                 expect(c.shadow, `tmavý okraj vně u „${c.cls}“`).toContain('rgb(5, 26, 64) 0px 0px 0px 1px');
             }

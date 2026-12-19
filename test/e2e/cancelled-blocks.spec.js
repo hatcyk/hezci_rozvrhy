@@ -94,7 +94,7 @@ test.describe('Zrušená hodina v tmavém motivu', () => {
             const off = await shadowOf(cancelled);
             const on = await shadowOf(plain);
             expect(off, `vnější hrana odpadlé („${cancelled}“)`).toContain('rgb(5, 26, 64) 0px 0px 0px 1px');
-            expect(off, `odlesk odpadlé („${cancelled}“)`).toContain('rgb(59, 87, 143) 0px 2px 0px 0px inset');
+            expect(off, `odlesk odpadlé („${cancelled}“)`).toContain('rgb(59, 87, 143) 0px 1px 0px 0px inset');
             expect(off, `tmavý okraj uvnitř odpadlé („${cancelled}“)`).toContain('rgb(30, 54, 98) 0px 0px 0px 1px inset');
             expect(on).toContain('rgb(5, 26, 64) 0px 0px 0px 1px');
         };

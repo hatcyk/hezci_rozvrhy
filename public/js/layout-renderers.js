@@ -173,12 +173,14 @@ function dayEvents(slots, day, range, opts) {
     return html;
 }
 
-/** Čáry celých hodin, ale ne přes hodinu dne: zrušená hodina je průhledná a čára přes její text
- *  vypadala jako přeškrtnutí. */
+/** Čáry celých hodin, ale ne přes hodinu dne ani u její hrany: zrušená hodina je průhledná a čára přes její text
+ *  vypadala jako přeškrtnutí; čára ve výšce horní (nebo dolní) hrany bloku by vykukovala v jeho zaoblených rozích
+ *  jako rovná linka nalepená na kartě, proto se vynechá i do GRID_EDGE minut od hrany (asi 4 px). */
+const GRID_EDGE = 3;
 function gridLines(range, slots) {
     const busy = [...slots.keys()].map(h => [startMin(h), endMin(h)]).filter(([s, e]) => s !== null && e !== null);
     return axisHours(range)
-        .filter(m => !busy.some(([s, e]) => m > s && m < e))
+        .filter(m => !busy.some(([s, e]) => m > s - GRID_EDGE && m < e + GRID_EDGE))
         .map(m => `<span class="tl-gl" style="--m:${m - range.start}" aria-hidden="true"></span>`).join('');
 }
 

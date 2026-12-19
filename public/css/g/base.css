@@ -24,6 +24,12 @@
      (zámek posunu pod otevřeným panelem dá <body> position: fixed). Dole pak zůstal tmavý pruh a pozadí
      poskočilo. S dokumentem vysokým jako celá obrazovka viewport zůstává (ověřeno v iOS Simulatoru). */
   html { min-height: 100%; min-height: 100lvh; background: var(--sky-1); }
+  /* nainstalovaná aplikace (plocha iOS, display-mode standalone nebo fullscreen) se nezvětšuje dvěma prsty ani dvojitým
+     klepnutím; posouvání v obou směrech zůstává (pan-x pan-y), prvky s vlastním touch-action (.view-nav) se řídí jím.
+     V kartě prohlížeče zvětšení zůstává (WCAG 1.4.4) a meta viewport se nemění: iOS user-scalable=no ignoruje. */
+  @media (display-mode: standalone), (display-mode: fullscreen) {
+    html { touch-action: pan-x pan-y; }
+  }
   body {
     min-height: 100vh; min-height: 100dvh;
     color: var(--tx);

@@ -42,7 +42,7 @@ test('visibleArea: keyboard closed, keyboard open, panned by iOS, pinch zoom, no
     assert.deepEqual(visibleArea({ innerHeight: 844, clientHeight: 844, vvHeight: 780, vvTop: 0, scale: 1 }),
         { top: 0, height: 780, keyboard: false }, 'Safari toolbar or a small change is not a keyboard');
     assert.equal(visibleArea({ innerHeight: 874, clientHeight: 812, vvHeight: 437, vvTop: 120, scale: 2 }), null,
-        'pinch zoom: the page keeps its layout');
+        'pinch zoom (browser tab only: the installed app has it off, base.css display-mode media query, test/client-pwa.test.js): the page keeps its layout');
     assert.equal(visibleArea({ innerHeight: 874, clientHeight: 812, vvHeight: undefined, vvTop: 0, scale: 1 }), null);
 });
 
