@@ -256,7 +256,7 @@
   /* hledání v panelu na mobilu: pole stojí nahoře a posouvá se jen seznam ve vlastním zaobleném okně, které
      začíná pod polem a končí nad klávesnicí (nebo nad domovskou lištou). Dřív se posouvalo celé tělo panelu:
      pole při posunu zmizelo a seznam byl nahoře i dole useknutý rovnou hranou. */
-  .search-sheet .g-sheet-body { display: flex; flex-direction: column; padding-top: 6px; }
+  .search-sheet .g-sheet-body { display: flex; flex-direction: column; } /* odsazení a přetékání: sheets.css */
   .search-sheet .search { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
   .search-sheet .search-field { flex: none; }
   /* okno seznamu je jedna zaoblená plocha: ať je posunuté kamkoli, začíná i končí celým okrajem, ne

@@ -200,3 +200,77 @@ test('scroll lock: the page behind a sheet keeps its place and returns to it, ne
     lock.unlock(); // extra unlock is harmless
     assert.equal(scrolls.length, 1);
 });
+
+// Prvek pro touchMoveBlocked: posuvník s výškou obsahu a okna, předek přes parentElement.
+const node = (tag, overflowY = 'visible', size = null, parent = null) =>
+    ({ nodeType: 1, tagName: tag, overflowY, parentElement: parent, scrollTop: 0, scrollHeight: size ? size[0] : 0, clientHeight: size ? size[1] : 0 });
+
+test('touchMoveBlocked: a drag goes only to a list that can still scroll that way, never past the sheet', async () => {
+    const { touchMoveBlocked } = await mod();
+    const styleOf = (el) => ({ overflowY: el.overflowY });
+    const html = node('HTML', 'auto', [2000, 844]); // the page behind could pan (keyboard open)
+    const dialog = node('DIALOG', 'hidden', null, html);
+    const body = node('DIV', 'visible', null, dialog);
+    const list = node('DIV', 'auto', [1200, 300], body);
+    const row = node('BUTTON', 'visible', null, list);
+    const field = node('INPUT', 'visible', null, body);
+
+    // the list at its top: finger up (content goes down) scrolls it, finger down would pan the page
+    assert.equal(touchMoveBlocked(row, -12, styleOf), false, 'list at the top, finger up');
+    assert.equal(touchMoveBlocked(row, 12, styleOf), true, 'list at the top, finger down');
+    list.scrollTop = 450;
+    assert.equal(touchMoveBlocked(row, 12, styleOf), false, 'list in the middle, finger down');
+    assert.equal(touchMoveBlocked(row, -12, styleOf), false, 'list in the middle, finger up');
+    list.scrollTop = 900; // 900 + 300 = 1200: at the end
+    assert.equal(touchMoveBlocked(row, -12, styleOf), true, 'list at the end, finger up');
+    assert.equal(touchMoveBlocked(row, 12, styleOf), false, 'list at the end, finger down');
+    // the field, the heading and the backdrop (target is the dialog) have nothing to scroll
+    assert.equal(touchMoveBlocked(field, 12, styleOf), true, 'field');
+    assert.equal(touchMoveBlocked(field, -12, styleOf), true, 'field');
+    assert.equal(touchMoveBlocked(dialog, -12, styleOf), true, 'backdrop');
+    // a list whose content fits is no scroller
+    const short = node('DIV', 'auto', [280, 300], body);
+    assert.equal(touchMoveBlocked(node('BUTTON', 'visible', null, short), -12, styleOf), true, 'short list');
+    // no movement yet (only sideways): a scroller takes it, elsewhere stopped
+    assert.equal(touchMoveBlocked(row, 0, styleOf), false);
+    assert.equal(touchMoveBlocked(field, 0, styleOf), true);
+    assert.equal(touchMoveBlocked(null, 12, styleOf), true, 'no target');
+});
+
+test('scroll lock: stops a drag nothing in the sheet can scroll, only while locked, and leaves two fingers alone', async () => {
+    const { createScrollLock } = await mod();
+    const listeners = new Map();
+    const document = {
+        addEventListener: (type, fn, opts) => listeners.set(type, { fn, opts }),
+        removeEventListener: (type, fn) => { if (listeners.get(type)?.fn === fn) listeners.delete(type); },
+    };
+    const win = { scrollY: 0, scrollTo() {}, document, getComputedStyle: (el) => ({ overflowY: el.overflowY }) };
+    const lock = createScrollLock(win, { style: {} });
+    assert.equal(listeners.size, 0, 'nothing before a sheet opens');
+    lock.lock();
+    assert.deepEqual(listeners.get('touchmove').opts, { passive: false, capture: true }, 'touchmove may cancel');
+    assert.equal(listeners.get('touchstart').opts.passive, true);
+
+    const dialog = node('DIALOG', 'hidden');
+    const list = node('DIV', 'auto', [1200, 300], dialog);
+    const row = node('BUTTON', 'visible', null, list);
+    const drag = (target, from, to, { fingers = 1, cancelable = true } = {}) => {
+        const touches = (p) => Array.from({ length: fingers }, () => ({ clientX: p[0], clientY: p[1] }));
+        listeners.get('touchstart').fn({ touches: touches(from) });
+        let prevented = false;
+        listeners.get('touchmove').fn({ touches: touches(to), target, cancelable, preventDefault: () => { prevented = true; } });
+        return prevented;
+    };
+    assert.equal(drag(row, [100, 400], [100, 380]), false, 'finger up on the list: the list scrolls');
+    assert.equal(drag(row, [100, 400], [100, 420]), true, 'finger down on the list at its top: stopped');
+    assert.equal(drag(dialog, [100, 100], [100, 140]), true, 'on the backdrop: stopped');
+    assert.equal(drag(dialog, [100, 100], [160, 110]), false, 'sideways: left alone');
+    assert.equal(drag(dialog, [100, 100], [100, 140], { fingers: 2 }), false, 'two fingers (pinch): left alone');
+    assert.equal(drag(dialog, [100, 100], [100, 140], { cancelable: false }), false, 'a running scroll: left alone');
+
+    lock.lock(); // a second sheet on top
+    lock.unlock();
+    assert.ok(listeners.has('touchmove'), 'still one sheet open');
+    lock.unlock();
+    assert.equal(listeners.size, 0, 'gone with the last sheet');
+});

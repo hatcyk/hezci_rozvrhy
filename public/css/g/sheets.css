@@ -12,6 +12,10 @@
   .sheet .g-sheet-head h2 { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .sheet .modal-close { width: var(--tap); height: var(--tap); --is: 20px; }
   .sheet .g-sheet-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 16px 24px; }
+  /* hledání: posouvá se jen okno seznamu (shell.css), tělo panelu ne. Jako posuvník by tělo ořízlo žlutý
+     rámeček pole (3 px + odstup 2 px nad polem, nahoře byl useknutý) a iOS by ho při ukázání pole posouvalo.
+     Musí být tady ve vrstvě views: pravidlo ve vrstvě shell výše uvedené pravidlo nepřebije. */
+  .search-sheet .g-sheet-body { overflow: visible; padding-top: 8px; }
   .sheet--tall, .sheet.bottom-sheet-full { height: min(86dvh, 820px); }
   /* klávesnice na telefonu (viewport.js: data-keyboard na <html>, --vv-top a --vv-h na samotném panelu): iOS layout viewport nezmenší,
      klávesnice ho zakryje a viditelnou oblast případně posune dolů. Panel se drží viditelné oblasti nad

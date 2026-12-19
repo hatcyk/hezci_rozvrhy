@@ -68,10 +68,11 @@ test.describe('Hledání s klávesnicí na telefonu', () => {
       const input = await box(page, '#searchInput');
       expect(input.top).toBeGreaterThanOrEqual(visTop + INSETS.top);
       expect(input.bottom).toBeLessThanOrEqual(visBottom);
-      // seznam se posouvá uvnitř panelu a končí nad klávesnicí
+      // tělo panelu končí nad klávesnicí; posouvá se okno seznamu v něm, ne tělo (to by ořízlo rámeček pole)
       const list = await box(page, '#searchSlotSheet');
       expect(list.bottom).toBeLessThanOrEqual(visBottom + 0.5);
-      expect(await page.locator('#searchSlotSheet').evaluate(el => getComputedStyle(el).overflowY)).toBe('auto');
+      expect(await page.locator('#searchResults').evaluate(el => getComputedStyle(el).overflowY)).toBe('auto');
+      expect(await page.locator('#searchSlotSheet').evaluate(el => getComputedStyle(el).overflowY)).toBe('visible');
     }
 
     // klávesnice zmizí: panel zase od spodního okraje, po zavření stránka na původním místě a lišta zpět
@@ -116,6 +117,22 @@ test.describe('Hledání s klávesnicí na telefonu', () => {
     expect(before.bottom, 'okno končí s odstupem nad klávesnicí').toBeLessThanOrEqual(visBottom - 8);
     expect(before.lastBottom, 'poslední položka je zatím pod oknem').toBeGreaterThan(before.bottom);
 
+    // žlutý rámeček pole (outline 3 px + odstup 2 px) je celý vidět: tělo panelu nic neořezává a rámeček
+    // nesahá pod nadpis (snímek 19. 12., 15:55: horní hrana rámečku byla useknutá)
+    const ring = await page.evaluate(() => {
+      const f = document.querySelector('#searchSheet .search-field');
+      const cs = getComputedStyle(f);
+      return {
+        outline: cs.outlineStyle,
+        top: f.getBoundingClientRect().top - parseFloat(cs.outlineOffset) - parseFloat(cs.outlineWidth),
+        headBottom: document.querySelector('#searchSheet .g-sheet-head').getBoundingClientRect().bottom,
+        bodyOverflow: getComputedStyle(document.querySelector('#searchSlotSheet')).overflowY,
+      };
+    });
+    expect(ring.outline, 'pole s fokusem má rámeček').toBe('solid');
+    expect(ring.bodyOverflow, 'tělo panelu není posuvník (ořízlo by rámeček)').toBe('visible');
+    expect(ring.top, 'rámeček začíná pod nadpisem').toBeGreaterThanOrEqual(ring.headBottom);
+
     await page.locator('#searchResults').evaluate(el => { el.scrollTop = el.scrollHeight; });
     const after = await measure();
     expect(after.scrollTop).toBeGreaterThan(0);
@@ -123,6 +140,40 @@ test.describe('Hledání s klávesnicí na telefonu', () => {
     expect(after.bottom).toBe(before.bottom);
     expect(after.lastBottom, 'poslední položka se dá dorolovat do okna').toBeLessThanOrEqual(after.bottom + 0.5);
     await expect(page.locator('#searchInput')).toBeFocused();
+  });
+
+  test('tah prstem v panelu posune jen seznam, stránku pod panelem ne; po zavření se tahy nehlídají', async ({ page, app }) => {
+    await app.open('/');
+    await app.timetableReady();
+    await page.click('#searchFab');
+    await expect(page.locator('#searchSheet')).toHaveAttribute('open', '');
+    await page.waitForFunction(() => document.querySelector('#searchSheet').getAnimations({ subtree: true }).every(a => a.playState !== 'running'));
+    await keyboard(page);
+    // syntetický tah: touchstart a jeden touchmove o dy px (kladné = prst dolů); vrací, zda ho stránka zastavila
+    const drag = (sel, dy, fingers = 1) => page.evaluate(({ sel, dy, fingers }) => {
+      const target = document.querySelector(sel);
+      const r = target.getBoundingClientRect();
+      const x = r.left + 20, y = r.top + r.height / 2;
+      const at = (yy) => Array.from({ length: fingers }, (_, i) => new Touch({ identifier: i + 1, target, clientX: x + i * 30, clientY: yy }));
+      const ev = (type, yy, touches = at(yy)) => new TouchEvent(type, { bubbles: true, cancelable: true, touches, targetTouches: touches, changedTouches: at(yy) });
+      target.dispatchEvent(ev('touchstart', y));
+      const move = ev('touchmove', y + dy);
+      target.dispatchEvent(move);
+      target.dispatchEvent(ev('touchend', y + dy, []));
+      return move.defaultPrevented;
+    }, { sel, dy, fingers });
+
+    expect(await drag('#searchResults .sr-pick', -24), 'prst nahoru na seznamu: seznam se posune').toBe(false);
+    expect(await drag('#searchResults .sr-pick', 24), 'prst dolů, seznam úplně nahoře: nic se nehne').toBe(true);
+    expect(await drag('#searchSheet .g-sheet-head', -24), 'nadpis panelu').toBe(true);
+    expect(await drag('#searchInput', 24), 'pole hledání').toBe(true);
+    expect(await drag('#searchSheet .g-sheet-head', -24, 2), 'dva prsty (zvětšení v kartě prohlížeče) nechá být').toBe(false);
+    await page.locator('#searchResults').evaluate(el => { el.scrollTop = 120; });
+    expect(await drag('#searchResults', 24), 'prst dolů, seznam posunutý: vrátí se').toBe(false);
+
+    await page.click('#searchSheetClose');
+    await page.waitForFunction(() => !document.querySelector('#searchSheet').open && document.body.style.position === '');
+    expect(await drag('#overview', 24), 'bez panelu se stránka posouvá jako dřív').toBe(false);
   });
 
   test('klávesnice mimo panel: sledování je vypnuté, lišta a lupa zůstávají (pole mimo panely lišta nezakrývá)', async ({ page, app }) => {

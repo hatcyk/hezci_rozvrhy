@@ -112,9 +112,34 @@ export function watchVisibleArea(win = globalThis.window, root = null, sheetsOf 
 }
 
 /**
+ * Should a one-finger vertical drag be stopped while a sheet is open?
+ * The page behind is fixed, but with the keyboard open iOS still lets a drag pan the visible area over
+ * the page: in the search sheet the page behind slid and the list did not move (photos of 19. 12., 15:55).
+ * A drag goes through only to an element that can still scroll in its direction; a list at its end, the
+ * field, the heading, the handle and the backdrop stop it, so nothing outside the sheet moves.
+ * @param {Element|null} target - where the finger went down
+ * @param {number} dy - finger movement since the last event (positive = down: the content would go up)
+ * @param {(el: Element) => { overflowY: string }} styleOf - getComputedStyle
+ * @returns {boolean} true = preventDefault
+ */
+export function touchMoveBlocked(target, dy, styleOf) {
+    for (let el = target; el && el.nodeType === 1; el = el.parentElement) {
+        const oy = styleOf(el).overflowY;
+        if ((oy === 'auto' || oy === 'scroll') && el.scrollHeight > el.clientHeight + 1) {
+            if (dy === 0) return false;
+            if (dy > 0 && el.scrollTop > 0) return false;
+            if (dy < 0 && el.scrollTop + el.clientHeight < el.scrollHeight - 1) return false;
+        }
+        if (el.tagName === 'DIALOG') break; // above a sheet only the page, and that must not move
+    }
+    return true;
+}
+
+/**
  * Lock the page behind open sheets: the body is fixed at its current scroll
  * position, so nothing behind the sheet scrolls or jumps when iOS reveals the
- * focused field, and the page returns to the same place afterwards.
+ * focused field, and the page returns to the same place afterwards. While
+ * locked, a drag that nothing in the sheet can scroll is stopped (touchMoveBlocked).
  * Counts nested locks (a sheet opened over another).
  * @param {Window} [win] - default window
  * @param {HTMLElement} [body] - default document.body
@@ -124,14 +149,43 @@ export function createScrollLock(win = null, body = null) {
     let y = 0;
     const w = () => win || window;
     const b = () => body || document.body;
+    let lastX = 0;
+    let lastY = 0;
+    const onStart = (e) => {
+        if (e.touches.length !== 1) return;
+        lastX = e.touches[0].clientX;
+        lastY = e.touches[0].clientY;
+    };
+    const onMove = (e) => {
+        // two fingers: pinch zoom in a browser tab is the user's; not cancelable: a scroll already runs
+        if (e.touches.length !== 1 || !e.cancelable) return;
+        const t = e.touches[0];
+        const dx = t.clientX - lastX;
+        const dy = t.clientY - lastY;
+        lastX = t.clientX;
+        lastY = t.clientY;
+        if (Math.abs(dx) > Math.abs(dy)) return; // sideways: chips and sliders keep their drag
+        if (touchMoveBlocked(e.target, dy, (el) => w().getComputedStyle(el))) e.preventDefault();
+    };
+    const doc = () => w().document;
     return {
         lock() {
             if (depth++ > 0) return;
             y = w().scrollY || 0;
             Object.assign(b().style, { position: 'fixed', top: `-${y}px`, left: '0px', right: '0px' });
+            const d = doc();
+            if (d && d.addEventListener) {
+                d.addEventListener('touchstart', onStart, { passive: true, capture: true });
+                d.addEventListener('touchmove', onMove, { passive: false, capture: true });
+            }
         },
         unlock() {
             if (depth === 0 || --depth > 0) return;
+            const d = doc();
+            if (d && d.removeEventListener) {
+                d.removeEventListener('touchstart', onStart, { capture: true });
+                d.removeEventListener('touchmove', onMove, { capture: true });
+            }
             Object.assign(b().style, { position: '', top: '', left: '', right: '' });
             w().scrollTo({ top: y, left: 0, behavior: 'instant' });
         },
