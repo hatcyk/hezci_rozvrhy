@@ -91,18 +91,29 @@ echo "Prefetch status: $status (trigger manual, 1.0 s)"
 exit 0`);
 const STUB_PUSH = stubTool('check_push', 'echo "Accepted by FCM: 1"; exit "$code"');
 
-// pm2 as the scripts use it: describe, stop, restart of the one process, started through
-// \`npm start\`'s command with the port of the hosting.
+// pm2 as the scripts use it, for the one process, started through \`npm start\`'s command with the
+// port of the hosting. It behaves as pm2 6 does on the server: a stop ends the watch of files (the
+// hosting restarts the application when restart.txt changes), a restart does not start the watch
+// again, and neither does a start of a process that exists. Only a process created from the
+// configuration watches.
 const STUB_PM2 = `#!/bin/sh
 pidfile="$STUB_CONTROL/pm2.pid"
 stop() { [ -f "$pidfile" ] && kill "$(cat "$pidfile")" 2>/dev/null; rm -f "$pidfile"; return 0; }
+run() {
+    ( cd "$STUB_APP" && PORT="$(cat "$STUB_CONTROL/port")" NODE_ENV=production exec sh deploy/hestia/start.sh >> "$STUB_CONTROL/app.log" 2>&1 ) &
+    echo $! > "$pidfile"
+}
+known() { [ -f "$STUB_CONTROL/pm2.process" ] && [ "$1" = "$(cat "$STUB_CONTROL/pm2.name")" ]; }
 echo "pm2 $*" >> "$STUB_CONTROL/calls"
 case "$1" in
-    describe) [ "$2" = "$(cat "$STUB_CONTROL/pm2.name")" ] ;;
-    stop) stop ;;
-    restart) stop; sleep 0.2
-        ( cd "$STUB_APP" && PORT="$(cat "$STUB_CONTROL/port")" NODE_ENV=production exec sh deploy/hestia/start.sh >> "$STUB_CONTROL/app.log" 2>&1 ) &
-        echo $! > "$pidfile" ;;
+    describe) known "$2" ;;
+    stop) stop; echo off > "$STUB_CONTROL/pm2.watch" ;;
+    restart) known "$2" || exit 1; stop; sleep 0.2; run ;;
+    delete) known "$2" || exit 1; stop; rm -f "$STUB_CONTROL/pm2.process" "$STUB_CONTROL/pm2.watch" ;;
+    start) [ -f "$2" ] && [ "$3" = "--only" ] && [ "$4" = "$(cat "$STUB_CONTROL/pm2.name")" ] && grep -q "$4" "$2" || exit 1
+        stop; sleep 0.2
+        if ! known "$4"; then : > "$STUB_CONTROL/pm2.process"; echo on > "$STUB_CONTROL/pm2.watch"; fi
+        run ;;
     *) exit 1 ;;
 esac
 `;
@@ -154,6 +165,9 @@ async function deployment(t) {
     fs.writeFileSync(path.join(control, 'port'), String(port));
     fs.writeFileSync(path.join(control, 'pm2.name'), 'example.test');
     fs.writeFileSync(path.join(bin, 'pm2'), STUB_PM2, { mode: 0o755 });
+    // the configuration of the hosting: outside git, next to the application
+    const ecosystem = path.join(app, 'ecosystem.config.js');
+    fs.writeFileSync(ecosystem, "module.exports = { apps: [{ name: 'example.test', script: '.hestia/start.sh', watch: ['restart.txt'] }] };\n");
 
     const env = {
         ...process.env,
@@ -180,6 +194,9 @@ async function deployment(t) {
         status() { return get(`http://127.0.0.1:${port}/api/status`); },
         diagnose() { const read = (f) => { try { return fs.readFileSync(path.join(control, f), 'utf8'); } catch { return '(none)'; } }; return `calls:\n${read('calls')}\napp.log:\n${read('app.log')}`; },
         pm2(...args) { return spawnSync(path.join(bin, 'pm2'), args, { env, encoding: 'utf8' }); },
+        ecosystem,
+        /** 'on' while pm2 would restart the application on a change of restart.txt. */
+        watch() { try { return fs.readFileSync(path.join(control, 'pm2.watch'), 'utf8').trim(); } catch { return 'none'; } },
         /** tar + checksum of a build made of the stand-ins, as the workflow makes it. */
         archive({ commit = 'abc123def4567890', without = [] } = {}) {
             const build = fs.mkdtempSync(path.join(base, 'build', 'b-'));
@@ -198,8 +215,9 @@ async function deployment(t) {
         d.pm2('stop', 'example.test');
         fs.rmSync(base, { recursive: true, force: true });
     });
-    d.pm2('restart', 'example.test');
+    d.pm2('start', ecosystem, '--only', 'example.test');
     await waitFor(async () => (await d.status()) === 200, 'the old server starts');
+    assert.equal(d.watch(), 'on');
     fs.rmSync(path.join(control, 'calls'), { force: true });
     return d;
 }
@@ -313,7 +331,7 @@ test('rust-switch.sh: the whole move, then rust-back.sh', opts, async (t) => {
 
     // the order of the steps, and that every tool worked on the new database with no scheduler
     const calls = d.calls();
-    const order = ['pm2 stop', 'import_firestore --from-file', 'import_firestore --check', 'run_prefetch', 'pm2 restart'];
+    const order = ['pm2 stop', 'import_firestore --from-file', 'import_firestore --check', 'run_prefetch', 'pm2 delete', 'pm2 start'];
     let at = -1;
     for (const step of order) {
         const next = calls.findIndex((c, i) => i > at && c.startsWith(step));
@@ -329,15 +347,44 @@ test('rust-switch.sh: the whole move, then rust-back.sh', opts, async (t) => {
     assert.match(start.envFile, /SERVER_IMPL=rust/);
     assert.equal(start.scheduler, null, 'the scheduler setting comes from .env, not from the switch');
     assert.equal(d.starts('node').length, 1, 'the Node server was not started again');
+    // pm2 stop ended the watch of restart.txt: the process was created again from the configuration
+    assert.equal(d.watch(), 'on', `a later deploy restarts the server again:\n${calls.join('\n')}`);
+    assert.ok(!calls.some((c) => c.startsWith('pm2 restart')), 'a restart would leave the watch off');
+    assert.doesNotMatch(r.out, /NOTE: pm2 stop ended/);
 
     // and back
     const back = d.run('rust-back.sh', '--confirm');
     assert.equal(back.code, 0, back.out);
+    assert.equal(d.watch(), 'on', 'the way back keeps the watch too');
     assert.doesNotMatch(d.envFile(), /SERVER_IMPL/);
     assert.match(d.envFile(), /DATABASE_PATH=/);
     assert.equal(d.starts('node').length, 2);
     assert.ok(fs.existsSync(db), 'the database is kept');
     assert.match(d.run('rust-back.sh', '--confirm').out, /runs the Node server already/);
+});
+
+test('rust-switch.sh without the configuration of the hosting: the server is restarted and the lost watch is said', opts, async (t) => {
+    const d = await deployment(t);
+    installed(d);
+    fs.rmSync(d.ecosystem);
+
+    const r = d.run('rust-switch.sh', '--confirm');
+
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /SWITCHED\. This deployment runs the Rust server/);
+    assert.equal(await d.status(), 200);
+    assert.ok(d.calls().some((c) => c === 'pm2 restart example.test'), d.calls().join('\n'));
+    assert.ok(!d.calls().some((c) => c.startsWith('pm2 delete')), 'nothing is deleted that could not be created again');
+    assert.equal(d.watch(), 'off');
+    assert.match(r.out, /NOTE: pm2 stop ended pm2's watch of files and no ecosystem\.config\.js that names 'example\.test' was found\./);
+    assert.match(r.out, /pm2 delete example\.test && pm2 start <its configuration> --only example\.test/);
+
+    // a configuration of another application is not used either
+    fs.writeFileSync(d.ecosystem, "module.exports = { apps: [{ name: 'other.test' }] };\n");
+    const back = d.run('rust-back.sh', '--confirm');
+    assert.equal(back.code, 0, back.out);
+    assert.match(back.out, /NOTE: pm2 stop ended/);
+    assert.ok(!d.calls().some((c) => c.startsWith('pm2 delete') || c.startsWith('pm2 start')), d.calls().join('\n'));
 });
 
 test('rust-switch.sh: a terminal that goes away does not stop the move half-way', opts, async (t) => {
@@ -382,6 +429,7 @@ for (const [name, arrange, message] of failures) {
         assert.equal(d.envFile(), envBefore, '.env is as it was');
         assert.equal(await d.status(), 200, d.diagnose());
         assert.equal(d.starts('node').length, 2, 'the old server was started again');
+        assert.equal(d.watch(), 'on', 'and pm2 watches restart.txt as before');
         assert.deepEqual(leftovers(d), [], 'no export file with tokens is left');
         assert.ok(!fs.existsSync(path.join(dataDir(d), 'lepsi-rozvrh.db')), 'the half-made database is not where the next attempt would find it');
         if (fs.existsSync(dataDir(d))) {

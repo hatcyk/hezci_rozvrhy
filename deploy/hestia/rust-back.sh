@@ -30,7 +30,8 @@ grep -v -E '^SERVER_IMPL=' "$backup" > .env
 info "SERVER_IMPL removed from .env (the previous file is $backup); DATABASE_PATH stays, the Node server ignores it"
 
 say "Start the Node server"
-"$PM2" restart "$PM2_NAME" >/dev/null
+start_process
 wait_for_http "http://127.0.0.1:$port/api/status" "$NODE_START_WAIT" || fail "the Node server does not answer on port $port: see $LOG_DIR/nodejs-out.log"
 info "the Node server answers on port $port"
+watch_note
 info "The SQLite file stays in $DATA_DIR. A later switch needs it moved away first."

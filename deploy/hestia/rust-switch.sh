@@ -15,6 +15,9 @@
 #   8. delete the export file (it holds every push token).
 # A failure of any step from 1 on undoes everything: .env is restored, the new database is
 # moved aside and the old server is started again. Firestore is never written.
+# The process is started again by creating it from the hosting's ecosystem.config.js
+# (start_process in rust-lib.sh): after `pm2 stop` nothing else brings back pm2's watch of
+# restart.txt, and a later deploy would change the files without restarting the server.
 #
 # --accept-differences       go on when step 4 finds differences (after reading them in
 #                            a rehearsal: documents another deployment wrote meanwhile)
@@ -64,9 +67,10 @@ undo() {
             mkdir -p "$aside" && mv "$DB_FILE"* "$aside"/ && info "the new database was moved to $aside (it holds push tokens: delete it after a look)"
         fi
         rm -f "$export_file"
-        "$PM2" restart "$PM2_NAME" >/dev/null 2>&1 || true
+        start_process || true
         if wait_for_http "http://127.0.0.1:$port/api/status" "$NODE_START_WAIT"; then
             printf '\nNOT SWITCHED, and undone: the Node server runs again as before.\n'
+            watch_note
         else
             printf '\nNOT SWITCHED, and the Node server does not answer yet: see %s/nodejs-out.log and pm2 ls\n' "$LOG_DIR"
         fi
@@ -136,7 +140,7 @@ say "6/8 Start the Rust server"
 cp -p .env "$env_backup"
 rm -f "$RUST_DIR/server.pid"
 printf '\n# The Rust server and its SQLite file (deploy/hestia/rust-switch.sh, %s). To go back: deploy/hestia/rust-back.sh\nDATABASE_PATH=\047%s\047\nSERVER_IMPL=rust\n' "$stamp" "$DB_FILE" >> .env
-"$PM2" restart "$PM2_NAME" >/dev/null
+start_process
 wait_for_http "http://127.0.0.1:$port/api/status" "$RUST_START_WAIT" || fail "the Rust server does not answer on port $port within $RUST_START_WAIT s"
 info "answers on port $port ($(date '+%H:%M:%S')); the site is up again"
 
@@ -159,3 +163,4 @@ info "  step 4), it serves a Firestore that nobody updates any more: switch it o
 info "- Backups of the database: add deploy/hestia/rust-backup.sh to the cron of the hosting."
 info "- .env before the switch is kept in $env_backup"
 info "- To go back to the Node server: deploy/hestia/rust-back.sh --confirm"
+watch_note

@@ -115,6 +115,43 @@ node_cmd() {
     if [ -n "$dir" ] && [ -x "$dir/node" ]; then printf '%s' "$dir/node"; else printf 'node'; fi
 }
 
+# The configuration the hosting starts the process from, if one names it.
+ecosystem_file() {
+    local file
+    for file in "${PM2_ECOSYSTEM:-}" "$APP_DIR/ecosystem.config.js" "$PRIVATE_DIR/ecosystem.config.js"; do
+        [ -n "$file" ] && [ -f "$file" ] && grep -q -F "$PM2_NAME" "$file" || continue
+        printf '%s' "$file"
+        return 0
+    done
+    return 1
+}
+
+# Starts the process that `pm2 stop` stopped. A stop also ends pm2's watch of files (the
+# hosting restarts the application when restart.txt changes) and no restart starts it
+# again, not even one from the configuration: only a process created from it watches. So
+# the process is deleted and created from the hosting's configuration. Where no such file
+# is found it is restarted and watch_note tells that the watch, if there was one, is gone.
+WATCH_LOST=0
+start_process() {
+    local file
+    if file="$(ecosystem_file)"; then
+        "$PM2" delete "$PM2_NAME" >/dev/null 2>&1 || true
+        if ! "$PM2" start "$file" --only "$PM2_NAME" >/dev/null; then
+            info "pm2 did not create the process: by hand, pm2 start $file --only $PM2_NAME"
+            return 1
+        fi
+    else
+        WATCH_LOST=1
+        "$PM2" restart "$PM2_NAME" >/dev/null
+    fi
+}
+watch_note() {
+    [ "$WATCH_LOST" = 1 ] || return 0
+    info "NOTE: pm2 stop ended pm2's watch of files and no ecosystem.config.js that names '$PM2_NAME' was found."
+    info "  If the hosting restarts the application when restart.txt changes, create the process again:"
+    info "  pm2 delete $PM2_NAME && pm2 start <its configuration> --only $PM2_NAME"
+}
+
 # The installed build, or a failure that says how to install one.
 require_build() {
     [ -x "$BIN_DIR/server" ] || fail "no build of the Rust server is installed ($BIN_DIR): run deploy/hestia/rust-install.sh <archive>"

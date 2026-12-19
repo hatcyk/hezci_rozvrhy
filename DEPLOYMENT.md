@@ -1281,6 +1281,10 @@ uložit. Logy jsou v `private/logs` a zobrazí se i ve **FM**.
   dostane od service workeru uloženou verzi, protože ten při odpovědi 5xx
   podá uloženou kostru. Úloha cronu spuštěná během `npm ci` selže (chybí
   `node_modules`) a příště proběhne normálně. Nasazuj mimo výuku.
+- **Místo `pm2 stop` + `pm2 restart` použij `pm2 delete` + `pm2 start
+  ecosystem.config.js --only rozvrhy.baratslab.eu`.** `pm2 stop` vypne
+  hlídání `restart.txt` a restart ho nezapne, takže další nasazení by změnilo
+  soubory, ale server by běžel dál starý (stalo se 19. 12., 4.13).
 - `git pull` mění soubory pod běžícím procesem. `index.html` a balíky
   s `?v=` se ale změní najednou, takže mezi pull a restartem běží staré API
   s novým klientem jen chvíli. Restartuj hned.
@@ -1611,7 +1615,9 @@ bodů o Vercelu a cron-job.org.
   `restart.txt`.
 - **Zpět na Vercel, dokud běží:**
   1. V panelu Hestie úlohy cronu pozastavit (Suspend) a `pm2 stop
-     rozvrhy.baratslab.eu`.
+     rozvrhy.baratslab.eu`. Až ho budeš znovu spouštět, tak přes `pm2
+     delete` a `pm2 start ecosystem.config.js --only …` (4.4), jinak
+     přestane fungovat `restart.txt`.
   2. Teprve potom na GitHubu znovu povolit čtyři workflow a na cron-job.org
      úlohy. Obráceně by úlohy chvíli běžely dvakrát.
   3. `VERCEL_URL` vrátit na `https://spsd-rozvrhy.vercel.app`.
@@ -1679,9 +1685,48 @@ server, ale data drží v jednom souboru SQLite na serveru místo Firestore.
 Firebase zůstává jen pro přihlášení (vlastní tokeny) a doručování upozornění
 (FCM). Smlouva o datech a převod jsou v `server-rs/STORAGE.md`.
 
-**Stav 18. 12. 2026: kroky 1–4 hotové, nepřepnuto.** Na Hestii běží Node
-server, sestavení Rustu z `9a6cc6a` je nainstalované vedle něj (od té doby
-se měnil jen frontend). Zkouška nanečisto prošla (11:31, 21 s, kód 0):
+**Stav 19. 12. 2026: přepnuto.** Hestia běží od 19. 12. 0:47 na Rust serveru
+se SQLite (sestavení z `9a6cc6a`, od té doby se měnil jen frontend). Kroky
+1–6 jsou hotové, zbývá cron v panelu (7) a pravidla Firestore (8).
+
+Přepnutí (`rust-switch.sh --confirm`, kód 0, web mimo provoz 19 s, 0:46:55–0:47:14):
+
+| Co | Výsledek |
+|---|---|
+| export a import | 3 433 dokumentů (64 uživatelů, 441 rozvrhů, 135 změn, 2 730 záznamů běhů) |
+| porovnání s Firestore čteným Rustem | všech 3 433 shodných |
+| sběr z Bakalářů Rustem | `ok` za 13,1 s, 220 požadavků, 0 chyb |
+| stránka, balík, data bez přihlášení | 200, 200, 401 |
+| přihlášení nového návštěvníka | Google přijal token serveru, server přijal token Googlu |
+| zvenku po přepnutí | obě adresy 200, `/api/cron/*` bez tajemství 503, soubory shodné s repozitářem |
+| první samostatný běh plánovače (1:07) | sběr `ok` za 14 s, zpracování upozornění s kódem 0 |
+| první záloha (`rust-backup.sh` ručně v 1:07) | 3 437 dokumentů, 376 kB |
+| první nasazení po přepnutí (1:18, oprava vzhledu) | soubory se podávaly hned po `git merge`, ale změna `restart.txt` server nerestartovala |
+| po opravě hlídání (1:26, viz níže) | změna `restart.txt` → nový server odpovídá za 6 s, plánovač znovu zapnutý |
+
+**Co přepnutí rozbilo a jak je to opravené.** `rust-switch.sh` tehdy server
+zastavil přes `pm2 stop` a spustil přes `pm2 restart`. `pm2 stop` ale vypne
+hlídání souborů (`watch: ['restart.txt']` z konfigurace hostingu) a žádný
+restart ho nezapne, ani `pm2 restart ecosystem.config.js --only …`: ten
+hodnotu do výpisu vrátí, ale soubor dál nikdo nehlídá. Hlídá jen proces,
+který pm2 z konfigurace nově vytvoří. Projevilo se to až při prvním
+nasazení: `restart.txt` se změnil a běžel dál starý proces. Oprava na
+serveru 19. 12. v 1:26 (web mimo provoz třikrát po 4–6 s):
+
+```bash
+pm2 delete rozvrhy.baratslab.eu
+pm2 start ecosystem.config.js --only rozvrhy.baratslab.eu   # v private/nodeapp
+```
+
+`rust-switch.sh` i `rust-back.sh` to od té doby dělají samy (`start_process`
+v `rust-lib.sh`) a test s náhradou pm2, která se chová stejně, to hlídá.
+Ostatních procesů pm2 na účtu se to netýká, `--only` bere jen tento.
+
+Workflow `prefetch.yml`, `process-notifications.yml` a `cleanup.yml` jsou na
+GitHubu vypnuté od 19. 12. 0:46 (krok 5). Poslední dvě od zavedení průchodu
+stejně jen volaly `/api/cron/*` na Hestii a dostávaly 503.
+
+Zkouška nanečisto den předtím (18. 12. v 11:31, 21 s, kód 0):
 
 | Co | Výsledek |
 |---|---|
@@ -1818,8 +1863,9 @@ patří k sobě, dělej je hned po sobě mimo výuku.
    3. importuje ho do `../data/lepsi-rozvrh.db`,
    4. porovná databázi s Firestore (musí být stejné),
    5. spustí jeden sběr Rustem (musí skončit `ok`),
-   6. připíše do `.env` `DATABASE_PATH` a `SERVER_IMPL=rust` a restartuje
-      proces v pm2,
+   6. připíše do `.env` `DATABASE_PATH` a `SERVER_IMPL=rust` a proces
+      v pm2 smaže a znovu vytvoří z `ecosystem.config.js` hostingu (jen tak
+      po `pm2 stop` z bodu 1 dál funguje `restart.txt`),
    7. ověří stránku, balík a celé přihlášení nového návštěvníka,
    8. smaže exportní soubor (obsahuje tokeny zařízení).
 
@@ -1855,14 +1901,25 @@ patří k sobě, dělej je hned po sobě mimo výuku.
 - Nová verze: `git pull --ff-only` a `date > restart.txt` jako dřív (4.4).
   Když se změnil `server-rs/`, nejdřív nainstaluj nové sestavení (krok 2).
   `../rust/current/server --version` vypíše commit, ze kterého je.
-- Restart přes `restart.txt` pořád spouští `npm ci` a build (1–2 minuty),
-  protože to dělá start skript hostingu. `pm2 restart rozvrhy.baratslab.eu`
-  je hotový za vteřinu.
+- Restart přes `restart.txt` pořád spouští `npm ci` a build, protože to dělá
+  start skript hostingu. 19. 12. to s plnou mezipamětí npm trvalo 6 s, bez
+  ní počítej s 1–2 minutami. `pm2 restart rozvrhy.baratslab.eu` je hotový
+  za vteřinu, ale `npm ci` ani build nespustí.
+- Statické soubory z `public/` čte Rust server z disku při každém
+  požadavku, takže nový frontend se podává hned po `git pull`. Restart je
+  potřeba kvůli kódu serveru a kvůli otiskům vložených skriptů v CSP, které
+  si server z `index.html` spočítá při startu.
+- **Po každém `pm2 stop` hlídání `restart.txt` nefunguje** a obyčejný
+  restart ho nevrátí (viz „Co přepnutí rozbilo“ výše). Poznáš to tak, že po
+  změně `restart.txt` má proces na portu pořád stejné PID a v logu není nový
+  řádek „🚀 Server started“. Oprava: `pm2 delete rozvrhy.baratslab.eu` a
+  `pm2 start ecosystem.config.js --only rozvrhy.baratslab.eu`.
 - Ruční sběr: `cd` do `nodeapp`, `RUN_TRIGGER=manual ../rust/current/run_prefetch`.
 - Log serveru je dál `../logs/nodejs-out.log`, `/admin` funguje stejně.
 
 **Návrat.** `deploy/hestia/rust-back.sh --confirm` zastaví Rust server,
-odebere `SERVER_IMPL` z `.env` a spustí Node server nad Firestore. Vrátí se
+odebere `SERVER_IMPL` z `.env` a spustí Node server nad Firestore (proces
+v pm2 vytvoří znovu z konfigurace hostingu, stejně jako přepnutí). Vrátí se
 stav ke dni přepnutí: co uživatelé od té doby změnili (oblíbené, upozornění,
 noví uživatelé), zůstane jen v souboru SQLite. Potom znovu zapni workflow
 z kroku 5 (`gh workflow enable …`) a vrať pravidla Firestore
