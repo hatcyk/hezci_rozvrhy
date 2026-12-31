@@ -1710,7 +1710,8 @@ Přepnutí (`rust-switch.sh --confirm`, kód 0, web mimo provoz 19 s, 0:46:55–
 | po opravě hlídání (1:26, viz níže) | změna `restart.txt` → nový server odpovídá za 6 s, plánovač znovu zapnutý |
 | běh plánovače ve 2:07 (už po restartech) | sběr `ok` za 14 s, zpracování upozornění s kódem 0, v logu žádná chyba serveru |
 | zkouška obnovy ze zálohy (14:32, na kopii, produkce nedotčena) | čerstvá záloha (3 463 dokumentů, 376 kB, 0,12 s) → rozbalení (0,02 s, 3,9 MB) → `PRAGMA integrity_check` ok → všech 10 kolekcí shodných s běžící databází dokument po dokumentu → Rust server nad obnoveným souborem na jiném portu s vypnutým plánovačem odpověděl za 0,26 s, `/api/status` zdravý, `rust-smoke.sh` prošel. Obnova na ostro vyzkoušena není (viz „Obnova ze zálohy“) |
-| paměť procesu Rust serveru (RSS) | 19–22 MB po startu, 78–80 MB po prvním sběru. Bez zásahu rostla na 171 MB po 10 sběrech a 183 MB po 11. Není to únik: 120 celých cyklů zopakovaných lokálně drží živou haldu rovnou. Paměť ležela ve čtyřech oblastech po 26–40 MB, protože alokátor glibc dává každému vláknu vlastní arénu a uvolněnou paměť systému nevrací. Od 19. 12. 12:08 startovací skript nastavuje `MALLOC_ARENA_MAX=1` (`e5533a8`). Po opravě je paměť po třech sběrech 65–67 MB (po 1. sběru 66,8 MB, po 2. 65,3 MB, po 3. 66,3 MB), vše v jednom bloku haldy, neroste |
+| paměť procesu Rust serveru (RSS) | 19–22 MB po startu, 78–80 MB po prvním sběru. Bez zásahu rostla na 171 MB po 10 sběrech a 183 MB po 11. Není to únik: 120 celých cyklů zopakovaných lokálně drží živou haldu rovnou. Paměť ležela ve čtyřech oblastech po 26–40 MB, protože alokátor glibc dává každému vláknu vlastní arénu a uvolněnou paměť systému nevrací. Od 19. 12. 12:08 startovací skript nastavuje `MALLOC_ARENA_MAX=1` (`e5533a8`). Po opravě je paměť po čtyřech sběrech 65–68 MB (66,8 → 65,3 → 66,3 → 68,0 MB), vše v jednom bloku haldy, a 31. 12. po zhruba 50 sběrech od posledního startu 64,5 MB: neroste |
+| provoz 19.–31. 12. (čteno z logu a ze serveru 31. 12.) | 579 sběrů a 579 běhů upozornění, žádný neselhal, žádný řádek ERROR; v pracovní dny 60 sběrů denně, jinak 24. Cron z panelu: záloha každou noc ve 3:20 (12 za sebou, poslední 792 kB), úklid každou noc ve 2:17. Hosting 25. 12. v 6:37 a 30. 12. v 6:28 restartoval pm2 se všemi aplikacemi: server naběhl sám, s hlídáním `restart.txt` i s jednou arénou, žádný sběr nevypadl. Od přepnutí nepřišlo žádné volání úloh z cron-job.org |
 
 **Co přepnutí rozbilo a jak je to opravené.** `rust-switch.sh` tehdy server
 zastavil přes `pm2 stop` a spustil přes `pm2 restart`. `pm2 stop` ale vypne
@@ -1888,7 +1889,8 @@ patří k sobě, dělej je hned po sobě mimo výuku.
    znáš ze zkoušky), `--allow-prefetch-failure` přes neúspěšný sběr (výpadek
    Bakalářů).
 7. **Cron v panelu Hestie** (CRON → Add job, 4.8): **hotovo 19. 12. 2026**,
-   první běh obou úloh je v noci na 20. 12. Úklid dosud běžel jen na
+   obě úlohy od noci na 20. 12. běží každou noc (ověřeno 31. 12.: 12 záloh
+   za sebou, úklid denně). Úklid dosud běžel jen na
    GitHubu proti Firestore, teď musí běžet tady proti SQLite. Zálohy jsou
    nové: databáze je jeden soubor na jednom disku.
    ```

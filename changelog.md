@@ -31,13 +31,18 @@ Podrobnosti o přepnutí a čísla jsou v DEPLOYMENT.md, 4.13, o úložišti v
 - Content-Security-Policy už nepovoluje Firestore.
 
 ### Opraveno
+- Stráž proti prázdným stránkám (31. 12.): rozvrh s opravdu prázdným týdnem ukazoval poslední neprázdný týden, dokud nepřišel týden se samým volnem (21.–27. 12. takto 13 rozvrhů učeben a učitelů ukazovalo hodiny z týdne předtím). Prázdná stránka aktuálního nebo příštího týdne se teď uloží, když všechny uložené hodiny leží na dnech volna, nebo když uložený týden skončil, je po pondělní 6. hodině, nic nenasvědčuje hodinám v novém týdnu a nejde o hromadný jev (nejvýš max(5, 15 %) rozvrhů daného druhu v běhu). Uloží se bez porovnání, žádné upozornění neodejde. Hromadně prázdné stránky a aktuální rozvrh třídy se stálým rozvrhem zůstávají chráněné jako dřív. Stejně v Rust serveru i v původním Node sběru. Na hostingu poběží až po instalaci nového sestavení.
+- Hledání na telefonu (19. 12., `f70022b`): při otevřené klávesnici se místo seznamu posouvala stránka pod panelem a horní hrana rámečku pole byla useknutá.
 - Pozdní oprava pm2: `pm2 stop` vypne hlídání `restart.txt` a restart ho nevrátí, takže nasazení změnilo soubory, ale běžel starý server. Skripty přepnutí i návratu proces znovu vytvářejí z konfigurace hostingu (`211805c`), hlídá to test.
 - Snímky z iPhonu (19. 12.): proužek stavu v rozvržení Karty ořezává tvar karty, odpadlá hodina ve Změnách je na telefonu jedna zaoblená dlaždice, v hledání zůstává pole na místě a posouvá se jen zaoblený seznam nad klávesnicí. Zvětšování stránky prsty tehdy zůstalo povolené; odpoledne bylo v nainstalované aplikaci vypnuto (další bod).
 - Frontend: oblíbené a ruční obnovení (zavěšené odeslání má limit, načtení ze serveru nepřepíše změnu mezitím, po ručním obnovení se čte síť), při chybě přepnutí se starý rozvrh nenechá pod novým jménem, čtení se po neúspěšném přihlášení nepřihlašuje hned znovu.
 - Druhé snímky z iPhonu a kontrola kontrastu (19. 12. odpoledne, `4b57615`): v rozvržení Seznam je odpadlý řádek podbarvený od okraje k okraji a rohy ořízne obal, dělená hodina má stejně široké řádky; v rozvržení Den a Týden se vynechá linka celé hodiny, která ležela na hraně karty, a horní odlesk karty je 1 px; řádek „Další …“ v hlavičce Přehledu měl na telefonu nad nejsvětlejším místem pozadí kontrast 3,81 : 1, teď 4,76 : 1. Test kontrastu nad živým pozadím skrýval i pásy pozadí a počítal s bílým textem, proto to nehlásil; teď měří skutečnou barvu textu nad viditelnými pásy na telefonu, tabletu a počítači v obou motivech.
 - Nainstalovaná aplikace (z plochy) se nezvětšuje dvěma prsty ani dvojitým klepnutím (`touch-action: pan-x pan-y`), v kartě prohlížeče zvětšování zůstává. Text v nainstalované aplikaci tedy zvětšit nejde a kritérium WCAG 1.4.4 je splněné jen v prohlížeči.
-- Rust server: paměť procesu rostla na 171–183 MB po 10–11 sběrech (alokátor glibc drží uvolněnou paměť v několika arénách, ne únik); startovací skript od 19. 12. nastavuje `MALLOC_ARENA_MAX=1` (`e5533a8`); po opravě je paměť po třech sběrech 65–67 MB a neroste.
+- Rust server: paměť procesu rostla na 171–183 MB po 10–11 sběrech (alokátor glibc drží uvolněnou paměť v několika arénách, ne únik); startovací skript od 19. 12. nastavuje `MALLOC_ARENA_MAX=1` (`e5533a8`); po opravě je paměť kolem 65 MB i po desítkách sběrů a neroste.
 - Rozdíly proti Node nalezené rozdílovým testem (řazení podle ICU, data jako ve V8, těla požadavků a statické soubory jako v Expressu, limity pokusů, prázdný segment cesty čtecího API a řídicí znaky v ID).
+
+### Ověřeno provozem 19.–31. 12.
+- 579 sběrů a běhů upozornění bez jediného selhání, cron z panelu hostingu (záloha 3:20, úklid 2:17) každou noc, dva restarty pm2 ze strany hostingu bez zásahu a bez vynechaného sběru, čtení rozvrhů přes přelom roku.
 
 ### Neověřeno
 - Opravy vzhledu z 19. 12. a oznámení o stěhování na skutečných telefonech (iOS, Android), skutečné doručení upozornění z Rust serveru na zařízení.
