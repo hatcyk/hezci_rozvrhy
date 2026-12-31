@@ -84,12 +84,18 @@ Vercelu by ho po odeslání odpovědi platforma zmrazila, proto tam bez
    stránka aktuálního nebo příštího týdne uloží (bez porovnání, tedy bez
    upozornění) ještě ve dvou případech: všechny uložené hodiny leží na dnech,
    které stránka označuje jako volno; nebo uložený týden už skončil, je aspoň
-   6 hodin po pondělní půlnoci, uložený příští týden pro ten týden hodiny
-   nemá a takových stránek je v běhu u daného druhu rozvrhu nejvýš
-   max(5, 15 %). Hromadně prázdné stránky se dál berou jako závada Bakalářů
-   a starý snímek zůstane. Aktuální rozvrh třídy, kterému by stálý rozvrh
-   doplnil odpadlé hodiny, zůstává také. Do té doby rozvrh s opravdu prázdným
-   týdnem ukazoval poslední neprázdný (21.–27. 12. 2026 takto 13 rozvrhů).
+   6 hodin po pondělní půlnoci a takových stránek je v běhu u daného druhu
+   rozvrhu nejvýš max(5, 15 %). V obou případech jen tehdy, když uložený
+   příští týden pro ten týden hodiny nemá. Hromadně prázdné stránky se dál
+   berou jako závada Bakalářů a starý snímek zůstane. Aktuální rozvrh třídy
+   se takto nepřijímá nikdy (stránce třídy se doplňují odpadlé hodiny ze
+   stálého rozvrhu a ty by se staly základem porovnání). Prázdná stránka se
+   navíc nikdy neporovnává s uloženým příštím týdnem a po uloženém prázdném
+   týdnu se s ním neporovnávají ani další stránky téhož týdne: prázdná
+   stránka tedy nikdy nevyvolá upozornění, ani tam, kde stráž nemá co držet
+   (po týdnu prázdnin). Cenou je, že změny proti prázdnému stavu se v tom
+   týdnu nehlásí. Do té doby rozvrh s opravdu prázdným týdnem ukazoval
+   poslední neprázdný (21.–27. 12. 2026 takto 13 rozvrhů).
 6. **Zápis** `timetables/{Typ}_{id}_{Actual|Next|Permanent}` =
    `{ type, id, name, scheduleType, weekStart, daysOff, data, lessonCount, lastUpdate }`,
    jen když se obsah změnil.
@@ -408,10 +414,10 @@ Těla se validují v `routes/validation.js`.
 | `npm run test:coverage` | pokrytí `backend/**` a `routes/**` | celkem 85,3 % řádků / 84,1 % větví (15. 11.); po složkách ze 4. 11.: `backend/` 90,7 % / 85,4 %, `routes/` 66,3 % / 76,7 % (nejméně `debug.js`, `groups.js`, `fcm.js`) |
 | `npm run test:e2e` (Playwright 1.64, axe-core 4.14, `test/e2e/*.spec.js`) | 93 scénářů × projekty mobil (390×844) a desktop (1440×900): start a vykreslení, Přehled a Den, přepínání týdne a druhu, hledání (diakritika, klávesnice, skupiny), oblíbené, pohledy a historie, rozvržení a převod starých, klávesnice na blocích hodin, dialogy (fokus, Esc), Změny, Volné učebny, Společné volno, kiosk, sdílení, offline, přepnutí na příští týden přes `page.clock`, XSS, vynucená CSP, axe WCAG 2.2 AA ve 27 stavech (13 obrazovek × 2 režimy + kiosk) | 164 prošlo, 22 přeskočeno (scénáře jen pro jeden projekt), axe 0 porušení, CSP 0 porušení |
 
-Stav k 31. 12. 2026: `npm test` 1 011 testů, 1 010 prošlo (jediné selhání, test
+Stav k 31. 12. 2026: `npm test` 1 022 testů, 1 021 prošlo (jediné selhání, test
 licence ve spritu ikon, je známé: v pracovní kopii chybí balík `lucide-static`);
 Playwright 910 testů, 747 prošlo, 163 přeskočeno, 0 selhalo (19. 12.); `cargo test`
-3 158 testů bez selhání.
+3 169 testů bez selhání.
 Skripty pro hosting (`deploy/hestia/*.sh`) mají vlastní testy s náhradami za pm2,
 Firebase a Bakaláře (`test/hestia-rust.test.js`, 20 testů, běží i v CI na Ubuntu).
 Rust server navíc hlídá rozdílový test `tools/compare/run.js` (3.5).
