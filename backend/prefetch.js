@@ -8,7 +8,9 @@ const axios = require('axios');
 const cheerio = require('cheerio');
 const { getFirestore } = require('./firebase-admin-init');
 const { detectTimetableChanges, selectComparisonBaseline } = require('./change-detector');
-const { parseTimetablePage, standardizeGroupName, addRemovedLessonsFromPermanent } = require('./bakalari-parser');
+const {
+    parseTimetablePage, standardizeGroupName, addRemovedLessonsFromPermanent, dayOffIndexes, mondayOf, addDaysIso,
+} = require('./bakalari-parser');
 const { buildChangesAggregate, buildFreeRoomsAggregate, sameAggregateContent, stableStringify } = require('./aggregates');
 const { formatPragueTime } = require('./timezone-manager');
 
@@ -358,6 +360,53 @@ function runStatus({ totalRequests = 0, errorCount = 0, emptyGuarded = 0 }, last
     return errorCount + emptyGuarded > totalRequests * PARTIAL_FAILURE_RATIO ? 'partial' : 'ok';
 }
 
+// An empty page is far more often a glitch than a week without lessons, so it
+// does not replace a non-empty snapshot (the guard in prefetchAllData). Without
+// exceptions a teacher or room with a really empty week kept showing its last
+// non-empty one until a week of holidays came (21.-27. 12. 2026: 13 Actual
+// timetables all week). The page replaces it when it explains the empty week:
+//  - 'days_off': every stored lesson falls on a day the page marks as a day off;
+//  - 'week_ended': the stored week is over and the page is about a later week,
+//    but not in the first hours of Monday (the new week may not be published
+//    yet), not for an Actual whose stored Next of that week has lessons, and not
+//    when many pages do it in one run: on 21. 12. 2026 ~102 of 147 Next pages
+//    came back empty for 2.5 hours.
+const EMPTY_WEEK_GRACE_HOURS = 6;
+const EMPTY_WEEK_MASS_MIN = 5;
+const EMPTY_WEEK_MASS_PERCENT = 15;
+
+/** Most 'week_ended' pages of one schedule type a run accepts: max(5, 15 % of its tasks of that type). */
+function emptyWeekLimit(taskCount) {
+    return Math.max(EMPTY_WEEK_MASS_MIN, Math.floor(taskCount * EMPTY_WEEK_MASS_PERCENT / 100));
+}
+
+/**
+ * Why an empty page may replace the non-empty snapshot `previous` (see above).
+ * @param {Object} args
+ * @param {'Actual'|'Next'|'Permanent'} args.scheduleType
+ * @param {{ weekStart: String|null, daysOff: Array }} args.page - the page without lessons
+ * @param {{ lessons: Array, weekStart: String|null }} args.previous - stored snapshot with lessons
+ * @param {{ lessons: Array, weekStart: String|null }|null} args.previousNext - stored Next of the entity (Actual)
+ * @param {String} args.runMonday - Monday of the week of the run, Prague time ('YYYY-MM-DD')
+ * @param {Boolean} args.graceOver - at least EMPTY_WEEK_GRACE_HOURS after Monday 0:00 of that week
+ * @returns {{ reason: 'days_off' } | { reason: 'week_ended', storedWeek: String, targetWeek: String } | null}
+ */
+function emptyPageReason({ scheduleType, page, previous, previousNext, runMonday, graceOver }) {
+    if (scheduleType !== 'Actual' && scheduleType !== 'Next') return null;
+    const offDays = dayOffIndexes(page.daysOff);
+    if (offDays.size > 0 && previous.lessons.every(lesson => !!lesson && offDays.has(lesson.day))) {
+        return { reason: 'days_off' };
+    }
+    // A page without dates is about the week of the run (Next: the week after).
+    const targetWeek = page.weekStart || (scheduleType === 'Next' ? addDaysIso(runMonday, 7) : runMonday);
+    const storedWeek = typeof previous.weekStart === 'string' && mondayOf(previous.weekStart) ? previous.weekStart : null;
+    if (!graceOver || !storedWeek || !targetWeek || storedWeek >= targetWeek) return null;
+    // The Next of that week had lessons: they exist, the empty page is suspect.
+    if (scheduleType === 'Actual' && previousNext && previousNext.weekStart === targetWeek
+        && previousNext.lessons.length > 0) return null;
+    return { reason: 'week_ended', storedWeek, targetWeek };
+}
+
 /**
  * Fetch definitions (classes, teachers, rooms) from Bakalari
  * Same logic as current /api/definitions endpoint
@@ -572,6 +621,7 @@ async function prefetchAllData(options = {}) {
         changesDetected: 0,
         comparisonsSkipped: 0,
         emptyGuarded: 0,
+        emptyAccepted: 0,
         aggregatesWritten: 0,
     };
     const finish = (status, extra = {}) => ({
@@ -805,8 +855,202 @@ async function prefetchAllData(options = {}) {
         let raster = []; // lesson numbers of the Bakaláři hour raster, for freeRooms
         let lastTaskError = null;
 
+        // Empty pages (emptyPageReason): the week of the run in Prague time, and the
+        // 'week_ended' pages, which are decided after the last task.
+        const runMonday = mondayOf(formatPragueTime(now, 'yyyy-MM-dd'));
+        const hoursIntoWeek = (Number(formatPragueTime(now, 'i')) - 1) * 24 + Number(formatPragueTime(now, 'H'));
+        const emptyWeekGraceOver = hoursIntoWeek >= EMPTY_WEEK_GRACE_HOURS;
+        const endedWeekPages = new Map(); // docKey -> { task, docKey, page, previous, verdict, progress, label }
+
         console.log(`\n📚 Processing ${totalExpectedRequests} timetables with ${CONCURRENT_REQUESTS} parallel requests...`);
         console.log(`⏱️  Estimated time: ~${Math.ceil(totalExpectedRequests / CONCURRENT_REQUESTS * 0.5 / 60)} minutes\n`);
+
+        /** Week, days off and lessons of a page as they are stored. */
+        const preparePage = (task, page) => {
+            const weekStart = task.scheduleType === 'Permanent' ? null : (page.weekStart || null);
+            const daysOff = task.scheduleType === 'Permanent' ? [] : (page.daysOff || []);
+            let timetableData = page.lessons;
+
+            // For Actual schedules of Classes, add removed lessons from Permanent schedule
+            // This ensures removed group lessons are displayed with strikethrough.
+            let permanentLessons = null;
+            if (task.scheduleType === 'Actual' && task.type === 'Class') {
+                const permanent = latestSnapshots.get(`${task.type}_${task.entity.id}_Permanent`);
+                permanentLessons = permanent && permanent.lessons.length ? permanent.lessons : null;
+                if (permanentLessons) {
+                    timetableData = addRemovedLessonsFromPermanent(timetableData, permanentLessons, { weekStart, daysOff });
+                }
+            }
+            return { weekStart, daysOff, timetableData, permanentLessons };
+        };
+
+        /**
+         * Compare a prepared page with the snapshot of the same week (unless
+         * `compare` is false), store the snapshot when its content changed, count
+         * and log it.
+         */
+        const storePage = async (task, prepared, { docKey, previous, progress, label, compare = true }) => {
+            const { weekStart, daysOff, timetableData, permanentLessons } = prepared;
+
+            let note = '';
+            let changeWrite = null; // { ref, data, count } stored together with the snapshot below
+            if (!compare) {
+                note = ', not compared: empty page accepted';
+            } else {
+                // S2: compare only snapshots of the same week
+                const { baseline, source, reason } = selectComparisonBaseline({
+                    scheduleType: task.scheduleType,
+                    newWeekStart: weekStart,
+                    previous,
+                    previousNext: task.scheduleType === 'Actual'
+                        ? previousSnapshots.get(`${task.type}_${task.entity.id}_Next`) ?? null
+                        : null,
+                });
+
+                if (baseline) {
+                    const metadata = {
+                        type: task.type,
+                        id: task.entity.id,
+                        name: task.entity.name,
+                        scheduleType: task.scheduleType
+                    };
+
+                    // The old Next snapshot never got the cancelled lessons from the
+                    // permanent schedule; add them the same way so both sides match.
+                    // Same week, so the days off of this download apply when the old
+                    // snapshot was stored before days off were recorded.
+                    const baseLessons = source === 'previousNext' && permanentLessons
+                        ? addRemovedLessonsFromPermanent(baseline.lessons, permanentLessons, {
+                            weekStart, daysOff: baseline.daysOff || daysOff,
+                        })
+                        : baseline.lessons;
+
+                    const changes = detectTimetableChanges(baseLessons, timetableData, metadata, {
+                        oldWeekStart: baseline.weekStart ?? null,
+                        newWeekStart: weekStart,
+                    });
+
+                    // Detected changes: written below, in one batch with the snapshot
+                    if (changes.length > 0) {
+                        changeWrite = {
+                            ref: db.collection('changes').doc(changeDocId(docKey, baseline, weekStart, changes)),
+                            data: {
+                                timetable: metadata,
+                                weekStart,
+                                changes: changes,
+                                timestamp: new Date().toISOString(),
+                                sent: false
+                            },
+                            count: changes.length,
+                            vsNext: source === 'previousNext',
+                        };
+                    }
+                } else if (previous && previous.lessons.length > 0) {
+                    // e.g. the first run after deploying S2 ('previous_without_week'), or
+                    // a new Next week ('week_changed'): nothing comparable, nothing reported.
+                    stats.comparisonsSkipped++;
+                    note = `, not compared: ${reason}`;
+                }
+            }
+
+            // Write only if the content differs (lessons or week). Key order
+            // independent, since Firestore does not promise to keep it.
+            const isDataIdentical = previous
+                && (previous.weekStart ?? null) === weekStart
+                && stableStringify(previous.daysOff || []) === stableStringify(daysOff)
+                && stableStringify(previous.lessons) === stableStringify(timetableData);
+
+            const snapshotRef = db.collection('timetables').doc(docKey);
+            const snapshotDoc = isDataIdentical ? null : {
+                type: task.type,
+                id: task.entity.id,
+                name: task.entity.name,
+                scheduleType: task.scheduleType,
+                weekStart,
+                // Holidays of this week ({day, date, name}): the app can label the
+                // day and the reminder job skips it.
+                daysOff,
+                data: timetableData,
+                lessonCount: timetableData.length,
+                lastUpdate: new Date().toISOString(),
+            };
+
+            // The change document and the snapshot it was computed from go in
+            // ONE batch: with two separate writes a failed snapshot write left
+            // the old snapshot behind and the next run reported (and sent) the
+            // same change again. create(): the ID is deterministic, so a change
+            // another (overlapping) run already stored is not stored twice.
+            if (changeWrite) {
+                try {
+                    const batch = db.batch();
+                    batch.create(changeWrite.ref, changeWrite.data);
+                    if (snapshotDoc) batch.set(snapshotRef, snapshotDoc);
+                    await batch.commit();
+                    stats.changeDocs++;
+                    stats.changesDetected += changeWrite.count;
+                    console.log(`${progress} 🔔 ${changeWrite.count} changes detected for ${task.entity.name}` +
+                        (changeWrite.vsNext ? ' (vs. last run\'s Next of the same week)' : ''));
+                } catch (error) {
+                    if (!isAlreadyExists(error)) throw error;
+                    console.log(`${progress} ⏭️  ${label}: changes already recorded by another run`);
+                    if (snapshotDoc) await snapshotRef.set(snapshotDoc);
+                }
+            } else if (snapshotDoc) {
+                await snapshotRef.set(snapshotDoc);
+            }
+
+            if (snapshotDoc) {
+                latestSnapshots.set(docKey, { lessons: timetableData, weekStart, daysOff });
+                stats.timetablesWritten++;
+                stats.successCount++;
+                console.log(`${progress} ✅ ${label} (Updated${note})`);
+            } else {
+                stats.writesSkipped++;
+                stats.successCount++;
+                console.log(`${progress} ⏭️  ${label} (No changes, skipped write${note})`);
+            }
+        };
+
+        /** The guard: the empty page does not replace the stored snapshot. */
+        const keepSnapshot = ({ previous, progress, label }, why = '') => {
+            stats.emptyGuarded++;
+            stats.successCount++;
+            console.warn(`${progress} 🛡️  ${label}: empty page, keeping the previous snapshot ` +
+                `(${previous.lessons.length} lessons), no changes reported${why}`);
+        };
+
+        /**
+         * Store an empty page that `verdict` explains (emptyPageReason), without
+         * comparing it: against the Next of the same week it would report every
+         * lesson as cancelled. Only when the stored snapshot gets no lessons: such
+         * a snapshot is never a comparison baseline (selectComparisonBaseline), so
+         * the lessons that come back later are not reported either. The Actual of
+         * a class would get the permanent schedule's lessons as cancelled ones (a
+         * baseline: lessons coming back would be reported as taking place after
+         * all), so it keeps its snapshot as before.
+         */
+        const acceptEmptyPage = async (entry) => {
+            const { task, docKey, page, previous, verdict, progress, label } = entry;
+            const why = verdict.reason === 'days_off'
+                ? 'days off'
+                : `week ${verdict.storedWeek} ended, now ${verdict.targetWeek}`;
+            const prepared = preparePage(task, page);
+            if (prepared.timetableData.length > 0) {
+                keepSnapshot(entry, ` (${why}, but the permanent schedule would fill the week with cancelled lessons)`);
+                return;
+            }
+            console.warn(`${progress} 📭 ${label}: empty page accepted (${why}), replacing the previous snapshot ` +
+                `(${previous.lessons.length} lessons), no changes reported`);
+            await storePage(task, prepared, { docKey, previous, progress, label, compare: false });
+            stats.emptyAccepted++;
+        };
+
+        const taskFailed = (task, progress, label, error) => {
+            stats.errorCount++;
+            lastTaskError = error;
+            if (task.scheduleType === 'Permanent') failedPermanent.push(`${task.type}_${task.entity.id}_Permanent`);
+            console.error(`${progress} ❌ ${label}: ${error.message}`);
+        };
 
         // Process tasks in parallel batches
         const processBatch = async (batch) => {
@@ -829,149 +1073,30 @@ async function prefetchAllData(options = {}) {
                     // Guard for ONE timetable: an empty page replacing a non-empty
                     // snapshot is far more often a glitch (unpublished week, broken
                     // page) than a real "no lessons at all" — unless Bakaláři marks
-                    // every day of the week as a day off (holidays).
+                    // every day of the week as a day off (holidays), or the page
+                    // explains the empty week otherwise (emptyPageReason).
                     if (page.lessons.length === 0 && previous && previous.lessons.length > 0 && !page.allDaysOff) {
-                        stats.emptyGuarded++;
-                        stats.successCount++;
-                        console.warn(`${progress} 🛡️  ${label}: empty page, keeping the previous snapshot ` +
-                            `(${previous.lessons.length} lessons), no changes reported`);
+                        const verdict = emptyPageReason({
+                            scheduleType: task.scheduleType,
+                            page,
+                            previous,
+                            previousNext: task.scheduleType === 'Actual'
+                                ? previousSnapshots.get(`${task.type}_${task.entity.id}_Next`) ?? null
+                                : null,
+                            runMonday,
+                            graceOver: emptyWeekGraceOver,
+                        });
+                        const entry = { task, docKey, page, previous, verdict, progress, label };
+                        if (!verdict) keepSnapshot(entry);
+                        else if (verdict.reason === 'days_off') await acceptEmptyPage(entry);
+                        else endedWeekPages.set(docKey, entry); // decided after the last task
                         return;
                     }
 
-                    const weekStart = task.scheduleType === 'Permanent' ? null : (page.weekStart || null);
-                    const daysOff = task.scheduleType === 'Permanent' ? [] : (page.daysOff || []);
-                    let timetableData = page.lessons;
-
-                    // For Actual schedules of Classes, add removed lessons from Permanent schedule
-                    // This ensures removed group lessons are displayed with strikethrough.
-                    let permanentLessons = null;
-                    if (task.scheduleType === 'Actual' && task.type === 'Class') {
-                        const permanent = latestSnapshots.get(`${task.type}_${task.entity.id}_Permanent`);
-                        permanentLessons = permanent && permanent.lessons.length ? permanent.lessons : null;
-                        if (permanentLessons) {
-                            timetableData = addRemovedLessonsFromPermanent(timetableData, permanentLessons, { weekStart, daysOff });
-                        }
-                    }
-
-                    // S2: compare only snapshots of the same week
-                    const { baseline, source, reason } = selectComparisonBaseline({
-                        scheduleType: task.scheduleType,
-                        newWeekStart: weekStart,
-                        previous,
-                        previousNext: task.scheduleType === 'Actual'
-                            ? previousSnapshots.get(`${task.type}_${task.entity.id}_Next`) ?? null
-                            : null,
-                    });
-
-                    let note = '';
-                    let changeWrite = null; // { ref, data, count } stored together with the snapshot below
-                    if (baseline) {
-                        const metadata = {
-                            type: task.type,
-                            id: task.entity.id,
-                            name: task.entity.name,
-                            scheduleType: task.scheduleType
-                        };
-
-                        // The old Next snapshot never got the cancelled lessons from the
-                        // permanent schedule; add them the same way so both sides match.
-                        // Same week, so the days off of this download apply when the old
-                        // snapshot was stored before days off were recorded.
-                        const baseLessons = source === 'previousNext' && permanentLessons
-                            ? addRemovedLessonsFromPermanent(baseline.lessons, permanentLessons, {
-                                weekStart, daysOff: baseline.daysOff || daysOff,
-                            })
-                            : baseline.lessons;
-
-                        const changes = detectTimetableChanges(baseLessons, timetableData, metadata, {
-                            oldWeekStart: baseline.weekStart ?? null,
-                            newWeekStart: weekStart,
-                        });
-
-                        // Detected changes: written below, in one batch with the snapshot
-                        if (changes.length > 0) {
-                            changeWrite = {
-                                ref: db.collection('changes').doc(changeDocId(docKey, baseline, weekStart, changes)),
-                                data: {
-                                    timetable: metadata,
-                                    weekStart,
-                                    changes: changes,
-                                    timestamp: new Date().toISOString(),
-                                    sent: false
-                                },
-                                count: changes.length,
-                                vsNext: source === 'previousNext',
-                            };
-                        }
-                    } else if (previous && previous.lessons.length > 0) {
-                        // e.g. the first run after deploying S2 ('previous_without_week'), or
-                        // a new Next week ('week_changed'): nothing comparable, nothing reported.
-                        stats.comparisonsSkipped++;
-                        note = `, not compared: ${reason}`;
-                    }
-
-                    // Write only if the content differs (lessons or week). Key order
-                    // independent, since Firestore does not promise to keep it.
-                    const isDataIdentical = previous
-                        && (previous.weekStart ?? null) === weekStart
-                        && stableStringify(previous.daysOff || []) === stableStringify(daysOff)
-                        && stableStringify(previous.lessons) === stableStringify(timetableData);
-
-                    const snapshotRef = db.collection('timetables').doc(docKey);
-                    const snapshotDoc = isDataIdentical ? null : {
-                        type: task.type,
-                        id: task.entity.id,
-                        name: task.entity.name,
-                        scheduleType: task.scheduleType,
-                        weekStart,
-                        // Holidays of this week ({day, date, name}): the app can label the
-                        // day and the reminder job skips it.
-                        daysOff,
-                        data: timetableData,
-                        lessonCount: timetableData.length,
-                        lastUpdate: new Date().toISOString(),
-                    };
-
-                    // The change document and the snapshot it was computed from go in
-                    // ONE batch: with two separate writes a failed snapshot write left
-                    // the old snapshot behind and the next run reported (and sent) the
-                    // same change again. create(): the ID is deterministic, so a change
-                    // another (overlapping) run already stored is not stored twice.
-                    if (changeWrite) {
-                        try {
-                            const batch = db.batch();
-                            batch.create(changeWrite.ref, changeWrite.data);
-                            if (snapshotDoc) batch.set(snapshotRef, snapshotDoc);
-                            await batch.commit();
-                            stats.changeDocs++;
-                            stats.changesDetected += changeWrite.count;
-                            console.log(`${progress} 🔔 ${changeWrite.count} changes detected for ${task.entity.name}` +
-                                (changeWrite.vsNext ? ' (vs. last run\'s Next of the same week)' : ''));
-                        } catch (error) {
-                            if (!isAlreadyExists(error)) throw error;
-                            console.log(`${progress} ⏭️  ${label}: changes already recorded by another run`);
-                            if (snapshotDoc) await snapshotRef.set(snapshotDoc);
-                        }
-                    } else if (snapshotDoc) {
-                        await snapshotRef.set(snapshotDoc);
-                    }
-
-                    if (snapshotDoc) {
-                        latestSnapshots.set(docKey, { lessons: timetableData, weekStart, daysOff });
-                        stats.timetablesWritten++;
-                        stats.successCount++;
-                        console.log(`${progress} ✅ ${label} (Updated${note})`);
-                    } else {
-                        stats.writesSkipped++;
-                        stats.successCount++;
-                        console.log(`${progress} ⏭️  ${label} (No changes, skipped write${note})`);
-                    }
+                    await storePage(task, preparePage(task, page), { docKey, previous, progress, label });
 
                 } catch (error) {
-                    stats.errorCount++;
-                    lastTaskError = error;
-                    if (task.scheduleType === 'Permanent') failedPermanent.push(`${task.type}_${task.entity.id}_Permanent`);
-                    console.error(`${progress} ❌ ${label}: ${error.message}`);
+                    taskFailed(task, progress, label, error);
                 }
             }));
         };
@@ -982,6 +1107,32 @@ async function prefetchAllData(options = {}) {
         for (const part of [tasks.slice(0, permanentCount), tasks.slice(permanentCount)]) {
             for (let i = 0; i < part.length; i += CONCURRENT_REQUESTS) {
                 await processBatch(part.slice(i, i + CONCURRENT_REQUESTS));
+            }
+        }
+
+        // The 'week_ended' empty pages, once every page of the run is known: stored
+        // (not compared) when few pages of their schedule type are empty after the
+        // end of their week, all kept when many are (a glitch of Bakaláři). Before
+        // the aggregates, which are built from the stored snapshots.
+        for (const scheduleType of ['Actual', 'Next']) {
+            const ofType = tasks.filter(task => task.scheduleType === scheduleType);
+            const entries = ofType
+                .map(task => endedWeekPages.get(`${task.type}_${task.entity.id}_${scheduleType}`))
+                .filter(Boolean);
+            if (entries.length === 0) continue;
+            const limit = emptyWeekLimit(ofType.length);
+            const tooMany = entries.length > limit;
+            if (tooMany) {
+                console.warn(`⚠️  ${entries.length} ${scheduleType} timetables came back empty after their week ended ` +
+                    `(limit ${limit}) - keeping the previous snapshots, no changes reported`);
+            }
+            for (const entry of entries) {
+                try {
+                    if (tooMany) keepSnapshot(entry);
+                    else await acceptEmptyPage(entry);
+                } catch (error) {
+                    taskFailed(entry.task, entry.progress, entry.label, error);
+                }
             }
         }
 

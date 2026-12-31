@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
 
-use chrono::{DateTime, Datelike, SecondsFormat, Utc};
+use chrono::{DateTime, Datelike, SecondsFormat, Timelike, Utc};
 use futures::future::join_all;
 use regex::Regex;
 use scraper::{Html, Selector};
@@ -26,9 +26,9 @@ use crate::aggregates::{
     stable_stringify,
 };
 use crate::bakalari_parser::{
-    ChangeInfo, DayOff, Lesson, MISSING_INDEX, REMOVED_LESSON_INFO, TimetablePage,
-    add_removed_lessons_from_permanent, lenient, parse_timetable_page, removed_from_permanent,
-    removed_lesson_date, standardize_group_name,
+    ChangeInfo, DayOff, Lesson, MISSING_INDEX, REMOVED_LESSON_INFO, TimetablePage, add_days_iso,
+    add_removed_lessons_from_permanent, day_off_indexes, lenient, monday_of, parse_timetable_page,
+    removed_from_permanent, removed_lesson_date, standardize_group_name,
 };
 use crate::change_detector::{
     BaselineSource, Change, DetectOptions, Snapshot, detect_timetable_changes,
@@ -69,6 +69,13 @@ pub const PERMANENT_REFRESH_DOC: [&str; 2] = ["system", "permanentRefresh"];
 pub const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 /// A run in which more than this share of the timetables was not refreshed is 'partial'.
 pub const PARTIAL_FAILURE_RATIO: f64 = 0.1;
+/// An empty page of a later week replaces a snapshot of a week that is over only this
+/// many hours after Monday 0:00 (Prague): the new week may not be published yet.
+pub const EMPTY_WEEK_GRACE_HOURS: u32 = 6;
+/// More such pages of one schedule type in one run than max(`EMPTY_WEEK_MASS_MIN`,
+/// `EMPTY_WEEK_MASS_PERCENT` % of its tasks) are a glitch of Bakaláři: all are kept.
+pub const EMPTY_WEEK_MASS_MIN: usize = 5;
+pub const EMPTY_WEEK_MASS_PERCENT: usize = 15;
 
 /// Code of a rejected login (JS `BakalariLoginError.code`).
 const LOGIN_CODE: &str = "BAKALARI_LOGIN_FAILED";
@@ -205,6 +212,8 @@ pub struct RunStats {
     pub changes_detected: usize,
     pub comparisons_skipped: usize,
     pub empty_guarded: usize,
+    /// Empty pages stored in place of a non-empty snapshot, not compared (`empty_page_reason`).
+    pub empty_accepted: usize,
     pub aggregates_written: usize,
 }
 
@@ -1232,6 +1241,87 @@ pub fn classify_error(error: Option<&PrefetchError>) -> RunStatus {
     }
 }
 
+/// Why an empty page may replace a non-empty snapshot (`empty_page_reason`).
+///
+/// An empty page is far more often a glitch than a week without lessons, so it does not
+/// replace a non-empty snapshot (the guard in `process_task_inner`). Without exceptions a
+/// teacher or room with a really empty week kept showing its last non-empty one until a
+/// week of holidays came (21.-27. 12. 2026: 13 Actual timetables all week).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum EmptyVerdict {
+    /// Every stored lesson falls on a day the page marks as a day off.
+    DaysOff,
+    /// The stored week is over and the page is about a later week; decided after the
+    /// last task, when many pages do it in one run they are all kept (on 21. 12. 2026
+    /// ~102 of 147 Next pages came back empty for 2.5 hours).
+    WeekEnded {
+        stored_week: String,
+        target_week: String,
+    },
+}
+
+/// Most `WeekEnded` pages of one schedule type a run accepts: max(5, 15 % of its tasks
+/// of that type).
+fn empty_week_limit(task_count: usize) -> usize {
+    EMPTY_WEEK_MASS_MIN.max(task_count * EMPTY_WEEK_MASS_PERCENT / 100)
+}
+
+/// Why the empty `page` may replace the non-empty snapshot `previous`, or None (kept).
+/// `previous_next`: the stored Next of the entity (Actual); `run_monday`: Monday of the
+/// week of the run (Prague); `grace_over`: at least `EMPTY_WEEK_GRACE_HOURS` after its
+/// Monday 0:00.
+fn empty_page_reason(
+    schedule: &str,
+    page: &TimetablePage,
+    previous: &StoredSnapshot,
+    previous_next: Option<&StoredSnapshot>,
+    run_monday: &str,
+    grace_over: bool,
+) -> Option<EmptyVerdict> {
+    if schedule != "Actual" && schedule != "Next" {
+        return None;
+    }
+    let off_days = day_off_indexes(&page.days_off);
+    if !off_days.is_empty()
+        && previous
+            .snap
+            .lessons
+            .iter()
+            .all(|lesson| off_days.contains(&lesson.day))
+    {
+        return Some(EmptyVerdict::DaysOff);
+    }
+    // A page without dates is about the week of the run (Next: the week after).
+    let target_week = match page.week_start.as_deref().filter(|week| !week.is_empty()) {
+        Some(week) => Some(week.to_string()),
+        None if schedule == "Next" => add_days_iso(run_monday, 7),
+        None => Some(run_monday.to_string()),
+    };
+    let stored_week = previous
+        .snap
+        .week_start
+        .as_deref()
+        .filter(|week| monday_of(week).is_some());
+    let (Some(stored_week), Some(target_week)) = (stored_week, target_week) else {
+        return None;
+    };
+    if !grace_over || stored_week >= target_week.as_str() {
+        return None;
+    }
+    // The Next of that week had lessons: they exist, the empty page is suspect.
+    if schedule == "Actual"
+        && previous_next.is_some_and(|next| {
+            next.snap.week_start.as_deref() == Some(target_week.as_str()) && !next.raw.is_empty()
+        })
+    {
+        return None;
+    }
+    Some(EmptyVerdict::WeekEnded {
+        stored_week: stored_week.to_string(),
+        target_week,
+    })
+}
+
 /// Group names of the classes of one run, by class ID (`classGroups`).
 #[derive(Default)]
 struct GroupStage {
@@ -1473,6 +1563,8 @@ struct Shared {
     raster: Vec<i64>,
     last_task_error: Option<PrefetchError>,
     failed_permanent: Vec<String>,
+    /// Empty pages of a week that ended, decided after the last task, by document key.
+    ended_week_pages: HashMap<String, EmptyPage>,
 }
 
 struct TaskCtx<'a> {
@@ -1487,6 +1579,10 @@ struct TaskCtx<'a> {
     prefetched: HashMap<String, TimetablePage>,
     /// Snapshots before this run (read-only).
     previous: HashMap<String, StoredSnapshot>,
+    /// Monday of the week of the run, Prague time ("yyyy-MM-dd").
+    run_monday: String,
+    /// At least `EMPTY_WEEK_GRACE_HOURS` after Monday 0:00 of that week (Prague).
+    empty_week_grace_over: bool,
     shared: &'a Mutex<Shared>,
 }
 
@@ -1495,6 +1591,39 @@ struct ChangeWrite {
     data: Value,
     count: usize,
     vs_next: bool,
+}
+
+/// The timetable of a task: its document key, the stored snapshot and the start of
+/// its log lines.
+struct Slot<'b> {
+    doc_key: &'b str,
+    previous: Option<&'b StoredSnapshot>,
+    progress: &'b str,
+    label: &'b str,
+}
+
+/// A page without lessons that `empty_page_reason` lets replace the stored snapshot.
+struct EmptyPage {
+    task: Task,
+    doc_key: String,
+    page: TimetablePage,
+    previous: StoredSnapshot,
+    verdict: EmptyVerdict,
+    progress: String,
+    label: String,
+}
+
+/// Week, days off and lessons of a page as they are stored.
+struct Prepared {
+    week_start: Option<String>,
+    days_off: Vec<DayOff>,
+    /// The lessons to store, read as lessons (what the change detector and the
+    /// aggregates look at) ...
+    timetable_data: Vec<Lesson>,
+    /// ... and as values (what is written and compared, `timetableData`).
+    timetable_values: Vec<Value>,
+    /// The stored permanent schedule whose cancelled lessons were added.
+    permanent: Option<StoredSnapshot>,
 }
 
 /// One timetable task of a batch: counters, logs and the writes. Never fails.
@@ -1506,18 +1635,22 @@ async fn process_task(ctx: &TaskCtx<'_>, task: &Task) {
     };
     let label = format!("{}/{}/{}", task.kind, task.entity.name, task.schedule);
     if let Err(error) = process_task_inner(ctx, task, &progress, &label).await {
-        {
-            let mut shared = lock(ctx.shared);
-            shared.stats.error_count += 1;
-            if task.schedule == "Permanent" {
-                shared
-                    .failed_permanent
-                    .push(format!("{}_{}_Permanent", task.kind, task.entity.id));
-            }
-            shared.last_task_error = Some(error.clone());
-        }
-        error!("{progress} ❌ {label}: {}", error.message);
+        task_failed(ctx, task, &progress, &label, error);
     }
+}
+
+fn task_failed(ctx: &TaskCtx<'_>, task: &Task, progress: &str, label: &str, error: PrefetchError) {
+    {
+        let mut shared = lock(ctx.shared);
+        shared.stats.error_count += 1;
+        if task.schedule == "Permanent" {
+            shared
+                .failed_permanent
+                .push(format!("{}_{}_Permanent", task.kind, task.entity.id));
+        }
+        shared.last_task_error = Some(error.clone());
+    }
+    error!("{progress} ❌ {label}: {}", error.message);
 }
 
 async fn process_task_inner(
@@ -1548,23 +1681,66 @@ async fn process_task_inner(
     }
 
     let previous = ctx.previous.get(&doc_key);
-    // An empty page must not replace a non-empty snapshot (unless every day is a day off).
-    if page.lessons.is_empty()
-        && previous.is_some_and(|p| !p.raw.is_empty())
-        && !page.all_days_off
+    // An empty page must not replace a non-empty snapshot, unless every day is a day off
+    // or the page explains the empty week otherwise (`empty_page_reason`).
+    if let Some(stored) =
+        previous.filter(|p| page.lessons.is_empty() && !p.raw.is_empty() && !page.all_days_off)
     {
-        let kept = previous.map_or(0, |p| p.raw.len());
-        {
-            let mut shared = lock(ctx.shared);
-            shared.stats.empty_guarded += 1;
-            shared.stats.success_count += 1;
-        }
-        warn!(
-            "{progress} 🛡️  {label}: empty page, keeping the previous snapshot ({kept} lessons), no changes reported"
+        let previous_next = if task.schedule == "Actual" {
+            ctx.previous
+                .get(&format!("{}_{}_Next", task.kind, task.entity.id))
+        } else {
+            None
+        };
+        let verdict = empty_page_reason(
+            task.schedule,
+            &page,
+            stored,
+            previous_next,
+            &ctx.run_monday,
+            ctx.empty_week_grace_over,
         );
+        match verdict {
+            None => keep_snapshot(ctx, stored, progress, label, ""),
+            Some(verdict) => {
+                let entry = EmptyPage {
+                    task: task.clone(),
+                    doc_key,
+                    page,
+                    previous: stored.clone(),
+                    verdict,
+                    progress: progress.to_string(),
+                    label: label.to_string(),
+                };
+                if entry.verdict == EmptyVerdict::DaysOff {
+                    accept_empty_page(ctx, &entry).await?;
+                } else {
+                    // decided after the last task
+                    lock(ctx.shared)
+                        .ended_week_pages
+                        .insert(entry.doc_key.clone(), entry);
+                }
+            }
+        }
         return Ok(());
     }
 
+    let prepared = prepare_page(ctx, task, &page)?;
+    let slot = Slot {
+        doc_key: &doc_key,
+        previous,
+        progress,
+        label,
+    };
+    store_page(ctx, task, &slot, prepared, true).await
+}
+
+/// Week, days off and lessons of a page as they are stored.
+fn prepare_page(
+    ctx: &TaskCtx<'_>,
+    task: &Task,
+    page: &TimetablePage,
+) -> Result<Prepared, PrefetchError> {
     let is_permanent = task.schedule == "Permanent";
     let week_start: Option<String> = if is_permanent {
         None
@@ -1576,8 +1752,6 @@ async fn process_task_inner(
     } else {
         page.days_off.clone()
     };
-    // The lessons to store: as values (what is written and compared, `timetableData`)
-    // and read as lessons (what the change detector and the aggregates look at).
     let mut timetable_data: Vec<Lesson> = page.lessons.clone();
     let mut timetable_values: Vec<Value> = timetable_data.iter().map(to_json).collect();
 
@@ -1614,83 +1788,118 @@ async fn process_task_inner(
             permanent = Some(stored);
         }
     }
+    Ok(Prepared {
+        week_start,
+        days_off,
+        timetable_data,
+        timetable_values,
+        permanent,
+    })
+}
 
-    let previous_next = if task.schedule == "Actual" {
-        ctx.previous
-            .get(&format!("{}_{}_Next", task.kind, task.entity.id))
-    } else {
-        None
-    };
-    let baseline = select_comparison_baseline(
-        task.schedule,
-        week_start.as_deref(),
-        previous.map(|p| &p.snap),
-        previous_next.map(|p| &p.snap),
-    );
-    let base_stored: Option<&StoredSnapshot> = match (baseline.baseline, baseline.source) {
-        (Some(_), Some(BaselineSource::Same)) => previous,
-        (Some(_), Some(BaselineSource::PreviousNext)) => previous_next,
-        _ => None,
-    };
+/// Compare a prepared page with the snapshot of the same week (unless `compare` is
+/// false), store the snapshot when its content changed, count and log it.
+async fn store_page(
+    ctx: &TaskCtx<'_>,
+    task: &Task,
+    slot: &Slot<'_>,
+    prepared: Prepared,
+    compare: bool,
+) -> Result<(), PrefetchError> {
+    let Slot {
+        doc_key,
+        previous,
+        progress,
+        label,
+    } = *slot;
+    let Prepared {
+        week_start,
+        days_off,
+        timetable_data,
+        timetable_values,
+        permanent,
+    } = prepared;
 
     let mut note = String::new();
     let mut change_write: Option<ChangeWrite> = None;
-    if let Some(base) = base_stored {
-        if base.has_null {
-            return Err(null_lesson_error("day"));
-        }
-        let metadata = json!({
-            "type": task.kind,
-            "id": task.entity.id,
-            "name": task.entity.name,
-            "scheduleType": task.schedule,
-        });
-        // The old Next snapshot never got the cancelled lessons; add them the same way.
-        let base_lessons = match (&permanent, baseline.source) {
-            (Some(permanent), Some(BaselineSource::PreviousNext)) => {
-                let base_days_off = base.typed_days_off();
-                add_removed_lessons_from_permanent(
-                    &base.snap.lessons,
-                    &permanent.snap.lessons,
-                    week_start.as_deref(),
-                    base_days_off.as_deref().unwrap_or(days_off.as_slice()),
-                )
-            }
-            _ => base.snap.lessons.clone(),
+    if !compare {
+        note = ", not compared: empty page accepted".to_string();
+    } else {
+        let previous_next = if task.schedule == "Actual" {
+            ctx.previous
+                .get(&format!("{}_{}_Next", task.kind, task.entity.id))
+        } else {
+            None
         };
-        let changes = detect_timetable_changes(
-            &base_lessons,
-            &timetable_data,
-            &metadata,
-            &DetectOptions {
-                old_week_start: Some(base.snap.week_start.clone()),
-                new_week_start: Some(week_start.clone()),
-            },
-            ctx.clock.now(),
+        let baseline = select_comparison_baseline(
+            task.schedule,
+            week_start.as_deref(),
+            previous.map(|p| &p.snap),
+            previous_next.map(|p| &p.snap),
         );
-        if !changes.is_empty() {
-            let count = changes.len();
-            let path = format!(
-                "changes/{}",
-                change_doc_id(&doc_key, base, week_start.as_deref(), &changes)
-            );
-            change_write = Some(ChangeWrite {
-                path,
-                data: json!({
-                    "timetable": metadata,
-                    "weekStart": week_start,
-                    "changes": changes,
-                    "timestamp": iso(ctx.clock.now()),
-                    "sent": false,
-                }),
-                count,
-                vs_next: baseline.source == Some(BaselineSource::PreviousNext),
+        let base_stored: Option<&StoredSnapshot> = match (baseline.baseline, baseline.source) {
+            (Some(_), Some(BaselineSource::Same)) => previous,
+            (Some(_), Some(BaselineSource::PreviousNext)) => previous_next,
+            _ => None,
+        };
+
+        if let Some(base) = base_stored {
+            if base.has_null {
+                return Err(null_lesson_error("day"));
+            }
+            let metadata = json!({
+                "type": task.kind,
+                "id": task.entity.id,
+                "name": task.entity.name,
+                "scheduleType": task.schedule,
             });
+            // The old Next snapshot never got the cancelled lessons; add them the same way.
+            let base_lessons = match (&permanent, baseline.source) {
+                (Some(permanent), Some(BaselineSource::PreviousNext)) => {
+                    let base_days_off = base.typed_days_off();
+                    add_removed_lessons_from_permanent(
+                        &base.snap.lessons,
+                        &permanent.snap.lessons,
+                        week_start.as_deref(),
+                        base_days_off.as_deref().unwrap_or(days_off.as_slice()),
+                    )
+                }
+                _ => base.snap.lessons.clone(),
+            };
+            let changes = detect_timetable_changes(
+                &base_lessons,
+                &timetable_data,
+                &metadata,
+                &DetectOptions {
+                    old_week_start: Some(base.snap.week_start.clone()),
+                    new_week_start: Some(week_start.clone()),
+                },
+                ctx.clock.now(),
+            );
+            if !changes.is_empty() {
+                let count = changes.len();
+                let path = format!(
+                    "changes/{}",
+                    change_doc_id(doc_key, base, week_start.as_deref(), &changes)
+                );
+                change_write = Some(ChangeWrite {
+                    path,
+                    data: json!({
+                        "timetable": metadata,
+                        "weekStart": week_start,
+                        "changes": changes,
+                        "timestamp": iso(ctx.clock.now()),
+                        "sent": false,
+                    }),
+                    count,
+                    vs_next: baseline.source == Some(BaselineSource::PreviousNext),
+                });
+            }
+        } else if previous.is_some_and(|p| !p.raw.is_empty()) {
+            // e.g. the first run after the change of the format, or a new Next week.
+            lock(ctx.shared).stats.comparisons_skipped += 1;
+            note = format!(", not compared: {}", baseline.reason);
         }
-    } else if previous.is_some_and(|p| !p.raw.is_empty()) {
-        // e.g. the first run after the change of the format, or a new Next week.
-        lock(ctx.shared).stats.comparisons_skipped += 1;
-        note = format!(", not compared: {}", baseline.reason);
     }
 
     // Write only if the content differs (lessons, week or days off), compared as stored.
@@ -1780,7 +1989,7 @@ async fn process_task_inner(
                 days_off: Some(days_off_values),
                 last_update: Value::Null,
             };
-            shared.latest.insert(doc_key, written);
+            shared.latest.insert(doc_key.to_string(), written);
             shared.stats.timetables_written += 1;
             shared.stats.success_count += 1;
         }
@@ -1794,6 +2003,107 @@ async fn process_task_inner(
         info!("{progress} ⏭️  {label} (No changes, skipped write{note})");
     }
     Ok(())
+}
+
+/// The guard: the empty page does not replace the stored snapshot.
+fn keep_snapshot(
+    ctx: &TaskCtx<'_>,
+    previous: &StoredSnapshot,
+    progress: &str,
+    label: &str,
+    why: &str,
+) {
+    {
+        let mut shared = lock(ctx.shared);
+        shared.stats.empty_guarded += 1;
+        shared.stats.success_count += 1;
+    }
+    let kept = previous.raw.len();
+    warn!(
+        "{progress} 🛡️  {label}: empty page, keeping the previous snapshot ({kept} lessons), no changes reported{why}"
+    );
+}
+
+/// Store an empty page that its verdict explains, without comparing it: against the
+/// Next of the same week it would report every lesson as cancelled. Only when the
+/// stored snapshot gets no lessons: such a snapshot is never a comparison baseline
+/// (`select_comparison_baseline`), so the lessons that come back later are not reported
+/// either. The Actual of a class would get the permanent schedule's lessons as cancelled
+/// ones (a baseline: lessons coming back would be reported as taking place after all),
+/// so it keeps its snapshot as before.
+async fn accept_empty_page(ctx: &TaskCtx<'_>, entry: &EmptyPage) -> Result<(), PrefetchError> {
+    let why = match &entry.verdict {
+        EmptyVerdict::DaysOff => "days off".to_string(),
+        EmptyVerdict::WeekEnded {
+            stored_week,
+            target_week,
+        } => format!("week {stored_week} ended, now {target_week}"),
+    };
+    let prepared = prepare_page(ctx, &entry.task, &entry.page)?;
+    if !prepared.timetable_data.is_empty() {
+        let why = format!(
+            " ({why}, but the permanent schedule would fill the week with cancelled lessons)"
+        );
+        keep_snapshot(ctx, &entry.previous, &entry.progress, &entry.label, &why);
+        return Ok(());
+    }
+    warn!(
+        "{} 📭 {}: empty page accepted ({why}), replacing the previous snapshot ({} lessons), no changes reported",
+        entry.progress,
+        entry.label,
+        entry.previous.raw.len()
+    );
+    let slot = Slot {
+        doc_key: &entry.doc_key,
+        previous: Some(&entry.previous),
+        progress: &entry.progress,
+        label: &entry.label,
+    };
+    store_page(ctx, &entry.task, &slot, prepared, false).await?;
+    lock(ctx.shared).stats.empty_accepted += 1;
+    Ok(())
+}
+
+/// The `WeekEnded` empty pages, once every page of the run is known: stored (not
+/// compared) when few pages of their schedule type are empty after the end of their
+/// week, all kept when many are (a glitch of Bakaláři). Before the aggregates, which
+/// are built from the stored snapshots.
+async fn settle_ended_week_pages(ctx: &TaskCtx<'_>, tasks: &[Task]) {
+    let mut ended = std::mem::take(&mut lock(ctx.shared).ended_week_pages);
+    for schedule in ["Actual", "Next"] {
+        let of_type: Vec<&Task> = tasks
+            .iter()
+            .filter(|task| task.schedule == schedule)
+            .collect();
+        let entries: Vec<EmptyPage> = of_type
+            .iter()
+            .filter_map(|task| {
+                ended.remove(&format!("{}_{}_{schedule}", task.kind, task.entity.id))
+            })
+            .collect();
+        if entries.is_empty() {
+            continue;
+        }
+        let limit = empty_week_limit(of_type.len());
+        let too_many = entries.len() > limit;
+        if too_many {
+            warn!(
+                "⚠️  {} {schedule} timetables came back empty after their week ended (limit {limit}) - keeping the previous snapshots, no changes reported",
+                entries.len()
+            );
+        }
+        for entry in &entries {
+            let result = if too_many {
+                keep_snapshot(ctx, &entry.previous, &entry.progress, &entry.label, "");
+                Ok(())
+            } else {
+                accept_empty_page(ctx, entry).await
+            };
+            if let Err(error) = result {
+                task_failed(ctx, &entry.task, &entry.progress, &entry.label, error);
+            }
+        }
+    }
 }
 
 /// Snapshots of one kind of entities, as the aggregates read them.
@@ -2067,6 +2377,9 @@ async fn run_prefetch(
         latest,
         ..Shared::default()
     };
+    // Empty pages (`empty_page_reason`): the week of the run in Prague time.
+    let prague = get_prague_time(now);
+    let hours_into_week = prague.weekday().num_days_from_monday() * 24 + prague.hour();
     let ctx = TaskCtx {
         session,
         store,
@@ -2075,6 +2388,8 @@ async fn run_prefetch(
         total_expected,
         prefetched: groups.prefetched,
         previous,
+        run_monday: monday_of(&format_prague_time(now, "yyyy-MM-dd")).unwrap_or_default(),
+        empty_week_grace_over: hours_into_week >= EMPTY_WEEK_GRACE_HOURS,
         shared,
     };
     // The permanent tasks finish before the first Actual/Next batch starts.
@@ -2084,6 +2399,7 @@ async fn run_prefetch(
             join_all(chunk.iter().map(|task| process_task(&ctx, task))).await;
         }
     }
+    settle_ended_week_pages(&ctx, &tasks).await;
 
     // Remember today's re-check and what is left to retry.
     let failed_permanent: Vec<String> = {
@@ -4131,5 +4447,524 @@ mod tests {
             })
             .unwrap_or_default();
         assert_eq!(removed, vec!["Matematika".to_string()]);
+    }
+
+    // ---------------------------------------------------------------- empty weeks
+
+    const W48: &str = "2026-11-23";
+    // Week 47, Prague time (CET = UTC+1)
+    const MON47_0559: &str = "2026-11-16T04:59:00Z";
+    const MON47_0600: &str = "2026-11-16T05:00:00Z";
+    const TUE47: &str = "2026-11-17T09:00:00Z";
+
+    fn at(text: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(text)
+            .expect("rfc3339")
+            .with_timezone(&Utc)
+    }
+
+    async fn run_at(env: &Env, now: &str) -> PrefetchResult {
+        prefetch_all_data(
+            &env.state,
+            PrefetchOptions {
+                now: Some(at(now)),
+                retry_delay_ms: Some(0),
+            },
+        )
+        .await
+    }
+
+    /// A counter of the result as it is serialized (`emptyAccepted`, ...); 0 when absent.
+    fn counter(result: &PrefetchResult, key: &str) -> u64 {
+        to_json(result)
+            .get(key)
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+    }
+
+    fn put(docs: &mut Vec<(String, Value)>, path: &str, value: Value) {
+        docs.retain(|(p, _)| p != path);
+        docs.push((path.to_string(), value));
+    }
+
+    fn html(text: String) -> Body {
+        Body::Html(text)
+    }
+
+    /// Pages one week after `default_pages()`: Actual = week 47, Next = week 48.
+    fn week47_pages(extra: Vec<(&str, Body)>) -> HashMap<String, Body> {
+        let n = n47();
+        let mut pages = default_pages();
+        for (key, body) in [
+            ("Actual/Class/C1", html(page_html(Some(W47), &n, &[]))),
+            ("Next/Class/C1", html(page_html(Some(W48), &n, &[]))),
+            (
+                "Actual/Teacher/T1",
+                html(page_html(Some(W47), &n[..1], &[])),
+            ),
+            ("Next/Teacher/T1", html(page_html(Some(W48), &n[..1], &[]))),
+            ("Actual/Room/R1", html(page_html(Some(W47), &n[..1], &[]))),
+            ("Next/Room/R1", html(page_html(Some(W48), &n[..1], &[]))),
+            ("Actual/Room/R2", html(page_html(Some(W47), &n[1..2], &[]))),
+            ("Next/Room/R2", html(page_html(Some(W48), &n[1..2], &[]))),
+        ]
+        .into_iter()
+        .chain(extra)
+        {
+            pages.insert(key.to_string(), body);
+        }
+        pages
+    }
+
+    fn room(lessons: &[TestLesson], schedule: &str, week: &str) -> Value {
+        stored_doc("Room", "R1", schedule, lessons, Some(week), true, None)
+    }
+
+    /// `initial_docs` during week 47: room A101 still holds week 46, its Next of week 47 was empty.
+    fn week47_docs() -> Vec<(String, Value)> {
+        let a = a46();
+        let mut docs = initial_docs(true);
+        put(
+            &mut docs,
+            "timetables/Room_R1_Actual",
+            room(&[a[0].clone(), a[2].clone()], "Actual", W46),
+        );
+        put(&mut docs, "timetables/Room_R1_Next", room(&[], "Next", W47));
+        docs
+    }
+
+    async fn week47_env(extra: Vec<(&str, Body)>, docs: Vec<(String, Value)>) -> Env {
+        env(
+            FakeBakalari::new(week47_pages(extra), Mode::Ok, Mode::Ok),
+            test_config(&[]),
+            docs,
+        )
+        .await
+    }
+
+    fn empty_page(week: &str, day_off: &[usize]) -> Body {
+        html(page_html(Some(week), &[], day_off))
+    }
+
+    /// Lines the run logged (tracing, current thread).
+    #[derive(Clone, Default)]
+    struct Logs(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Logs {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            lock(&self.0).extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Logs {
+        fn capture(&self) -> tracing::subscriber::DefaultGuard {
+            crate::test_log::reliable_scoped_capture();
+            let sink = self.clone();
+            let subscriber = tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_writer(move || sink.clone())
+                .finish();
+            tracing::subscriber::set_default(subscriber)
+        }
+
+        /// The warnings that contain `text`.
+        fn warnings(&self, text: &str) -> Vec<String> {
+            String::from_utf8_lossy(&lock(&self.0))
+                .lines()
+                .filter(|line| line.contains(" WARN ") && line.contains(text))
+                .map(str::to_string)
+                .collect()
+        }
+    }
+
+    #[tokio::test]
+    async fn empty_week_1_an_empty_page_of_the_same_week_without_days_off_is_kept() {
+        let n = n47();
+        let mut docs = week47_docs();
+        put(
+            &mut docs,
+            "timetables/Room_R1_Actual",
+            room(&[n[0].clone(), n[2].clone()], "Actual", W47),
+        );
+        let env = week47_env(vec![("Actual/Room/R1", empty_page(W47, &[]))], docs).await;
+        let before = doc(&env, "timetables/Room_R1_Actual").await;
+        let result = run_at(&env, TUE47).await;
+        assert_eq!(result.stats.empty_guarded, 1);
+        assert_eq!(counter(&result, "emptyAccepted"), 0);
+        assert_eq!(doc(&env, "timetables/Room_R1_Actual").await, before);
+        assert!(change_paths(&env).is_empty());
+    }
+
+    #[tokio::test]
+    async fn empty_week_2_actual_after_the_stored_week_ended_is_stored_empty_and_nothing_is_reported()
+     {
+        let logs = Logs::default();
+        let _guard = logs.capture();
+        let env = week47_env(
+            vec![("Actual/Room/R1", empty_page(W47, &[]))],
+            week47_docs(),
+        )
+        .await;
+        let result = run_at(&env, MON47_0600).await;
+
+        assert_eq!(result.status, RunStatus::Ok);
+        assert_eq!(to_json(&result)["emptyAccepted"], json!(1));
+        assert_eq!(result.stats.empty_guarded, 0);
+        let stored = doc(&env, "timetables/Room_R1_Actual").await;
+        assert_eq!(stored["data"], json!([]));
+        assert_eq!(stored["lessonCount"], json!(0));
+        assert_eq!(stored["weekStart"], json!(W47));
+        assert_eq!(stored["daysOff"], json!([]));
+        assert!(
+            change_paths(&env).is_empty(),
+            "an empty page is never compared"
+        );
+        // free rooms: A101 counts as free in week 47, its lessons of week 46 are gone
+        let free = doc(&env, "aggregates/freeRooms_Actual").await;
+        assert_eq!(free["weekStart"], json!(W47));
+        assert_eq!(
+            free["rooms"],
+            json!([{ "id": "R1", "name": "A101" }, { "id": "R2", "name": "A102" }])
+        );
+        assert_eq!(free["free"]["0-1"], json!(["R1", "R2"]));
+        assert_eq!(free["free"]["1-1"], json!(["R1", "R2"]));
+        let lines = logs.warnings("Room/A101/Actual");
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].contains(
+                "empty page accepted (week 2026-11-09 ended, now 2026-11-16), replacing the previous snapshot (2 lessons), no changes reported"
+            ),
+            "{lines:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_week_3_the_same_before_six_on_monday_is_kept() {
+        let env = week47_env(
+            vec![("Actual/Room/R1", empty_page(W47, &[]))],
+            week47_docs(),
+        )
+        .await;
+        let before = doc(&env, "timetables/Room_R1_Actual").await;
+        let result = run_at(&env, MON47_0559).await;
+        assert_eq!(result.stats.empty_guarded, 1);
+        assert_eq!(counter(&result, "emptyAccepted"), 0);
+        assert_eq!(doc(&env, "timetables/Room_R1_Actual").await, before);
+    }
+
+    #[tokio::test]
+    async fn empty_week_4_a_stored_next_with_lessons_of_that_week_keeps_the_snapshot() {
+        let mut docs = week47_docs();
+        put(
+            &mut docs,
+            "timetables/Room_R1_Next",
+            room(&n47()[..1], "Next", W47),
+        );
+        let env = week47_env(vec![("Actual/Room/R1", empty_page(W47, &[]))], docs).await;
+        let before = doc(&env, "timetables/Room_R1_Actual").await;
+        let result = run_at(&env, TUE47).await;
+        assert_eq!(result.stats.empty_guarded, 1);
+        assert_eq!(counter(&result, "emptyAccepted"), 0);
+        assert_eq!(doc(&env, "timetables/Room_R1_Actual").await, before);
+        assert!(
+            change_paths(&env).is_empty(),
+            "compared with the Next of week 47 it would report a cancelled lesson"
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_week_5_next_after_the_week_flip_is_stored_empty_also_without_a_week() {
+        let logs = Logs::default();
+        let _guard = logs.capture();
+        // since Monday the Next pages of week 48 came back empty, the stored ones are still week 47
+        let n = n47();
+        let mut docs = week47_docs();
+        put(
+            &mut docs,
+            "timetables/Room_R1_Next",
+            room(&n[..1], "Next", W47),
+        );
+        put(
+            &mut docs,
+            "timetables/Room_R2_Next",
+            stored_doc("Room", "R2", "Next", &n[1..2], Some(W47), true, None),
+        );
+        let env = week47_env(
+            vec![
+                ("Next/Room/R1", empty_page(W48, &[])),
+                // no week on the page
+                (
+                    "Next/Room/R2",
+                    html("<html><body><h1>Rozvrh</h1></body></html>".to_string()),
+                ),
+            ],
+            docs,
+        )
+        .await;
+        let result = run_at(&env, TUE47).await;
+
+        assert_eq!(to_json(&result)["emptyAccepted"], json!(2));
+        assert_eq!(result.stats.empty_guarded, 0);
+        let r1 = doc(&env, "timetables/Room_R1_Next").await;
+        assert_eq!(
+            (&r1["weekStart"], &r1["lessonCount"]),
+            (&json!(W48), &json!(0))
+        );
+        let r2 = doc(&env, "timetables/Room_R2_Next").await;
+        assert_eq!(
+            (&r2["weekStart"], &r2["lessonCount"]),
+            (&Value::Null, &json!(0)),
+            "stored as the page is"
+        );
+        assert!(change_paths(&env).is_empty());
+        assert_eq!(
+            doc(&env, "aggregates/freeRooms_Next").await["weekStart"],
+            json!(W48),
+            "the Next board is not stuck on week 47"
+        );
+        let lines = logs.warnings("Room/A102/Next");
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("week 2026-11-16 ended, now 2026-11-23")),
+            "{lines:?}"
+        );
+    }
+
+    /// One class, one teacher, eight rooms; the Actual pages of the first `empty` rooms
+    /// come back empty after their stored week 46.
+    async fn many_rooms_env(empty: usize) -> Env {
+        let n = n47();
+        let a = a46();
+        let mut definitions = String::from(
+            "<html><body><select id=\"selectedClass\"><option value=\"C1\">1.A</option></select>\
+             <select id=\"selectedTeacher\"><option value=\"T1\">Cvičná Jana</option></select>\
+             <select id=\"selectedRoom\">",
+        );
+        let mut extra: Vec<(String, Body)> = Vec::new();
+        let mut docs = initial_docs(true);
+        for i in 1..=8 {
+            let id = format!("R{i}");
+            definitions.push_str(&format!("<option value=\"{id}\">B{i}</option>"));
+            put(
+                &mut docs,
+                &format!("timetables/Room_{id}_Permanent"),
+                stored_doc("Room", &id, "Permanent", &perm()[..1], None, true, None),
+            );
+            extra.push((
+                format!("Permanent/Room/{id}"),
+                html(page_html(None, &perm()[..1], &[])),
+            ));
+            extra.push((
+                format!("Next/Room/{id}"),
+                html(page_html(Some(W48), &n[..1], &[])),
+            ));
+            if i <= empty {
+                put(
+                    &mut docs,
+                    &format!("timetables/Room_{id}_Actual"),
+                    stored_doc("Room", &id, "Actual", &a[..1], Some(W46), true, None),
+                );
+                extra.push((format!("Actual/Room/{id}"), empty_page(W47, &[])));
+            } else {
+                extra.push((
+                    format!("Actual/Room/{id}"),
+                    html(page_html(Some(W47), &n[..1], &[])),
+                ));
+            }
+        }
+        definitions.push_str("</select></body></html>");
+        let mut pages = week47_pages(Vec::new());
+        pages.extend(extra);
+        let mut bak = FakeBakalari::new(pages, Mode::Ok, Mode::Ok);
+        bak.definitions = definitions;
+        env(bak, test_config(&[]), docs).await
+    }
+
+    #[tokio::test]
+    async fn empty_week_6_too_many_empty_pages_at_once_are_all_kept_with_one_warning() {
+        // 10 Actual timetables (1 class, 1 teacher, 8 rooms): the limit is max(5, 1) = 5
+        {
+            let logs = Logs::default();
+            let _guard = logs.capture();
+            let env = many_rooms_env(6).await;
+            let before = doc(&env, "timetables/Room_R1_Actual").await;
+            let result = run_at(&env, TUE47).await;
+            assert_eq!(result.stats.empty_guarded, 6);
+            assert_eq!(counter(&result, "emptyAccepted"), 0);
+            assert_eq!(
+                result.status,
+                RunStatus::Partial,
+                "kept snapshots count as not refreshed, as before"
+            );
+            assert_eq!(doc(&env, "timetables/Room_R1_Actual").await, before);
+            let mass = logs.warnings("came back empty after their week ended");
+            assert_eq!(mass.len(), 1, "{mass:?}");
+            assert!(
+                mass[0].contains(
+                    "6 Actual timetables came back empty after their week ended (limit 5)"
+                ),
+                "{mass:?}"
+            );
+        }
+        // exactly at the limit: accepted
+        let env = many_rooms_env(5).await;
+        let result = run_at(&env, TUE47).await;
+        assert_eq!(to_json(&result)["emptyAccepted"], json!(5));
+        assert_eq!(result.stats.empty_guarded, 0);
+        assert_eq!(result.status, RunStatus::Ok);
+        assert_eq!(
+            doc(&env, "timetables/Room_R5_Actual").await["lessonCount"],
+            json!(0)
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_week_7_days_off_covering_every_stored_lesson_store_the_empty_page() {
+        // Monday of week 47 was declared a day off after the snapshot with its lesson was stored
+        let mut docs = week47_docs();
+        put(
+            &mut docs,
+            "timetables/Room_R1_Actual",
+            room(&n47()[..1], "Actual", W47),
+        );
+        let env = week47_env(vec![("Actual/Room/R1", empty_page(W47, &[0]))], docs).await;
+        let result = run_at(&env, MON47_0559).await;
+        assert_eq!(to_json(&result)["emptyAccepted"], json!(1));
+        assert_eq!(result.stats.empty_guarded, 0);
+        let stored = doc(&env, "timetables/Room_R1_Actual").await;
+        assert_eq!(stored["data"], json!([]));
+        assert_eq!(stored["weekStart"], json!(W47));
+        assert_eq!(
+            stored["daysOff"],
+            json!([{ "day": 0, "date": W47, "name": "" }])
+        );
+        assert!(
+            change_paths(&env).is_empty(),
+            "compared, the Monday lesson would be reported as cancelled"
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_week_8_days_off_that_do_not_cover_the_stored_lessons_keep_the_snapshot() {
+        let n = n47();
+        let mut docs = week47_docs();
+        put(
+            &mut docs,
+            "timetables/Room_R1_Actual",
+            room(&[n[0].clone(), n[2].clone()], "Actual", W47),
+        );
+        let env = week47_env(vec![("Actual/Room/R1", empty_page(W47, &[0]))], docs).await;
+        let before = doc(&env, "timetables/Room_R1_Actual").await;
+        let result = run_at(&env, TUE47).await;
+        assert_eq!(result.stats.empty_guarded, 1);
+        assert_eq!(counter(&result, "emptyAccepted"), 0);
+        assert_eq!(doc(&env, "timetables/Room_R1_Actual").await, before);
+        assert!(change_paths(&env).is_empty());
+    }
+
+    #[tokio::test]
+    async fn empty_week_9_permanent_and_a_snapshot_without_week_start_are_kept() {
+        let mut docs = week47_docs();
+        put(
+            &mut docs,
+            "timetables/Room_R1_Actual",
+            stored_doc("Room", "R1", "Actual", &a46()[..1], Some(W46), false, None),
+        );
+        // the permanent schedules are re-checked in the first run of the day (stored: 2026-11-09)
+        let env = week47_env(
+            vec![
+                ("Actual/Room/R1", empty_page(W47, &[])),
+                ("Permanent/Room/R1", html(page_html(None, &[], &[]))),
+            ],
+            docs,
+        )
+        .await;
+        let actual = doc(&env, "timetables/Room_R1_Actual").await;
+        let permanent = doc(&env, "timetables/Room_R1_Permanent").await;
+        let result = run_at(&env, TUE47).await;
+        assert_eq!(result.stats.empty_guarded, 2);
+        assert_eq!(counter(&result, "emptyAccepted"), 0);
+        assert_eq!(doc(&env, "timetables/Room_R1_Actual").await, actual);
+        assert_eq!(doc(&env, "timetables/Room_R1_Permanent").await, permanent);
+    }
+
+    #[tokio::test]
+    async fn empty_week_10_lessons_after_an_accepted_empty_week_are_stored_without_a_change() {
+        let env = week47_env(
+            vec![("Actual/Room/R1", empty_page(W47, &[]))],
+            week47_docs(),
+        )
+        .await;
+        assert_eq!(
+            to_json(&run_at(&env, MON47_0600).await)["emptyAccepted"],
+            json!(1)
+        );
+        let n = n47();
+        let lessons = html(page_html(Some(W47), &[n[0].clone(), n[2].clone()], &[]));
+        let mut state = env.state.clone();
+        state.http = Arc::new(FakeBakalari::new(
+            week47_pages(vec![("Actual/Room/R1", lessons)]),
+            Mode::Ok,
+            Mode::Ok,
+        ));
+        let result = prefetch_all_data(
+            &state,
+            PrefetchOptions {
+                now: Some(at(TUE47)),
+                retry_delay_ms: Some(0),
+            },
+        )
+        .await;
+        assert_eq!(counter(&result, "emptyAccepted"), 0);
+        let stored = doc(&env, "timetables/Room_R1_Actual").await;
+        assert_eq!(
+            (&stored["weekStart"], &stored["lessonCount"]),
+            (&json!(W47), &json!(2))
+        );
+        assert!(
+            change_paths(&env).is_empty(),
+            "an empty snapshot is never a baseline: nothing is reported"
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_week_11_a_class_with_a_permanent_schedule_is_not_accepted() {
+        let logs = Logs::default();
+        let _guard = logs.capture();
+        let permanent = parsed(None, &perm());
+        let mut docs = initial_docs(true);
+        put(
+            &mut docs,
+            "timetables/Class_C1_Actual",
+            stored_doc(
+                "Class",
+                "C1",
+                "Actual",
+                &a46(),
+                Some(W46),
+                true,
+                Some(&permanent),
+            ),
+        );
+        let env = week47_env(vec![("Actual/Class/C1", empty_page(W47, &[]))], docs).await;
+        let before = doc(&env, "timetables/Class_C1_Actual").await;
+        let result = run_at(&env, TUE47).await;
+        assert_eq!(result.stats.empty_guarded, 1);
+        assert_eq!(counter(&result, "emptyAccepted"), 0);
+        assert_eq!(doc(&env, "timetables/Class_C1_Actual").await, before);
+        assert!(change_paths(&env).is_empty());
+        let lines = logs.warnings("Class/1.A/Actual");
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].contains(
+                "no changes reported (week 2026-11-09 ended, now 2026-11-16, but the permanent schedule would fill the week with cancelled lessons)"
+            ),
+            "{lines:?}"
+        );
     }
 }
