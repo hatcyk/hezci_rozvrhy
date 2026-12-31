@@ -1401,3 +1401,19 @@ test('prázdný týden 22: uložený prázdný snímek je z pozdějšího týdne
     const room = db.store.get('timetables/Room_R1_Actual');
     assert.deepEqual([room.weekStart, room.lessonCount], [W47, 2]);
 });
+
+test('prázdný týden 23: stránka o týden zpět, bez hodin a s volnem, které pokryje uložené hodiny → snímek pozdějšího týdne zůstane a jeho stránka se pak neporovná s Next', async (t) => {
+    const db = fakeFirestore({
+        ...initialStore(),
+        'timetables/Room_R1_Actual': storedDoc('Room', 'R1', 'Actual', [N47[0]], W47), // Monday only
+        'timetables/Room_R1_Next': storedDoc('Room', 'R1', 'Next', [N47[0], N47[2]], W47),
+    });
+    const before = db.store.get('timetables/Room_R1_Actual');
+    // Tuesday of week 46: the page shows week 46 again, without lessons, Monday off
+    const first = await runOn(t, db, { ...defaultPages(), 'Actual/Room/R1': page(W46, [], { dayOff: [0] }), 'Next/Room/R1': page(W47, [N47[0], N47[2]]) }, TUE46);
+    assert.equal(first.result.emptyAccepted ?? 0, 0);
+    assert.deepEqual(db.store.get('timetables/Room_R1_Actual'), before);
+    // Monday of week 47, 8:00: the page of the stored week, unchanged
+    await runOn(t, db, week47Pages({ 'Actual/Room/R1': page(W47, [N47[0]]), 'Next/Room/R1': page(W48, []) }), new Date('2026-11-16T07:00:00Z'));
+    assert.deepEqual(changeDocsOf(db, 'Room_R1_Actual'), [], 'stored empty for week 46, the page of week 47 would have been compared with the Next: the Tuesday lesson cancelled');
+});

@@ -410,11 +410,15 @@ function emptyPageReason({ type, scheduleType, page, previous, previousNext, run
     // week would go unreported.
     if (scheduleType === 'Actual' && previousNext && previousNext.weekStart === targetWeek
         && previousNext.lessons.length > 0) return null;
+    const storedWeek = typeof previous.weekStart === 'string' && mondayOf(previous.weekStart) ? previous.weekStart : null;
+    // The page went back a week: the stored snapshot of the later week stays.
+    // Replaced by an empty one of the earlier week, the page of its own week
+    // would be compared with the Next again instead of with it.
+    if (storedWeek && targetWeek && storedWeek > targetWeek) return null;
     const offDays = dayOffIndexes(page.daysOff);
     if (offDays.size > 0 && previous.lessons.every(lesson => !!lesson && offDays.has(lesson.day))) {
         return { reason: 'days_off' };
     }
-    const storedWeek = typeof previous.weekStart === 'string' && mondayOf(previous.weekStart) ? previous.weekStart : null;
     if (!graceOver || !storedWeek || !targetWeek || storedWeek >= targetWeek) return null;
     return { reason: 'week_ended', storedWeek, targetWeek };
 }

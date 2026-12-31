@@ -1309,6 +1309,20 @@ fn empty_page_reason(
     {
         return None;
     }
+    let stored_week = previous
+        .snap
+        .week_start
+        .as_deref()
+        .filter(|week| monday_of(week).is_some());
+    // The page went back a week: the stored snapshot of the later week stays.
+    // Replaced by an empty one of the earlier week, the page of its own week
+    // would be compared with the Next again instead of with it.
+    if stored_week
+        .zip(target_week.as_deref())
+        .is_some_and(|(stored, target)| stored > target)
+    {
+        return None;
+    }
     let off_days = day_off_indexes(&page.days_off);
     if !off_days.is_empty()
         && previous
@@ -1319,11 +1333,6 @@ fn empty_page_reason(
     {
         return Some(EmptyVerdict::DaysOff);
     }
-    let stored_week = previous
-        .snap
-        .week_start
-        .as_deref()
-        .filter(|week| monday_of(week).is_some());
     let (Some(stored_week), Some(target_week)) = (stored_week, target_week) else {
         return None;
     };
@@ -5614,6 +5623,46 @@ mod tests {
         assert_eq!(
             (&stored["weekStart"], &stored["lessonCount"]),
             (&json!(W47), &json!(2))
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_week_23_a_page_gone_back_a_week_with_days_off_does_not_replace_the_later_week()
+     {
+        let n = n47();
+        let mut docs = initial_docs(true);
+        // Monday only
+        put(
+            &mut docs,
+            "timetables/Room_R1_Actual",
+            room(&n[..1], "Actual", W47),
+        );
+        put(
+            &mut docs,
+            "timetables/Room_R1_Next",
+            room(&[n[0].clone(), n[2].clone()], "Next", W47),
+        );
+        let env = week47_env(Vec::new(), docs).await;
+        let before = doc(&env, "timetables/Room_R1_Actual").await;
+        // Tuesday of week 46: the page shows week 46 again, without lessons, Monday off
+        let mut pages = default_pages();
+        pages.insert("Actual/Room/R1".into(), empty_page(W46, &[0]));
+        pages.insert(
+            "Next/Room/R1".into(),
+            html(page_html(Some(W47), &[n[0].clone(), n[2].clone()], &[])),
+        );
+        let first = run_on(&env, pages, TUE46).await;
+        assert_eq!(counter(&first, "emptyAccepted"), 0);
+        assert_eq!(doc(&env, "timetables/Room_R1_Actual").await, before);
+        // Monday of week 47, 8:00: the page of the stored week, unchanged
+        let pages = week47_pages(vec![
+            ("Actual/Room/R1", html(page_html(Some(W47), &n[..1], &[]))),
+            ("Next/Room/R1", empty_page(W48, &[])),
+        ]);
+        run_on(&env, pages, "2026-11-16T07:00:00Z").await;
+        assert!(
+            change_paths_of(&env, "Room_R1_Actual").is_empty(),
+            "stored empty for week 46, the page of week 47 would have been compared with the Next: the Tuesday lesson cancelled"
         );
     }
 }
