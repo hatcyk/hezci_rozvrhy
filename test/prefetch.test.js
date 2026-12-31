@@ -899,9 +899,14 @@ test('zápis změny a snímku je atomický: selhání zápisu nenechá změnu be
 
 const W48 = '2026-11-23';
 // Week 47, Prague time (CET = UTC+1)
+const MON47_0010 = new Date('2026-11-15T23:10:00Z');
+const MON47_0020 = new Date('2026-11-15T23:20:00Z');
+const MON47_0300 = new Date('2026-11-16T02:00:00Z');
+const MON47_0310 = new Date('2026-11-16T02:10:00Z');
 const MON47_0559 = new Date('2026-11-16T04:59:00Z');
 const MON47_0600 = new Date('2026-11-16T05:00:00Z');
 const TUE47 = new Date('2026-11-17T09:00:00Z');
+const TUE47_1010 = new Date('2026-11-17T09:10:00Z');
 
 /** Pages one week after defaultPages(): Actual = week 47, Next = week 48. */
 function week47Pages(extra = {}) {
@@ -937,6 +942,46 @@ const warningsOf = (t) => {
     return lines;
 };
 
+/** One of several runs on the same store: the fakes serve `pages` for this run only. */
+async function runOn(t, db, pages, now) {
+    const lines = [];
+    t.mock.method(console, 'error', () => {});
+    for (const level of ['log', 'warn']) t.mock.method(console, level, (...args) => { lines.push(args.join(' ')); });
+    fakeBakalari(t, { pages });
+    try {
+        return { result: await run(db, { now }), lines };
+    } finally {
+        t.mock.restoreAll();
+    }
+}
+
+/** What the change documents `paths` report: ['type:day-hour', ...] per document. */
+const reported = (db, paths) => paths.map(path => db.store.get(path).changes.map(c => `${c.type}:${c.day}-${c.hour}`));
+
+/** One class, one teacher, eight rooms; the `scheduleType` pages of the first `emptyCount` rooms come back empty after their stored week. */
+function manyRooms(emptyCount, scheduleType = 'Actual') {
+    const rooms = Array.from({ length: 8 }, (_, i) => ({ id: `R${i + 1}`, name: `B${i + 1}` }));
+    const definitions = `<html><body>
+<select id="selectedClass"><option value="C1">1.A</option></select>
+<select id="selectedTeacher"><option value="T1">Cvičná Jana</option></select>
+<select id="selectedRoom">${rooms.map(r => `<option value="${r.id}">${r.name}</option>`).join('')}</select>
+</body></html>`;
+    const [pageWeek, storedWeek] = scheduleType === 'Actual' ? [W47, W46] : [W48, W47];
+    const store = initialStore();
+    const pages = week47Pages();
+    rooms.forEach((room, i) => {
+        store[`timetables/Room_${room.id}_Permanent`] = storedDoc('Room', room.id, 'Permanent', [PERM[0]], null);
+        pages[`Permanent/Room/${room.id}`] = page(null, [PERM[0]]);
+        pages[`Actual/Room/${room.id}`] = page(W47, [N47[0]]);
+        pages[`Next/Room/${room.id}`] = page(W48, [N47[0]]);
+        if (i < emptyCount) {
+            store[`timetables/Room_${room.id}_${scheduleType}`] = storedDoc('Room', room.id, scheduleType, [A46[0]], storedWeek);
+            pages[`${scheduleType}/Room/${room.id}`] = page(pageWeek, []);
+        }
+    });
+    return { store, pages, definitions };
+}
+
 test('prázdný týden 1: prázdná stránka téhož týdne bez volna → snímek zůstane (jako dosud)', async (t) => {
     quiet(t);
     const store = week47Store({ 'timetables/Room_R1_Actual': storedDoc('Room', 'R1', 'Actual', [N47[0], N47[2]], W47) });
@@ -964,7 +1009,7 @@ test('prázdný týden 2: Actual po skončení uloženého týdne (pondělí 6:0
     assert.equal(room.lessonCount, 0);
     assert.equal(room.weekStart, W47);
     assert.deepEqual(room.daysOff, []);
-    assert.deepEqual(changeDocs(db), [], 'an empty page is never compared');
+    assert.deepEqual(changeDocs(db), [], 'nothing is reported (no baseline either: week 46 is over, the Next of week 47 has no lessons)');
     // free rooms: A101 counts as free in week 47, its lessons of week 46 are gone
     const free = db.store.get('aggregates/freeRooms_Actual');
     assert.equal(free.weekStart, W47);
@@ -987,16 +1032,24 @@ test('prázdný týden 3: totéž v pondělí před 6:00 → snímek zůstane', 
     assert.deepEqual(db.store.get('timetables/Room_R1_Actual'), before);
 });
 
-test('prázdný týden 4: uložený Next má pro ten týden hodiny → snímek zůstane, žádný dokument změn', async (t) => {
-    quiet(t);
-    fakeBakalari(t, { pages: week47Pages({ 'Actual/Room/R1': page(W47, []) }) });
+test('prázdný týden 4: uložený Next má pro ten týden hodiny → snímek zůstane; pojistka drží jen do posunu Next, další běh prázdný týden uloží a nic nehlásí', async (t) => {
     const db = fakeFirestore(week47Store({ 'timetables/Room_R1_Next': storedDoc('Room', 'R1', 'Next', [N47[0]], W47) }));
+    const pages = week47Pages({ 'Actual/Room/R1': page(W47, []) }); // its Next page: week 48 with a lesson
     const before = db.store.get('timetables/Room_R1_Actual');
-    const result = await run(db, { now: TUE47 });
+    // Tuesday 10:00
+    let { result } = await runOn(t, db, pages, TUE47);
     assert.equal(result.emptyGuarded, 1);
     assert.equal(result.emptyAccepted ?? 0, 0);
     assert.deepEqual(db.store.get('timetables/Room_R1_Actual'), before);
-    assert.deepEqual(changeDocs(db), [], 'compared with the Next of week 47 it would report a cancelled lesson');
+    assert.deepEqual(changeDocs(db), [], 'kept: nothing is reported');
+    assert.equal(db.store.get('timetables/Room_R1_Next').weekStart, W48, 'the Next moved on to week 48 in this run');
+    // 10:10: the stored Next is of week 48, nothing holds the empty week back any more
+    ({ result } = await runOn(t, db, pages, TUE47_1010));
+    assert.equal(result.emptyAccepted, 1);
+    assert.equal(result.emptyGuarded, 0);
+    const room = db.store.get('timetables/Room_R1_Actual');
+    assert.deepEqual([room.weekStart, room.lessonCount], [W47, 0]);
+    assert.deepEqual(changeDocs(db), [], 'nothing is reported (not compared, and no Next of week 47 is stored any more)');
 });
 
 test('prázdný týden 5: Next po přelomu týdne → uloží se prázdný (i stránka bez týdne)', async (t) => {
@@ -1020,39 +1073,16 @@ test('prázdný týden 5: Next po přelomu týdne → uloží se prázdný (i st
     assert.deepEqual([r1.weekStart, r1.lessonCount], [W48, 0]);
     const r2 = db.store.get('timetables/Room_R2_Next');
     assert.deepEqual([r2.weekStart, r2.lessonCount], [null, 0], 'stored as the page is');
-    assert.deepEqual(changeDocs(db), []);
+    assert.deepEqual(changeDocs(db), [], 'nothing is reported (a Next is compared only with the same week)');
     assert.equal(db.store.get('aggregates/freeRooms_Next').weekStart, W48, 'the Next board is not stuck on week 47');
     assert.match(warnings.find(w => w.includes('Room/A102/Next')) || '', /week 2026-11-16 ended, now 2026-11-23/);
 });
 
 test('prázdný týden 6: příliš mnoho prázdných stránek naráz (nad max(5, 15 %)) → všechny zůstanou, jedno varování', async (t) => {
-    const rooms = Array.from({ length: 8 }, (_, i) => ({ id: `R${i + 1}`, name: `B${i + 1}` }));
-    const definitions = `<html><body>
-<select id="selectedClass"><option value="C1">1.A</option></select>
-<select id="selectedTeacher"><option value="T1">Cvičná Jana</option></select>
-<select id="selectedRoom">${rooms.map(r => `<option value="${r.id}">${r.name}</option>`).join('')}</select>
-</body></html>`;
-    const setup = (emptyCount) => {
-        const store = initialStore();
-        const pages = week47Pages();
-        rooms.forEach((room, i) => {
-            store[`timetables/Room_${room.id}_Permanent`] = storedDoc('Room', room.id, 'Permanent', [PERM[0]], null);
-            pages[`Permanent/Room/${room.id}`] = page(null, [PERM[0]]);
-            pages[`Next/Room/${room.id}`] = page(W48, [N47[0]]);
-            if (i < emptyCount) {
-                store[`timetables/Room_${room.id}_Actual`] = storedDoc('Room', room.id, 'Actual', [A46[0]], W46);
-                pages[`Actual/Room/${room.id}`] = page(W47, []);
-            } else {
-                pages[`Actual/Room/${room.id}`] = page(W47, [N47[0]]);
-            }
-        });
-        return { store, pages };
-    };
-
     // 10 Actual timetables (1 class, 1 teacher, 8 rooms): the limit is max(5, 1) = 5
     {
         const warnings = warningsOf(t);
-        const { store, pages } = setup(6);
+        const { store, pages, definitions } = manyRooms(6);
         fakeBakalari(t, { pages, definitions });
         const db = fakeFirestore(store);
         const before = db.store.get('timetables/Room_R1_Actual');
@@ -1069,7 +1099,7 @@ test('prázdný týden 6: příliš mnoho prázdných stránek naráz (nad max(5
     // exactly at the limit: accepted
     {
         quiet(t);
-        const { store, pages } = setup(5);
+        const { store, pages, definitions } = manyRooms(5);
         fakeBakalari(t, { pages, definitions });
         const db = fakeFirestore(store);
         const result = await run(db, { now: TUE47 });
@@ -1125,22 +1155,22 @@ test('prázdný týden 9: stálý rozvrh a snímek bez weekStart → zůstanou',
     assert.deepEqual(db.store.get('timetables/Room_R1_Permanent'), before.permanent);
 });
 
-test('prázdný týden 10: po přijatém prázdném týdnu přijdou v témže týdnu hodiny → uloží se, žádný dokument změn', async (t) => {
-    quiet(t);
+test('prázdný týden 10: po přijatém prázdném týdnu přijdou v témže týdnu hodiny a uložený Next je mezitím týž týden s hodinami → uloží se, žádný dokument změn', async (t) => {
     const db = fakeFirestore(week47Store());
-    fakeBakalari(t, { pages: week47Pages({ 'Actual/Room/R1': page(W47, []) }) });
-    assert.equal((await run(db, { now: MON47_0600 })).emptyAccepted, 1);
-    t.mock.restoreAll();
-    quiet(t);
-    fakeBakalari(t, { pages: week47Pages({ 'Actual/Room/R1': page(W47, [N47[0], N47[2]]) }) });
-    const result = await run(db, { now: TUE47 });
+    // Monday 6:00: the empty week is accepted; Bakaláři still shows week 47 as the Next
+    const first = await runOn(t, db, week47Pages({ 'Actual/Room/R1': page(W47, []), 'Next/Room/R1': page(W47, [N47[0]]) }), MON47_0600);
+    assert.equal(first.result.emptyAccepted, 1);
+    const next = db.store.get('timetables/Room_R1_Next');
+    assert.deepEqual([next.weekStart, next.lessonCount], [W47, 1]);
+    const { result } = await runOn(t, db, week47Pages({ 'Actual/Room/R1': page(W47, [N47[0], N47[2]]) }), TUE47);
     assert.equal(result.emptyAccepted, 0);
     const room = db.store.get('timetables/Room_R1_Actual');
     assert.deepEqual([room.weekStart, room.lessonCount], [W47, 2]);
-    assert.deepEqual(changeDocs(db), [], 'an empty snapshot is never a baseline: nothing is reported');
+    assert.deepEqual(changeDocs(db), [],
+        'neither the empty snapshot nor the Next of week 47 is a baseline: the Tuesday lesson is not reported as added');
 });
 
-test('prázdný týden 11: třída se stálým rozvrhem se nepřijme (stálý rozvrh by týden zaplnil odpadlými hodinami)', async (t) => {
+test('prázdný týden 11: Actual třídy se stálým rozvrhem se nepřijme (stálý rozvrh by týden zaplnil odpadlými hodinami)', async (t) => {
     const warnings = warningsOf(t);
     const store = initialStore();
     store['timetables/Class_C1_Actual'] = storedDoc('Class', 'C1', 'Actual', A46, W46, { permanent: store['timetables/Class_C1_Permanent'].data });
@@ -1154,5 +1184,220 @@ test('prázdný týden 11: třída se stálým rozvrhem se nepřijme (stálý ro
     assert.deepEqual(changeDocs(db), []);
     const lines = warnings.filter(w => w.includes('Class/1.A/Actual'));
     assert.equal(lines.length, 1, lines.join('\n'));
-    assert.match(lines[0], /keeping the previous snapshot \(\d+ lessons\), no changes reported \(week 2026-11-09 ended, now 2026-11-16, but the permanent schedule would fill the week with cancelled lessons\)/);
+    assert.match(lines[0], /keeping the previous snapshot \(\d+ lessons\), no changes reported$/);
+});
+
+test('prázdný týden 12: v noci na pondělí stránka bez hodin s volnem v pondělí, uložený Next tohoto týdne má hodiny → snímek zůstane v obou bězích, nic se nehlásí', async (t) => {
+    const db = fakeFirestore(week47Store({
+        'timetables/Room_R1_Actual': storedDoc('Room', 'R1', 'Actual', [A46[0]], W46), // Monday only
+        'timetables/Room_R1_Next': storedDoc('Room', 'R1', 'Next', [N47[0], N47[2]], W47),
+    }));
+    const before = db.store.get('timetables/Room_R1_Actual');
+    // the Next of week 48 is not published yet (kept as well)
+    const pages = week47Pages({ 'Actual/Room/R1': page(W47, [], { dayOff: [0] }), 'Next/Room/R1': page(W48, []) });
+    const runs = [];
+    for (const now of [MON47_0010, MON47_0020]) runs.push(await runOn(t, db, pages, now));
+    assert.deepEqual(changeDocs(db), [], 'stored empty, the next run would have compared the page with this Next: both lessons cancelled');
+    assert.deepEqual(db.store.get('timetables/Room_R1_Actual'), before);
+    for (const { result, lines } of runs) {
+        assert.equal(result.emptyAccepted ?? 0, 0);
+        assert.equal(result.emptyGuarded, 2, 'the Actual and the unpublished Next of room A101');
+        assert.equal(lines.filter(l => l.includes('Room/A101/Actual: empty page, keeping the previous snapshot')).length, 1);
+    }
+});
+
+test('prázdný týden 13: po nahlášené změně stránka bez hodin s volnem v pondělí, pak se hodiny vrátí s novou → nahlásí se jen nová hodina', async (t) => {
+    const thursday = LESSON(3, 1, 'Fyzika', 'Mgr. Hana Náčrtová', 'A101');
+    const db = fakeFirestore(week47Store({ 'timetables/Room_R1_Next': storedDoc('Room', 'R1', 'Next', [N47[0], N47[2]], W47) }));
+    const pagesWith = (actual) => week47Pages({ 'Actual/Room/R1': actual, 'Next/Room/R1': page(W48, []) });
+    // Monday 0:10: the Tuesday lesson of the Next of week 47 is gone
+    await runOn(t, db, pagesWith(page(W47, [N47[0]])), MON47_0010);
+    const first = changeDocs(db);
+    assert.deepEqual(reported(db, first), [['lesson_removed:1-1']]);
+    // 3:00: no lessons, Monday is a day off
+    await runOn(t, db, pagesWith(page(W47, [], { dayOff: [0] })), MON47_0300);
+    // 3:10: the Monday lesson is back, a Thursday lesson is new
+    await runOn(t, db, pagesWith(page(W47, [N47[0], thursday])), MON47_0310);
+    const added = changeDocs(db).filter(path => !first.includes(path));
+    assert.deepEqual(reported(db, added), [['lesson_added:3-1']], 'the cancelled Tuesday lesson is not reported again');
+    assert.equal(db.store.get('timetables/Room_R1_Actual').lessonCount, 2);
+});
+
+test('prázdný týden 14: tatáž prázdná stránka podruhé po přijetí (dny volna i skončený týden) → žádný dokument změn, zápis se přeskočí', async (t) => {
+    const cases = [
+        {
+            name: 'days off',
+            store: week47Store({ 'timetables/Room_R1_Actual': storedDoc('Room', 'R1', 'Actual', [N47[0]], W47) }),
+            actual: page(W47, [], { dayOff: [0] }),
+            runs: [MON47_0300, MON47_0310],
+        },
+        { name: 'week ended', store: week47Store(), actual: page(W47, []), runs: [MON47_0600, TUE47] },
+    ];
+    for (const { name, store, actual, runs } of cases) {
+        const db = fakeFirestore(store);
+        const pages = week47Pages({ 'Actual/Room/R1': actual });
+        assert.equal((await runOn(t, db, pages, runs[0])).result.emptyAccepted, 1, name);
+        const accepted = db.store.get('timetables/Room_R1_Actual');
+        const { result, lines } = await runOn(t, db, pages, runs[1]);
+        assert.equal(result.emptyAccepted, 0, `${name}: an empty snapshot is not replaced again`);
+        assert.equal(result.emptyGuarded, 0, name);
+        assert.deepEqual(db.store.get('timetables/Room_R1_Actual'), accepted, `${name}: not written again`);
+        assert.ok(lines.some(l => l.includes('⏭️  Room/A101/Actual (No changes, skipped write)')), name);
+        assert.deepEqual(changeDocs(db), [], name);
+    }
+});
+
+test('prázdný týden 15: limit hromadnosti platí i pro Next', async (t) => {
+    // 10 Next timetables (1 class, 1 teacher, 8 rooms): the limit is max(5, 1) = 5
+    {
+        const warnings = warningsOf(t);
+        const { store, pages, definitions } = manyRooms(6, 'Next');
+        fakeBakalari(t, { pages, definitions });
+        const db = fakeFirestore(store);
+        const before = db.store.get('timetables/Room_R1_Next');
+        const result = await run(db, { now: TUE47 });
+        assert.equal(result.emptyGuarded, 6);
+        assert.equal(result.emptyAccepted ?? 0, 0);
+        assert.equal(result.status, 'partial');
+        assert.deepEqual(db.store.get('timetables/Room_R1_Next'), before);
+        const mass = warnings.filter(w => /came back empty after their week ended/.test(w));
+        assert.equal(mass.length, 1, warnings.join('\n'));
+        assert.match(mass[0], /6 Next timetables came back empty after their week ended \(limit 5\)/);
+    }
+    t.mock.restoreAll();
+    // exactly at the limit: accepted
+    {
+        quiet(t);
+        const { store, pages, definitions } = manyRooms(5, 'Next');
+        fakeBakalari(t, { pages, definitions });
+        const db = fakeFirestore(store);
+        const result = await run(db, { now: TUE47 });
+        assert.equal(result.emptyAccepted, 5);
+        assert.equal(result.emptyGuarded, 0);
+        assert.equal(result.status, 'ok');
+        const next = db.store.get('timetables/Room_R5_Next');
+        assert.deepEqual([next.weekStart, next.lessonCount], [W48, 0]);
+    }
+});
+
+test('prázdný týden 16: Next tohoto týdne s hodinami se uloží až po přijetí (i u stránky bez data) → další běh s ním neporovnává', async (t) => {
+    // Monday 3:00, days off; Bakaláři still shows week 47 as the Next. 3:10: the same empty page.
+    {
+        const db = fakeFirestore(week47Store({ 'timetables/Room_R1_Actual': storedDoc('Room', 'R1', 'Actual', [N47[0]], W47) }));
+        const pages = week47Pages({ 'Actual/Room/R1': page(W47, [], { dayOff: [0] }), 'Next/Room/R1': page(W47, [N47[0]]) });
+        assert.equal((await runOn(t, db, pages, MON47_0300)).result.emptyAccepted, 1);
+        const next = db.store.get('timetables/Room_R1_Next');
+        assert.deepEqual([next.weekStart, next.lessonCount], [W47, 1]);
+        const accepted = db.store.get('timetables/Room_R1_Actual');
+        await runOn(t, db, pages, MON47_0310);
+        assert.deepEqual(changeDocs(db), [], 'compared with this Next, the Monday lesson would be reported as cancelled');
+        assert.deepEqual(db.store.get('timetables/Room_R1_Actual'), accepted);
+    }
+    // Monday 6:00: a page without dates is accepted (stored without a week), the Next of week 47 gets a lesson;
+    // Tuesday: the page of week 47 with two lessons
+    {
+        const db = fakeFirestore(week47Store());
+        const undated = '<html><body><h1>Rozvrh</h1></body></html>';
+        const first = await runOn(t, db, week47Pages({ 'Actual/Room/R1': undated, 'Next/Room/R1': page(W47, [N47[0]]) }), MON47_0600);
+        assert.equal(first.result.emptyAccepted, 1);
+        assert.equal(db.store.get('timetables/Room_R1_Actual').weekStart, null);
+        await runOn(t, db, week47Pages({ 'Actual/Room/R1': page(W47, [N47[0], N47[2]]) }), TUE47);
+        const room = db.store.get('timetables/Room_R1_Actual');
+        assert.deepEqual([room.weekStart, room.lessonCount], [W47, 2]);
+        assert.deepEqual(changeDocs(db), [], 'compared with the Next of week 47, the Tuesday lesson would be reported as added');
+    }
+});
+
+// ─── prázdná stránka se nikdy neporovná s uloženým Next ─────────────────────
+
+const TUE46 = new Date('2026-11-10T09:00:00Z');
+/** The change documents of one timetable. */
+const changeDocsOf = (db, docKey) => changeDocs(db).filter(path => path.startsWith(`changes/${docKey}_`));
+/** Days off of a whole week as the prefetch stores them. */
+const wholeWeekOff = (weekStart) => [0, 1, 2, 3, 4].map(day => ({ day, date: addDays(weekStart, day), name: '' }));
+
+test('prázdný týden 17: přijatý prázdný týden 46, v pondělí 0:10 týdne 47 prázdná stránka a Next týdne 47 s hodinami → nic se nehlásí, ani když se pak hodiny vrátí', async (t) => {
+    const db = fakeFirestore({
+        ...initialStore(),
+        'timetables/Room_R1_Actual': storedDoc('Room', 'R1', 'Actual', [A45[0]], W45),
+        'timetables/Room_R1_Next': storedDoc('Room', 'R1', 'Next', [], W46),
+    });
+    // Tuesday of week 46: the Actual is really empty, the Next of week 47 has two lessons
+    const first = await runOn(t, db, { ...defaultPages(), 'Actual/Room/R1': page(W46, []), 'Next/Room/R1': page(W47, [N47[0], N47[2]]) }, TUE46);
+    assert.equal(first.result.emptyAccepted, 1);
+    // Monday 0:10: the Actual page of week 47 comes back empty, the Next of week 48 is not published yet
+    await runOn(t, db, week47Pages({ 'Actual/Room/R1': page(W47, []), 'Next/Room/R1': page(W48, []) }), MON47_0010);
+    assert.deepEqual(changeDocsOf(db, 'Room_R1_Actual'), [], 'compared with the Next of week 47, both lessons would be reported as cancelled');
+    let room = db.store.get('timetables/Room_R1_Actual');
+    assert.deepEqual([room.weekStart, room.lessonCount], [W47, 0]);
+    // 3:00: only the Monday lesson
+    await runOn(t, db, week47Pages({ 'Actual/Room/R1': page(W47, [N47[0]]), 'Next/Room/R1': page(W48, []) }), MON47_0300);
+    assert.deepEqual(changeDocsOf(db, 'Room_R1_Actual'), [], 'the stored snapshot of week 47 has no lessons and the Next is no baseline: the Tuesday lesson is not reported');
+    room = db.store.get('timetables/Room_R1_Actual');
+    assert.deepEqual([room.weekStart, room.lessonCount], [W47, 1]);
+});
+
+/** A whole school week off (week 46) stored for room A101, its Next of week 47 with two lessons. */
+const afterHolidaysStore = () => ({
+    ...initialStore(),
+    'timetables/Room_R1_Actual': { ...storedDoc('Room', 'R1', 'Actual', [], W46), daysOff: wholeWeekOff(W46) },
+    'timetables/Room_R1_Next': storedDoc('Room', 'R1', 'Next', [N47[0], N47[2]], W47),
+});
+
+test('prázdný týden 18: po týdnu samého volna prázdná stránka Actual a Next téhož týdne s hodinami → žádný dokument změn', async (t) => {
+    const db = fakeFirestore(afterHolidaysStore());
+    await runOn(t, db, week47Pages({ 'Actual/Room/R1': page(W47, []), 'Next/Room/R1': page(W48, []) }), MON47_0010);
+    assert.deepEqual(changeDocs(db), [], 'compared with the Next of week 47, both lessons would be reported as cancelled');
+    const room = db.store.get('timetables/Room_R1_Actual');
+    assert.deepEqual([room.weekStart, room.lessonCount], [W47, 0]);
+});
+
+test('prázdný týden 19: po týdnu samého volna stránka s hodinami, jedna jiná než v Next téhož týdne → právě jedna změna (proti Next, jako dosud)', async (t) => {
+    const db = fakeFirestore(afterHolidaysStore());
+    const substituted = { ...N47[2], teacher: 'Mgr. Karel Smyšlený', changeinfo: 'Změna (syntetická)' };
+    const { lines } = await runOn(t, db, week47Pages({ 'Actual/Room/R1': page(W47, [N47[0], substituted]), 'Next/Room/R1': page(W48, []) }), MON47_0010);
+    assert.deepEqual(reported(db, changeDocs(db)), [['substitution:1-1']]);
+    assert.ok(lines.some(l => l.includes("🔔 1 changes detected for A101 (vs. last run's Next of the same week)")), lines.join('\n'));
+});
+
+test('prázdný týden 20: třída se stálým rozvrhem po týdnu samého volna, prázdná stránka Actual a Next téhož týdne s hodinami → v tomto běhu žádný dokument změn', async (t) => {
+    const db = fakeFirestore({
+        ...initialStore(),
+        'timetables/Class_C1_Actual': { ...storedDoc('Class', 'C1', 'Actual', [], W46), daysOff: wholeWeekOff(W46) },
+        'timetables/Class_C1_Next': storedDoc('Class', 'C1', 'Next', N47, W47),
+    });
+    // the Next of week 48 has lessons (with no lesson in any class page the run stops before the timetables)
+    await runOn(t, db, week47Pages({ 'Actual/Class/C1': page(W47, []), 'Next/Class/C1': page(W48, N47) }), MON47_0010);
+    assert.deepEqual(changeDocs(db), [], 'compared with the Next of week 47, every lesson would be reported as cancelled');
+    // stored as before: the lessons of the permanent schedule as cancelled ones
+    const actual = db.store.get('timetables/Class_C1_Actual');
+    assert.equal(actual.weekStart, W47);
+    assert.deepEqual(actual.data.map(l => `${l.type}:${l.day}-${l.hour}`), ['removed:0-1', 'removed:0-2', 'removed:1-1']);
+});
+
+test('prázdný týden 21: Actual třídy se nepřijme nikdy, ani bez stálého rozvrhu (později uložené odpadlé hodiny by se staly základem týdne)', async (t) => {
+    const warnings = warningsOf(t);
+    const store = initialStore();
+    delete store['timetables/Class_C1_Permanent'];
+    store['timetables/Class_C1_Actual'] = storedDoc('Class', 'C1', 'Actual', A46, W46);
+    fakeBakalari(t, { pages: week47Pages({ 'Permanent/Class/C1': page(null, []), 'Actual/Class/C1': page(W47, []) }) });
+    const db = fakeFirestore(store);
+    const before = db.store.get('timetables/Class_C1_Actual');
+    const result = await run(db, { now: TUE47 });
+    assert.equal(result.emptyGuarded, 1);
+    assert.equal(result.emptyAccepted ?? 0, 0);
+    assert.deepEqual(db.store.get('timetables/Class_C1_Actual'), before);
+    assert.deepEqual(changeDocs(db), []);
+    const lines = warnings.filter(w => w.includes('Class/1.A/Actual'));
+    assert.equal(lines.length, 1, lines.join('\n'));
+    assert.match(lines[0], /keeping the previous snapshot \(\d+ lessons\), no changes reported$/);
+});
+
+test('prázdný týden 22: uložený prázdný snímek je z pozdějšího týdne než stránka (stránka se vrátila o týden) → s Next toho týdne se neporovnává', async (t) => {
+    const db = fakeFirestore({ ...afterHolidaysStore(), 'timetables/Room_R1_Actual': storedDoc('Room', 'R1', 'Actual', [], W48) });
+    const substituted = { ...N47[2], teacher: 'Mgr. Karel Smyšlený', changeinfo: 'Změna (syntetická)' };
+    await runOn(t, db, week47Pages({ 'Actual/Room/R1': page(W47, [N47[0], substituted]), 'Next/Room/R1': page(W48, []) }), MON47_0010);
+    assert.deepEqual(changeDocs(db), [], 'the stored empty snapshot is of a later week: the Next of week 47 is no baseline');
+    const room = db.store.get('timetables/Room_R1_Actual');
+    assert.deepEqual([room.weekStart, room.lessonCount], [W47, 2]);
 });

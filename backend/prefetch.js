@@ -364,13 +364,13 @@ function runStatus({ totalRequests = 0, errorCount = 0, emptyGuarded = 0 }, last
 // does not replace a non-empty snapshot (the guard in prefetchAllData). Without
 // exceptions a teacher or room with a really empty week kept showing its last
 // non-empty one until a week of holidays came (21.-27. 12. 2026: 13 Actual
-// timetables all week). The page replaces it when it explains the empty week:
+// timetables all week). The page replaces it when it explains the empty week,
+// unless it is an Actual whose stored Next of that week has lessons:
 //  - 'days_off': every stored lesson falls on a day the page marks as a day off;
 //  - 'week_ended': the stored week is over and the page is about a later week,
 //    but not in the first hours of Monday (the new week may not be published
-//    yet), not for an Actual whose stored Next of that week has lessons, and not
-//    when many pages do it in one run: on 21. 12. 2026 ~102 of 147 Next pages
-//    came back empty for 2.5 hours.
+//    yet), and not when many pages do it in one run: on 21. 12. 2026 ~102 of
+//    147 Next pages came back empty for 2.5 hours.
 const EMPTY_WEEK_GRACE_HOURS = 6;
 const EMPTY_WEEK_MASS_MIN = 5;
 const EMPTY_WEEK_MASS_PERCENT = 15;
@@ -383,6 +383,7 @@ function emptyWeekLimit(taskCount) {
 /**
  * Why an empty page may replace the non-empty snapshot `previous` (see above).
  * @param {Object} args
+ * @param {'Class'|'Teacher'|'Room'} args.type
  * @param {'Actual'|'Next'|'Permanent'} args.scheduleType
  * @param {{ weekStart: String|null, daysOff: Array }} args.page - the page without lessons
  * @param {{ lessons: Array, weekStart: String|null }} args.previous - stored snapshot with lessons
@@ -391,20 +392,54 @@ function emptyWeekLimit(taskCount) {
  * @param {Boolean} args.graceOver - at least EMPTY_WEEK_GRACE_HOURS after Monday 0:00 of that week
  * @returns {{ reason: 'days_off' } | { reason: 'week_ended', storedWeek: String, targetWeek: String } | null}
  */
-function emptyPageReason({ scheduleType, page, previous, previousNext, runMonday, graceOver }) {
+function emptyPageReason({ type, scheduleType, page, previous, previousNext, runMonday, graceOver }) {
     if (scheduleType !== 'Actual' && scheduleType !== 'Next') return null;
+    // The Actual of a class is never accepted: its page gets the cancelled
+    // lessons of the permanent schedule. Stored empty while the class has no
+    // permanent schedule yet, a later empty page would be stored with them and
+    // be the baseline of the week: the lessons coming back would be reported
+    // as taking place after all.
+    if (type === 'Class' && scheduleType === 'Actual') return null;
+    // A page without dates is about the week of the run (Next: the week after).
+    const targetWeek = page.weekStart || (scheduleType === 'Next' ? addDaysIso(runMonday, 7) : runMonday);
+    // The stored Next of that week has lessons: they exist, the empty page is
+    // suspect, and the stored snapshot stays the baseline of the week. Stored
+    // empty, the Actual would only have this Next to be compared with in the
+    // next run (every lesson cancelled, or the changes of the week reported a
+    // second time), which nextMayBeBaseline does not allow: the rest of the
+    // week would go unreported.
+    if (scheduleType === 'Actual' && previousNext && previousNext.weekStart === targetWeek
+        && previousNext.lessons.length > 0) return null;
     const offDays = dayOffIndexes(page.daysOff);
     if (offDays.size > 0 && previous.lessons.every(lesson => !!lesson && offDays.has(lesson.day))) {
         return { reason: 'days_off' };
     }
-    // A page without dates is about the week of the run (Next: the week after).
-    const targetWeek = page.weekStart || (scheduleType === 'Next' ? addDaysIso(runMonday, 7) : runMonday);
     const storedWeek = typeof previous.weekStart === 'string' && mondayOf(previous.weekStart) ? previous.weekStart : null;
     if (!graceOver || !storedWeek || !targetWeek || storedWeek >= targetWeek) return null;
-    // The Next of that week had lessons: they exist, the empty page is suspect.
-    if (scheduleType === 'Actual' && previousNext && previousNext.weekStart === targetWeek
-        && previousNext.lessons.length > 0) return null;
     return { reason: 'week_ended', storedWeek, targetWeek };
+}
+
+/**
+ * Whether the stored Next may be the baseline of an Actual page of `weekStart`
+ * (selectComparisonBaseline turns to it when `previous` has no lessons). Not:
+ *  - for an empty page (`emptyPage`: no lessons, not every day off): the rule
+ *    of the guard, an empty page reports nothing, holds where the guard has no
+ *    snapshot to keep. Compared with the Next, every lesson would be reported
+ *    as cancelled (also for a class, whose page gets the cancelled lessons of
+ *    the permanent schedule);
+ *  - when `previous` is a snapshot without lessons that is not of an earlier
+ *    week: of that week, without a week (it may be of that week), or of a
+ *    later one (the page went back a week). That week's Actual was compared
+ *    with the Next already, or an empty page was stored without it, and the
+ *    Next may have become a snapshot of that week with lessons only since
+ *    then. Compared with it again, the changes of the week would be reported
+ *    a second time, or every lesson as cancelled.
+ */
+function nextMayBeBaseline(previous, weekStart, emptyPage) {
+    if (emptyPage) return false;
+    if (!previous || previous.lessons.length > 0) return true;
+    const week = typeof previous.weekStart === 'string' ? previous.weekStart : '';
+    return week !== '' && typeof weekStart === 'string' && week < weekStart;
 }
 
 /**
@@ -881,7 +916,10 @@ async function prefetchAllData(options = {}) {
                     timetableData = addRemovedLessonsFromPermanent(timetableData, permanentLessons, { weekStart, daysOff });
                 }
             }
-            return { weekStart, daysOff, timetableData, permanentLessons };
+            // The page itself (before the cancelled lessons were added) has no
+            // lessons and not every day is a day off (nextMayBeBaseline).
+            const emptyPage = page.lessons.length === 0 && !page.allDaysOff;
+            return { weekStart, daysOff, timetableData, permanentLessons, emptyPage };
         };
 
         /**
@@ -890,7 +928,7 @@ async function prefetchAllData(options = {}) {
          * and log it.
          */
         const storePage = async (task, prepared, { docKey, previous, progress, label, compare = true }) => {
-            const { weekStart, daysOff, timetableData, permanentLessons } = prepared;
+            const { weekStart, daysOff, timetableData, permanentLessons, emptyPage } = prepared;
 
             let note = '';
             let changeWrite = null; // { ref, data, count } stored together with the snapshot below
@@ -902,7 +940,7 @@ async function prefetchAllData(options = {}) {
                     scheduleType: task.scheduleType,
                     newWeekStart: weekStart,
                     previous,
-                    previousNext: task.scheduleType === 'Actual'
+                    previousNext: task.scheduleType === 'Actual' && nextMayBeBaseline(previous, weekStart, emptyPage)
                         ? previousSnapshots.get(`${task.type}_${task.entity.id}_Next`) ?? null
                         : null,
                 });
@@ -1021,13 +1059,16 @@ async function prefetchAllData(options = {}) {
 
         /**
          * Store an empty page that `verdict` explains (emptyPageReason), without
-         * comparing it: against the Next of the same week it would report every
-         * lesson as cancelled. Only when the stored snapshot gets no lessons: such
-         * a snapshot is never a comparison baseline (selectComparisonBaseline), so
-         * the lessons that come back later are not reported either. The Actual of
-         * a class would get the permanent schedule's lessons as cancelled ones (a
-         * baseline: lessons coming back would be reported as taking place after
-         * all), so it keeps its snapshot as before.
+         * comparing it: against the snapshot it replaces (days off of the same
+         * week) it would report every lesson as cancelled. Only when the stored
+         * snapshot gets no lessons: such a snapshot is no comparison baseline, and
+         * for the rest of its week neither is the stored Next (nextMayBeBaseline;
+         * emptyPageReason does not accept the page while the Next of that week
+         * has lessons), so the lessons that come back later are not reported
+         * either. The Actual of a class, whose page gets the permanent
+         * schedule's lessons as cancelled ones (a baseline: lessons coming back
+         * would be reported as taking place after all), is not accepted at all
+         * (emptyPageReason); the check below is a second safeguard.
          */
         const acceptEmptyPage = async (entry) => {
             const { task, docKey, page, previous, verdict, progress, label } = entry;
@@ -1077,6 +1118,7 @@ async function prefetchAllData(options = {}) {
                     // explains the empty week otherwise (emptyPageReason).
                     if (page.lessons.length === 0 && previous && previous.lessons.length > 0 && !page.allDaysOff) {
                         const verdict = emptyPageReason({
+                            type: task.type,
                             scheduleType: task.scheduleType,
                             page,
                             previous,
